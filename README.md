@@ -12,6 +12,7 @@ Standalone research workspace separated from the `AI-review-BE` and `AI-review-F
 - `AI-review-FE/` — Next.js 16 + React 19 + TypeScript + Tailwind CSS 4 + shadcn/ui frontend.
 - `start-reviewlab.bat` / `stop-reviewlab.bat` — Windows local startup and shutdown helper scripts.
 - `SYSTEM-OVERVIEW.md` — Comprehensive up-to-date system documentation & handoff guide.
+- `memory.md` — Running session log & quick project context.
 - `LOCAL-SETUP.md` — Original local environment setup notes.
 
 ## Quick Setup

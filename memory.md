@@ -67,6 +67,9 @@ Worker đã hỗ trợ tách riêng model cho **Research/Extract (M1)** và **Vi
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-11-28 — Cập nhật 1 dòng ghi chú `memory.md` trong `README.md` (`commit: docs`, co-authored với `shubh2294`)
+- Bổ sung 1 dòng liệt kê `memory.md` trong mục Structure của `README.md` (kèm trailer `Co-authored-by: shubh2294 <shubhammishra98@gmail.com>`).
+
 ### 2026-11-28 — Chuyển Dual-LLM (DeepSeek M1 + Gemini 3.8 Flash M2), đối chiếu chi phí/billing & thêm tính năng Research 2 lần (`commit: feat dual-LLM + two-pass research`)
 
 #### Đã làm
