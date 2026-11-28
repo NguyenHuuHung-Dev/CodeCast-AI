@@ -2,12 +2,15 @@
 
 Standalone research workspace separated from the `AI-review-BE` and `AI-review-FE` repositories into a single monorepo.
 
+> **Start here for full system context:** Read [SYSTEM-OVERVIEW.md](./SYSTEM-OVERVIEW.md) for a complete breakdown of the architecture, E2E workflows, crawling & PKB extraction, M2 & motion script generation, TTS/ElevenLabs audio pipeline, all 8 video templates, anti-repetition engine, and development gotchas.
+
 ## Structure
 
-- `AI-review-BE/` — FastAPI worker (`services/worker`), Supabase configuration (`supabase`), spikes, and architecture/spec docs (`docs`).
-- `AI-review-FE/` — Next.js 16 + React 19 + TypeScript + Tailwind CSS frontend.
+- `AI-review-BE/` — FastAPI worker (`services/worker`), Supabase migrations & storage (`supabase`), spikes, and architecture/spec docs (`docs`).
+- `AI-review-FE/` — Next.js 16 + React 19 + TypeScript + Tailwind CSS 4 + shadcn/ui frontend.
 - `start-reviewlab.bat` / `stop-reviewlab.bat` — Windows local startup and shutdown helper scripts.
-- `LOCAL-SETUP.md` — Local environment setup instructions.
+- `SYSTEM-OVERVIEW.md` — Comprehensive up-to-date system documentation & handoff guide.
+- `LOCAL-SETUP.md` — Original local environment setup notes.
 
 ## Quick Setup
 
