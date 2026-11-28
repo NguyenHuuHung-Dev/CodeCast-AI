@@ -18,6 +18,11 @@ from urllib.parse import urlparse
 
 from worker.m1.llm import make_llm
 from worker.render.design import contrast_text_for, normalize_hex
+from worker.render.text_budget import (
+    apply_schema_max_lengths,
+    enforce_text_budget,
+    prompt_budget_rules,
+)
 
 log = logging.getLogger("worker.render.swiss_script_gen")
 
@@ -173,6 +178,34 @@ SWISS_SCRIPT_SCHEMA: dict[str, Any] = {
 }
 
 
+apply_schema_max_lengths(
+    SWISS_SCRIPT_SCHEMA,
+    {
+        "init_command": "headline",
+        "init_spec": "title",
+        "verbs": "word_punch",
+        "verbs_caption": "title",
+        "form_word": "word_punch",
+        "form_caption": "title",
+        "system_word": "word_punch",
+        "carousel_titles": "badge",
+        "bento_status": "badge",
+        "bento_big_label": "badge",
+        "bento_big_value": "stat_value",
+        "bento_big_sub": "stat_label",
+        "bento_card2_label": "badge",
+        "bento_card2_value": "stat_value",
+        "bento_card3_label": "badge",
+        "bento_card3_value": "stat_value",
+        "fluid_word": "word_punch",
+        "marquee_word": "word_punch",
+        "outro_subtitle": "cta",
+        "outro_cta": "cta",
+    },
+    aspect_ratio="9:16",
+)
+
+
 def _host_from_url(url: str, fallback: str) -> str:
     try:
         host = urlparse(url).hostname or ""
@@ -185,8 +218,13 @@ def _host_from_url(url: str, fallback: str) -> str:
 
 
 def _clean_short(text: str, max_chars: int = 24) -> str:
-    cleaned = re.sub(r"\s+", " ", str(text or "")).strip(" ,;:-–—")
-    return cleaned[:max_chars].strip()
+    return enforce_text_budget(
+        text,
+        "headline",
+        max_words=8,
+        max_chars=max_chars,
+        strip_trailing_punct=True,
+    )
 
 
 def _compact_pkb(pkb: dict[str, Any]) -> dict[str, Any]:
@@ -664,7 +702,7 @@ async def generate_swiss_script(
             "2. KHÔNG bịa số liệu hay tính năng ngoài PKB.\n"
             "3. Mỗi nhãn đều cực gọn chuẩn poster Thụy Sĩ (verbs: 4 từ đơn; form_word/system_word/"
             "fluid_word: 1–2 từ thường; carousel_titles: 6–8 tên tính năng thật <= 16 ký tự).\n"
-            "4. Nếu có phiên bản trước, đổi bộ từ khóa khác hẳn."
+            "4. Nếu có phiên bản trước, đổi bộ từ khóa khác hẳn.\n" + prompt_budget_rules("9:16")
         )
         user_prompt = (
             f"Sản phẩm: {product_name} ({website_url or host})\n"

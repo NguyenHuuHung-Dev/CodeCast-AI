@@ -56,6 +56,7 @@
   </div>
 </div>
 
+<script src="./stage_utils.js"></script>
 <script>
 (() => {
   const clamp = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
@@ -865,6 +866,9 @@
 
     const fn = RENDERERS[active.type];
     currLayer.innerHTML = fn ? fn(active, u) : '';
+    if (window.StageUtils) {
+      window.StageUtils.fitText(currLayer);
+    }
     dnaOverlay.innerHTML = renderDnaChrome(active, idx, t);
   };
 })();

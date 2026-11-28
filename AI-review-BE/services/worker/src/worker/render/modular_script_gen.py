@@ -16,6 +16,11 @@ from urllib.parse import urlparse
 
 from worker.m1.llm import make_llm
 from worker.render.design import normalize_hex
+from worker.render.text_budget import (
+    apply_schema_max_lengths,
+    enforce_text_budget,
+    prompt_budget_rules,
+)
 
 log = logging.getLogger("worker.render.modular_script_gen")
 
@@ -325,6 +330,38 @@ MODULAR_SCRIPT_SCHEMA: dict[str, Any] = {
 }
 
 
+apply_schema_max_lengths(
+    MODULAR_SCRIPT_SCHEMA,
+    {
+        "minimal_story_lines": "subtitle",
+        "brand_kicker": "kicker",
+        "hero_title": "title",
+        "bento_top_left": "badge",
+        "bento_center": "headline",
+        "bento_bottom_right": "title",
+        "prompt_label": "badge",
+        "prompt_phrase1": "subtitle",
+        "prompt_phrase2": "subtitle",
+        "venn_line1": "prompt_line",
+        "venn_line2": "prompt_line",
+        "tree_header": "subtitle",
+        "tree_prompt": "subtitle",
+        "tree_tag1": "badge",
+        "tree_tag2": "badge",
+        "click_pre": "badge",
+        "click_button": "badge",
+        "trio_words": "badge",
+        "persona_prefix": "badge",
+        "personas": "badge",
+        "skyline1": "title",
+        "skyline2": "title",
+        "tagline1": "title",
+        "tagline2": "title",
+    },
+    aspect_ratio="9:16",
+)
+
+
 def _host_from_url(url: str, fallback: str) -> str:
     try:
         host = urlparse(url).hostname or ""
@@ -401,9 +438,15 @@ def _str_list(raw: Any, limit: int, max_len: int) -> list[str]:
         return []
     out: list[str] = []
     for item in raw:
-        s = re.sub(r"\s+", " ", str(item or "")).strip()
+        s = enforce_text_budget(
+            str(item or ""),
+            "subtitle",
+            max_words=10,
+            max_chars=max_len,
+            strip_trailing_punct=False,
+        )
         if s:
-            out.append(s[:max_len])
+            out.append(s)
         if len(out) >= limit:
             break
     return out
@@ -803,7 +846,8 @@ async def generate_modular_script(
         "   - personas: đúng 5 đối tượng tiếng Việt ngắn gọn (<= 16 ký tự mỗi mục) khớp PKB.\n"
         "   - skyline1, skyline2, tagline1, tagline2: mỗi dòng <= 34 ký tự.\n"
         "4. Nếu có thông tin 'Phiên bản trước đó', BẮT BUỘC viết câu hook, cách diễn đạt, "
-        "thứ tự nhấn mạnh tính năng và gợi ý palette/intro KHÁC HẲN phiên bản trước."
+        "thứ tự nhấn mạnh tính năng và gợi ý palette/intro KHÁC HẲN phiên bản trước.\n"
+        + prompt_budget_rules("9:16")
     )
 
     user_prompt = (

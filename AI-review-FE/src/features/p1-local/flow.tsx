@@ -137,6 +137,7 @@ const TEMPLATE_DEFAULT_COLORS: Record<string, { bg: string; accent: string; card
   "modular-saas": { bg: "#F3F4F4", accent: "#16A85C", card: "#FFFFFF" },
   "stomp-typo": { bg: "#1D0E4B", accent: "#3AE873", card: "#FFFFFF" },
   "swiss-lab": { bg: "#111111", accent: "#E53E22", card: "#EAE8E1" },
+  "modular-composer": { bg: "#F4F6FA", accent: "#16A85C", card: "#FFFFFF" },
   "short-countdown": { bg: "#FACC15", accent: "#111827", card: "#FFFFFF" },
   "reels-aurora": { bg: "#160D35", accent: "#FF9A3D", card: "#30205F" },
   "reels-editorial": { bg: "#EFE9DF", accent: "#E6372F", card: "#FFFFFF" },
@@ -156,6 +157,7 @@ const TEMPLATE_DEFAULT_EFFECTS: Record<string, { transition: string; captionStyl
   "modular-saas": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "minimal-tech", sfxPreset: "ui-minimal" },
   "stomp-typo": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "stomp-percussion", sfxPreset: "dramatic" },
   "swiss-lab": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "minimal-tech", sfxPreset: "dramatic" },
+  "modular-composer": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "upbeat-social", sfxPreset: "ui-minimal" },
 };
 const DEFAULT_VIDEO_PREFS: VideoPreferences = {
   template: "offset-shadow",
@@ -179,6 +181,7 @@ const TEMPLATE_CATALOG = [
   { id: "modular-saas", name: "Modular SaaS", use: "Bauhaus / Composer: Bento Grid, Prompt AI, biểu đồ, thuần nhạc + SFX (không TTS)", badge: "SAAS" },
   { id: "stomp-typo", name: "Stomp Typo", use: "Cắt siêu nhanh theo nhịp trống/vỗ tay ElevenLabs: chữ đơn IN HOA, chém chéo /, 6 hàng viền rỗng & 3 khối màu phẳng", badge: "STOMP" },
   { id: "swiss-lab", name: "Swiss Motion Lab", use: "Showreel kỹ thuật kiểu Thụy Sĩ 9:16: khung ngắm timecode, hạt 3D, băng chuyền thẻ 3D ảnh web, Bento KPI & nhịp 120 BPM", badge: "SWISS" },
+  { id: "modular-composer", name: "Modular Composer", use: "Kho 14 scene xoay vòng chống trùng lặp (Text Punch, UI Showcase, Bento, Typing, Bar Chart, Overlay Clip WebM) + màu thương hiệu động & khóa nhịp TTS", badge: "MODULAR" },
 ] as const;
 
 function buildSampleModularScriptJson(brandName: string, websiteUrl: string): string {
@@ -1407,6 +1410,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       let autoModularPayload: Json | undefined;
       let autoStompPayload: Json | undefined;
       let autoSwissPayload: Json | undefined;
+      let autoComposerPayload: Json | undefined;
       let autoKineticTheme: KineticThemePresetId = kineticTheme;
       let autoModularPalette: ModularPalettePresetId = modularPalette;
       let autoModularTexture: ModularGridTexture = modularTexture;
@@ -1630,6 +1634,28 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         } catch {
           // Non-fatal: backend vẫn có thể tự dựng fallback
         }
+      } else if (tpl === "modular-composer") {
+        try {
+          setStatus("Automation: Đang chọn tổ hợp cảnh chống lặp & sinh kịch bản Modular Composer…");
+          const compFmt = resolvedFmtLen === "short" || resolvedFmtLen === "full" ? resolvedFmtLen : "standard";
+          const res = await post<Json>(`products/${productId}/composer-script`, {
+            pkb_version: version,
+            format_length: compFmt,
+            aspect_ratio: resolvedTargetRatio,
+            variation_seed: Math.max(1, (Date.now() % 97) + 1),
+            previous_summary: null,
+            crawl_job_id: crawlJobId,
+          });
+          if (Array.isArray(res.scenes) && res.scenes.length > 0) {
+            autoComposerPayload = res;
+          }
+          const th = record(res.theme);
+          if (text(th.accent_color)) {
+            autoBrandAccent = text(th.accent_color);
+          }
+        } catch {
+          // Non-fatal: backend tự fallback từ PKB + xoay vòng cảnh
+        }
       } else {
         try {
           setStatus("Automation: Đang tự phối màu và tối ưu tiêu đề các cảnh…");
@@ -1711,7 +1737,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       if (tpl === "stomp-typo" && autoMedia3) setStompMediaIds(autoMedia3);
       if (tpl === "swiss-lab" && autoMedia4) setSwissMediaIds(autoMedia4);
 
-      const usesVoiceoverNow = cap.usesTtsVoice && (tpl !== "kinetic-promo" || resolvedAudioMode === "voiceover");
+      const usesVoiceoverNow = cap.usesTtsVoice && ((tpl !== "kinetic-promo" && tpl !== "modular-composer") || resolvedAudioMode === "voiceover");
       const createdVideo = await post<Json>(`products/${productId}/videos`, {
         pkb_version: version,
         script_revision: revision,
@@ -1740,6 +1766,12 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           modular_script: autoModularPayload,
           stomp_script: autoStompPayload,
           swiss_script: autoSwissPayload,
+          composer_script: autoComposerPayload,
+          ...(tpl === "modular-composer" ? {
+            audio_mode: resolvedAudioMode,
+            format_length: resolvedFmtLen === "short" || resolvedFmtLen === "full" ? resolvedFmtLen : "standard",
+            brand_accent: autoBrandAccent || undefined,
+          } : {}),
           ...(tpl === "swiss-lab" ? {
             palette_preset: autoSwissPalette,
             tempo: swissTempo,
@@ -2614,7 +2646,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           caption_style: cap.usesCaptionStyle ? captionStyle : "clean-minimal",
           aspect_ratio: effectiveRatio,
           resolution,
-          tts_voice: cap.usesTtsVoice && (template !== "kinetic-promo" || kineticAudioMode === "voiceover") && voice && voice !== "auto" ? voice : undefined,
+          tts_voice: cap.usesTtsVoice && ((template !== "kinetic-promo" && template !== "modular-composer") || kineticAudioMode === "voiceover") && voice && voice !== "auto" ? voice : undefined,
           sfx_preset: sfxPreset || (template === "modular-saas" ? "ui-minimal" : (template === "kinetic-promo" || template === "stomp-typo" || template === "swiss-lab") ? "dramatic" : "subtle"),
           bgm_preset: bgmPreset || "none",
           use_elevenlabs_audio: (template === "modular-saas" || template === "stomp-typo" || template === "swiss-lab" || (template === "kinetic-promo" && kineticAudioMode === "music-sfx")) ? true : undefined,
@@ -2653,6 +2685,11 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             audio_mode: kineticAudioMode,
             media_asset_ids: kineticMediaIds.length ? kineticMediaIds : undefined,
             brand_accent: kineticBrandColor || detectedColors[0] || undefined,
+          } : {}),
+          ...(template === "modular-composer" ? {
+            audio_mode: kineticAudioMode,
+            format_length: modularLength,
+            brand_accent: detectedColors[0] || undefined,
           } : {}),
           ...(template === "modular-saas" ? {
             palette_preset: modularPalette,

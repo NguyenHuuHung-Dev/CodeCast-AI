@@ -112,6 +112,7 @@
   </div>
 </div>
 
+<script src="./stage_utils.js"></script>
 <script>
 (() => {
   const clamp = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
@@ -1601,6 +1602,9 @@
 
     const fn = RENDERERS[active.type];
     currLayer.innerHTML = fn ? fn(active, u, t) : '';
+    if (window.StageUtils) {
+      window.StageUtils.fitText(currLayer);
+    }
 
     // Smooth dual-layer transition for the first 0.42s of every scene after scene 0!
     const transDur = 0.45;

@@ -104,6 +104,9 @@ class Settings(BaseModel):
     video_store_dir: str = "./data/videos"
     video_output_dir: str = "./data/videos"
     video_max_duration_s: float = 90.0
+    render_scene_workers: int = 3
+    render_scene_cache_enabled: bool = True
+    render_scene_cache_max_mb: int = 1024
     ffmpeg_bin: str = "ffmpeg"
     ffprobe_bin: str = "ffprobe"
     tts_provider: str = "edge"
@@ -153,6 +156,12 @@ class Settings(BaseModel):
             video_store_dir=env.get("WORKER_VIDEO_DIR", "").strip() or "./data/videos",
             video_output_dir=env.get("VIDEO_OUTPUT_DIR", "").strip() or "./data/videos",
             video_max_duration_s=float(env.get("VIDEO_MAX_DURATION_S", "90") or 90),
+            render_scene_workers=max(1, min(6, int(env.get("RENDER_SCENE_WORKERS", "3") or 3))),
+            render_scene_cache_enabled=env.get("RENDER_SCENE_CACHE_ENABLED", "1").strip().lower()
+            not in {"0", "false", "no", "off"},
+            render_scene_cache_max_mb=max(
+                64, int(env.get("RENDER_SCENE_CACHE_MAX_MB", "1024") or 1024)
+            ),
             ffmpeg_bin=env.get("FFMPEG_BIN", "").strip() or "ffmpeg",
             ffprobe_bin=env.get("FFPROBE_BIN", "").strip() or "ffprobe",
             tts_provider=env.get("TTS_PROVIDER", "edge").strip().lower() or "edge",

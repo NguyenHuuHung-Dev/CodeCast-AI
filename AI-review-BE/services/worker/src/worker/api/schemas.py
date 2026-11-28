@@ -216,3 +216,12 @@ class SwissScriptRequest(Strict):
     previous_summary: str | None = Field(default=None, max_length=600)
     exclude_fingerprints: list[str] = Field(default_factory=list, max_length=40)
     crawl_job_id: UUID | None = None
+
+
+class ComposerScriptRequest(Strict):
+    pkb_version: int = Field(ge=1)
+    format_length: Literal["short", "standard", "full"] = "standard"
+    aspect_ratio: Literal["9:16", "16:9"] = "9:16"
+    variation_seed: int = Field(default=1, ge=1, le=999)
+    previous_summary: str | None = Field(default=None, max_length=600)
+    crawl_job_id: UUID | None = None

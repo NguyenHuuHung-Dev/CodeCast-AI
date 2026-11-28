@@ -24,6 +24,7 @@ from worker.render.stomp_variation import (
     pick_non_repeating_palette,
     pick_stomp_variation,
 )
+from worker.render.text_budget import apply_schema_max_lengths, enforce_text_budget
 
 log = logging.getLogger("worker.render.stomp_script_gen")
 
@@ -158,6 +159,26 @@ STOMP_SCRIPT_SCHEMA: dict[str, Any] = {
 }
 
 
+apply_schema_max_lengths(
+    STOMP_SCRIPT_SCHEMA,
+    {
+        "hook_words": "word_punch",
+        "slash_before": "word_punch",
+        "slash_after": "word_punch",
+        "micro_word": "word_punch",
+        "echo_word": "badge",
+        "demo_label_1": "word_punch",
+        "demo_label_2": "word_punch",
+        "offer_before": "word_punch",
+        "offer_after": "word_punch",
+        "extra_word_1": "word_punch",
+        "extra_word_2": "word_punch",
+        "hashtag": "badge",
+    },
+    aspect_ratio="9:16",
+)
+
+
 def _host_from_url(url: str, fallback: str) -> str:
     try:
         host = urlparse(url).hostname or ""
@@ -170,19 +191,13 @@ def _host_from_url(url: str, fallback: str) -> str:
 
 
 def _stomp_word(text: str, max_words: int = 2, max_chars: int = 14) -> str:
-    cleaned = re.sub(r"\s+", " ", str(text or "")).strip(" ,;:-–—.!?")
-    if not cleaned:
-        return ""
-    words = cleaned.split(" ")[:max_words]
-    out: list[str] = []
-    cur = 0
-    for w in words:
-        extra = len(w) + (1 if out else 0)
-        if out and cur + extra > max_chars:
-            break
-        out.append(w)
-        cur += extra
-    return (" ".join(out) if out else cleaned[:max_chars]).upper()
+    return enforce_text_budget(
+        text,
+        "word_punch",
+        max_words=max_words,
+        max_chars=max_chars,
+        strip_trailing_punct=True,
+    ).upper()
 
 
 def _compact_pkb(pkb: dict[str, Any]) -> dict[str, Any]:

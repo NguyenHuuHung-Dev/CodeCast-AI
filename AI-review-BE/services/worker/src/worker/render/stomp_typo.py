@@ -21,6 +21,11 @@ from worker.render.elevenlabs_audio import (
     fetch_elevenlabs_sfx_pack,
     fetch_elevenlabs_vocal_tag,
 )
+from worker.render.scene_renderer import (
+    SceneJob,
+    render_scenes_parallel,
+    stitch_scenes_and_mix_audio,
+)
 from worker.render.sfx import (
     SAMPLE_RATE,
     SfxEvent,
@@ -561,7 +566,6 @@ def render_stomp_typo(
     settings: Settings,
 ) -> tuple[Path, dict[str, Any]]:
     """Render template `stomp-typo` (ElevenLabs SFX/Music + Playwright 30fps -> FFmpeg H.264)."""
-    from playwright.sync_api import sync_playwright
 
     started = time.monotonic()
     if not STOMP_STAGE_HTML.is_file():
@@ -722,71 +726,46 @@ def render_stomp_typo(
     )
 
     video = output_dir / "video.mp4"
-    ff_cmd = [
-        settings.ffmpeg_bin,
-        "-y",
-        "-v",
-        "error",
-        "-f",
-        "image2pipe",
-        "-vcodec",
-        "mjpeg",
-        "-framerate",
-        str(fps),
-        "-i",
-        "-",
-        "-i",
-        str(master_wav),
-        "-c:v",
-        "libx264",
-        "-preset",
-        "medium",
-        "-crf",
-        "18",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-shortest",
-        "-movflags",
-        "+faststart",
-        str(video),
-    ]
-
-    payload = {
-        "width": width,
-        "height": height,
-        "palette": palette,
-        "visual_style": visual_style,
-        "timeline": timeline,
-    }
-    proc = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE)
-    assert proc.stdin is not None
-    try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            page = browser.new_page(
-                viewport={"width": width, "height": height}, device_scale_factor=1
+    # Gom mỗi chunk 2–3 beat ngắn (~3–4s) để tối ưu độ song song và giữ nguyên underLayer wipe.
+    chunk_size = 3
+    scene_jobs: list[SceneJob] = []
+    for c_idx, start_i in enumerate(range(0, len(timeline), chunk_size)):
+        chunk = timeline[start_i : start_i + chunk_size]
+        sub_tl = ([timeline[start_i - 1]] if start_i > 0 else []) + chunk
+        scene_jobs.append(
+            SceneJob(
+                index=c_idx,
+                scene_id=f"{chunk[0]['id']}_chunk{c_idx:02d}",
+                stage_html=STOMP_STAGE_HTML,
+                payload={
+                    "width": width,
+                    "height": height,
+                    "palette": palette,
+                    "visual_style": visual_style,
+                    "timeline": sub_tl,
+                },
+                start_s=float(chunk[0]["start"]),
+                end_s=float(chunk[-1]["end"]),
+                width=width,
+                height=height,
+                fps=fps,
+                cache_namespace="stomp-typo",
             )
-            page.goto(STOMP_STAGE_HTML.resolve().as_uri(), wait_until="networkidle")
-            page.evaluate("() => document.fonts.ready")
-            page.evaluate("(payload) => window.initScript(payload)", payload)
+        )
 
-            for f_idx in range(total_frames):
-                t_sec = f_idx / fps
-                page.evaluate("(t) => window.setTime(t)", t_sec)
-                jpeg_bytes = page.screenshot(type="jpeg", quality=92)
-                proc.stdin.write(jpeg_bytes)
-
-            browser.close()
-    finally:
-        proc.stdin.close()
-
-    ret = proc.wait()
-    if ret != 0:
-        raise RuntimeError(f"FFmpeg encode stomp-typo thất bại (exit {ret})")
+    scene_files, render_stats = render_scenes_parallel(
+        scene_jobs,
+        output_dir / "scenes",
+        settings,
+    )
+    stitch_scenes_and_mix_audio(
+        scene_files,
+        master_wav,
+        video,
+        settings,
+        transition="none",
+        fps=fps,
+    )
 
     probe = _probe_video(settings, video)
     streams = probe.get("streams", [])
@@ -832,6 +811,12 @@ def render_stomp_typo(
         "template_effects": True,
         "custom_stomp_script": custom is not None,
         "render_seconds": round(time.monotonic() - started, 3),
+        "scene_render_stats": {
+            "total_scenes": render_stats.total_scenes,
+            "cache_hits": render_stats.cache_hits,
+            "rendered_scenes": render_stats.rendered_scenes,
+            "workers_used": render_stats.workers_used,
+        },
         "scenes": [
             {
                 "scene_id": item["id"],

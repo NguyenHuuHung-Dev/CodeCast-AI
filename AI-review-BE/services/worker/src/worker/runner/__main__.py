@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
-import os
 import sys
 from pathlib import Path
 
@@ -62,16 +61,16 @@ def main() -> int:
     settings = Settings.from_env()
     try:
         settings.require("api", "runner")
-        provider = (
-            (os.environ.get("LLM_EXTRACT_PROVIDER") or os.environ.get("LLM_PROVIDER", "gemini"))
-            .strip()
-            .lower()
-        )
+        from worker.m1.llm.config import LLMSettings
+
+        extract_cfg = LLMSettings.from_env(role="extract")
         if "crawl" in types or settings.local_p1_mode:
-            if provider == "freemodel":
-                if not settings.freemodel_api_key.get_secret_value():
-                    raise MissingConfigError(("FREEMODEL_API_KEY",))
-            elif provider != "fixture":
+            if extract_cfg.provider == "freemodel":
+                if not (extract_cfg.api_key or settings.freemodel_api_key.get_secret_value()):
+                    raise MissingConfigError(
+                        ("LLM_EXTRACT_API_KEY / DEEPSEEK_API_KEY / FREEMODEL_API_KEY",)
+                    )
+            elif extract_cfg.provider != "fixture":
                 settings.require("extract")
     except MissingConfigError as e:
         print(e, file=sys.stderr)

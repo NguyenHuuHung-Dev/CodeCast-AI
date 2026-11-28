@@ -38,6 +38,7 @@ from worker.api.generator import GeminiScriptGenerator, ScriptGenerationError, S
 from worker.api.local_db import LocalDatabase
 from worker.api.m2_input import build_m2_input, input_context
 from worker.api.schemas import (
+    ComposerScriptRequest,
     CrawlRequest,
     DesignSuggestRequest,
     DiscoveryPreflightOut,
@@ -1453,4 +1454,91 @@ async def create_swiss_script(
         detected_brand_color=brand_color,
         recent_history=recent_history,
         exclude_fingerprints=body.exclude_fingerprints,
+    )
+
+
+@router.post("/products/{product_id}/composer-script")
+async def create_composer_script(
+    product_id: UUID,
+    body: ComposerScriptRequest,
+    who: AnyoneDep,
+    db: Db,
+    settings: SettingsDep,
+) -> Any:
+    """AI sinh kịch bản Modular Composer (14 scene chống trùng lặp + Dynamic Theme)."""
+    from worker.render.composer_script_gen import generate_composer_script
+    from worker.render.scene_registry import (
+        extract_composer_history_from_jobs,
+        load_local_composer_history,
+    )
+
+    product = await run_in_threadpool(_product, db, who, product_id)
+    pkb_rows = await run_in_threadpool(
+        _read,
+        db,
+        who,
+        "product_knowledge",
+        {"product_id": f"eq.{product_id}", "version": f"eq.{body.pkb_version}"},
+    )
+    pkb_row = _one(pkb_rows, "PKB version")
+    raw_pkb_data = pkb_row.get("data")
+    pkb_data: dict[str, Any] = raw_pkb_data if isinstance(raw_pkb_data, dict) else {}
+
+    asset_paths: list[Path] = []
+    has_video_clip = False
+    asset_root = Path(settings.page_store_dir).resolve()
+    job_filters: dict[str, str] = (
+        {"id": f"eq.{body.crawl_job_id}"}
+        if body.crawl_job_id
+        else {"product_id": f"eq.{product_id}", "job_type": "eq.crawl", "status": "eq.completed"}
+    )
+    crawl_jobs = await run_in_threadpool(_read, db, who, "generation_jobs", job_filters)
+    if crawl_jobs:
+        manifest = crawl_jobs[-1].get("result_manifest") or {}
+        for asset in manifest.get("assets") or []:
+            raw_path = asset.get("path") if isinstance(asset, dict) else None
+            if not isinstance(raw_path, str) or not raw_path:
+                continue
+            resolved = Path(raw_path).resolve()
+            if resolved.is_relative_to(asset_root) and resolved.is_file():
+                if resolved.suffix.lower() in {".webm", ".mp4", ".mov", ".mkv"}:
+                    has_video_clip = True
+                else:
+                    asset_paths.append(resolved)
+
+    recent_history: list[dict[str, Any]] = []
+    try:
+        video_jobs = await run_in_threadpool(
+            _read,
+            db,
+            who,
+            "generation_jobs",
+            {
+                "product_id": f"eq.{product_id}",
+                "job_type": "eq.video",
+                "order": "created_at.desc",
+                "limit": "20",
+            },
+        )
+        recent_history = extract_composer_history_from_jobs(video_jobs)
+    except Exception:  # noqa: BLE001
+        recent_history = []
+    local_hist = load_local_composer_history(
+        str(product_id).lower(), store_dir=Path(settings.video_output_dir)
+    )
+    if local_hist:
+        recent_history = [*recent_history, *local_hist]
+
+    brand_color = _detect_website_brand_color(asset_paths)
+    return await generate_composer_script(
+        pkb=pkb_data,
+        product=product,
+        format_length=body.format_length,
+        aspect_ratio=body.aspect_ratio,
+        variation_seed=body.variation_seed,
+        detected_brand_color=brand_color,
+        has_video_clip=has_video_clip,
+        has_images=bool(asset_paths),
+        previous_summary=body.previous_summary or "",
+        recent_history=recent_history,
     )

@@ -112,6 +112,19 @@ def test_generator_not_configured_is_503(client: TestClient, db: FakeDb) -> None
     assert r.status_code == 503 and "M2" in r.json()["detail"]
 
 
+def test_get_script_generator_accepts_deepseek_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    from worker.settings import Settings
+
+    monkeypatch.setenv("LLM_PROVIDER", "freemodel")
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.deepseek.com/v1")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-deepseek")
+    monkeypatch.delenv("FREEMODEL_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+
+    gen_inst = get_script_generator(Settings())
+    assert gen_inst is not None
+
+
 @pytest.mark.parametrize(
     ("error", "status"),
     [

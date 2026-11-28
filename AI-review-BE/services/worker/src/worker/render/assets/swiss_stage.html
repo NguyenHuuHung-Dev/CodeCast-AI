@@ -80,6 +80,7 @@
   </defs>
 </svg>
 
+<script src="./stage_utils.js"></script>
 <script>
 (() => {
   const clamp = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
@@ -1001,6 +1002,9 @@
 
     const fn = RENDERERS[active.type];
     sceneLayer.innerHTML = fn ? fn(active, u) : '';
+    if (window.StageUtils) {
+      window.StageUtils.fitText(sceneLayer);
+    }
     if (active.type === 'particle_system') {
       drawParticleCanvas(active, u);
     } else {

@@ -71,9 +71,83 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
   - Frontend `node_modules`: `AI-review-FE/node_modules` (584 packages qua `corepack pnpm install --frozen-lockfile`) + đã có sẵn `AI-review-FE/.env.local`.
 - Đã sẵn sàng chạy `start-reviewlab.bat` (chỉ cần điền `GEMINI_API_KEY` dòng 4, và tùy chọn `TAVILY_API_KEY` dòng 17, `FIRECRAWL_API_KEY` dòng 23 trong `AI-review-BE/services/worker/.env`).
 
+### F. Kiến trúc Render Modular / Scene-based & Template `modular-composer` (28/11/2026)
+- **Lõi render song song (`worker/render/scene_renderer.py`):** Chạy 2–4 Playwright workers (`RENDER_SCENE_WORKERS=3`), đóng/tái tạo `context`+`page` sau mỗi scene để chống tràn RAM, pipe trực tiếp vào `scene_XX.mp4` chuẩn hóa (`WxH`, `fps`, `libx264`, `yuv420p`, `video_track_timescale=30000`), hỗ trợ `omitBackground: true` + FFmpeg overlay cho clip `.webm` nền (`setpts=*(PTS-STARTPTS)`), Content-Addressed Scene Cache SHA-256 (`_scene_cache/`, `RENDER_SCENE_CACHE_ENABLED=1`, `RENDER_SCENE_CACHE_MAX_MB=1024`), nối bằng `concat`/`xfade` và trộn audio 48kHz liền mạch cuối cùng.
+- **Áp dụng cho cả 4 Motion template cũ + template mới `modular-composer`:** `kinetic-promo`, `modular-saas`, `stomp-typo`, `swiss-lab` đều đã chạy qua `scene_renderer.py`.
+- **Template mới `modular-composer`:** Kho **14 scene dùng chung** (`assets/modular_shell.html` + `scene_registry.py` + `composer_script_gen.py` + `modular_composer.py`), xoay vòng không hoàn lại 2 tầng (không trùng layout/visual_family kề nhau + né lịch sử 20 video gần nhất), Dynamic Brand Theme (`--accent-color`), khóa thời lượng theo `WordTiming` TTS liền mạch (hoặc lưới 120 BPM) + hỗ trợ `scene_overrides` tái sử dụng cache. Endpoint: `POST /products/{product_id}/composer-script`.
+- **Chống cắt chữ & lỗi PTS:** Đã thêm `assets/stage_utils.js` (`StageUtils.fitText` + `freezeCssAnimations`) vào toàn bộ stage HTML, `text_budget.py` khóa số từ/ký tự ở cả JSON Schema & prompt cho các script generator, và vá `setpts=...*(PTS-STARTPTS)` trong `ffmpeg.py`.
+
 ---
 
 ## 2. Nhật ký công việc đã làm (Session Log)
+
+### 2026-11-28 — Sửa lỗi đăng nhập bị đẩy ngược ra `/login` do JWT phình > 8KB (`app_metadata.studio_tx`) (`commit: feat modular scene-based rendering + 14-scene composer + auth/runner fixes`)
+
+#### Đã làm
+- **Nguyên nhân:** `AI-review-FE/src/app/api/studio/sync/route.ts` lưu tới 40 giao dịch (`studio_tx`) đầy đủ vào `app_metadata` của Supabase Auth. Vì Supabase nhúng toàn bộ `app_metadata` vào JWT, tài khoản `a@gmail.com` phình lên **7.375 bytes JSON (~10.5KB JWT)**, vượt ngưỡng header 8KB của Kong/Nginx → mọi lệnh `GET /auth/v1/user` sau khi đăng nhập bị Kong trả `400 Bad Request` → FE tự `signOut({ scope: "local" })` và đẩy ngược về `/login`.
+- **Khắc phục vĩnh viễn (`sync/route.ts`):** Giảm trần `MAX_TX_PER_USER=10`, cắt gọn `reason <= 64` ký tự, bỏ trường `userId` thừa và ép giới hạn cứng `MAX_TX_JSON_BYTES=1800` qua `compactTransactionsForJwt()` tại mọi điểm ghi `studio_tx`.
+- **Khắc phục ngay cho tài khoản hiện tại:** Nén gọn `app_metadata.studio_tx` của `a@gmail.com` trong Supabase Auth local (giữ nguyên 100% số dư token, gói và trạng thái).
+
+#### Danh sách file đã chỉnh sửa
+- `AI-review-FE/src/app/api/studio/sync/route.ts`
+- `memory.md`
+
+### 2026-11-28 — Sửa `worker.runner` tự thoát khi khởi động do chỉ kiểm tra `FREEMODEL_API_KEY`
+
+#### Đã làm
+- Sửa `main()` trong `AI-review-BE/services/worker/src/worker/runner/__main__.py`: kiểm tra API key qua `LLMSettings.from_env(role="extract")` (chấp nhận `LLM_EXTRACT_API_KEY` / `DEEPSEEK_API_KEY` / `FREEMODEL_API_KEY`) thay vì chỉ kiểm `settings.freemodel_api_key`, khắc phục tình trạng Job Runner tắt ngay khi chạy `start-reviewlab.bat` làm các job `video`/`crawl` bị treo `queued`.
+- Khởi động lại tiến trình `python -m worker.runner --types crawl,video`.
+
+#### Danh sách file đã chỉnh sửa
+- `AI-review-BE/services/worker/src/worker/runner/__main__.py`
+- `memory.md`
+
+### 2026-11-28 — Sửa lỗi 503 "bộ sinh script (M2) chưa được cấu hình" khi dùng `DEEPSEEK_API_KEY`
+
+#### Đã làm
+- Sửa `get_script_generator()` trong `AI-review-BE/services/worker/src/worker/api/deps.py`: kiểm tra key qua `LLMSettings.from_env()` (nhận đủ `DEEPSEEK_API_KEY` / `LLM_API_KEY` / `FREEMODEL_API_KEY`) thay vì chỉ kiểm `settings.freemodel_api_key`.
+- Thêm unit test `test_get_script_generator_accepts_deepseek_api_key` trong `tests/api/test_generate_script.py`.
+
+#### Danh sách file đã chỉnh sửa
+- `AI-review-BE/services/worker/src/worker/api/deps.py`
+- `AI-review-BE/services/worker/tests/api/test_generate_script.py`
+- `memory.md`
+
+### 2026-11-28 — Triển khai Modular / Scene-based Rendering, Alpha Compositing, Fit-Text & Kho 14 Scene chống trùng lặp (`modular-composer`)
+
+#### Đã làm
+1. **Pha 1 — Vá lỗi cắt chữ & timestamp clip video:**
+   - Vá 2 điểm thiếu `PTS-STARTPTS` (`setpts=0.69*(PTS-STARTPTS)` và `setpts=0.72*(PTS-STARTPTS)`) trong `worker/render/ffmpeg.py`.
+   - Tạo `worker/render/assets/stage_utils.js` (`StageUtils.fitText` bằng binary search `font-size` khi `scrollWidth > clientWidth || scrollHeight > clientHeight` + `freezeCssAnimations` chặn CSS `infinite`), nhúng vào cả 4 stage HTML (`kinetic_stage.html`, `modular_saas_stage.html`, `stomp_stage.html`, `swiss_stage.html`).
+   - Tạo `worker/render/text_budget.py` khóa cứng giới hạn số từ/ký tự theo khung `9:16` và `16:9` (chèn vào JSON Schema `maxLength`, system prompt và hậu kiểm) cho cả 4 `*_script_gen.py`.
+2. **Pha 2 — Lõi render song song theo scene + Alpha Overlay + Scene Cache:**
+   - Tạo `worker/render/scene_renderer.py` (`SceneJob`, `compute_scene_frame_ranges`, `compute_scene_cache_key`, `render_scenes_parallel`, `stitch_scenes_and_mix_audio`) và thêm biến cấu hình `RENDER_SCENE_WORKERS`, `RENDER_SCENE_CACHE_ENABLED`, `RENDER_SCENE_CACHE_MAX_MB` vào `worker/settings.py`.
+   - Nâng cấp toàn bộ 4 template Motion (`kinetic_promo.py`, `modular_saas.py`, `stomp_typo.py`, `swiss_lab.py`) sang `scene_renderer.py` (giữ nguyên match-cut cặp `minimal_story + brand_intro` và dual-layer transitions).
+3. **Pha 3 — Kho 14 Scene dùng chung & Template `modular-composer` (BE + FE):**
+   - Tạo `worker/render/assets/modular_shell.html` hỗ trợ 14 module cảnh (`text_punch`, `cursor_pill`, `split_reveal`, `clip_hero_overlay`, `ui_showcase`, `bento_grid`, `typing_box`, `feature_steps`, `clip_demo_overlay`, `bar_chart_pricing`, `wave_metrics`, `stat_counter_cards`, `cta_pulse`, `minimal_domain_outro`), hỗ trợ `transparent_bg` (`omitBackground: true`) và CSS Variables từ `--accent-color`.
+   - Tạo `worker/render/scene_registry.py` (thuật toán `pick_non_repeating_scenes` xoay vòng không hoàn lại 2 tầng + lịch sử chống lặp), `worker/render/composer_script_gen.py` và `worker/render/modular_composer.py` (khóa thời lượng theo TTS liền mạch `ContinuousAudio.segments`, hỗ trợ `scene_overrides` & overlay clip `.webm`).
+   - Đăng ký `modular-composer` và endpoint `POST /products/{product_id}/composer-script` vào `ffmpeg.py`, `runner/video.py`, `api/schemas.py`, `api/routes.py`, Next.js proxy `AI-review-FE/src/app/api/p1/[...path]/route.ts`, `modular-config.ts`, `studio/model.ts` và `p1-local/flow.tsx`.
+
+#### Danh sách file đã tạo / chỉnh sửa
+- **Tạo mới (Backend):** `worker/render/text_budget.py`, `worker/render/assets/stage_utils.js`, `worker/render/scene_renderer.py`, `worker/render/assets/modular_shell.html`, `worker/render/scene_registry.py`, `worker/render/composer_script_gen.py`, `worker/render/modular_composer.py`, `tests/test_scene_renderer.py`.
+- **Chỉnh sửa (Backend):** `worker/settings.py`, `worker/render/ffmpeg.py`, `worker/render/kinetic_promo.py`, `worker/render/modular_saas.py`, `worker/render/stomp_typo.py`, `worker/render/swiss_lab.py`, `worker/render/kinetic_script_gen.py`, `worker/render/modular_script_gen.py`, `worker/render/stomp_script_gen.py`, `worker/render/swiss_script_gen.py`, `worker/render/assets/{kinetic,modular_saas,stomp,swiss}_stage.html`, `worker/runner/video.py`, `worker/api/schemas.py`, `worker/api/routes.py`.
+- **Chỉnh sửa (Frontend):** `AI-review-FE/src/app/api/p1/[...path]/route.ts`, `AI-review-FE/src/features/p1-local/modular-config.ts`, `AI-review-FE/src/features/studio/model.ts`, `AI-review-FE/src/features/p1-local/flow.tsx`.
+- **Root:** `memory.md`.
+
+#### Kết quả kiểm tra
+- Backend `ruff check` & `ruff format --check`: **All checks passed (`exit 0`)**.
+- Backend `pyright` (toàn bộ module mới + `settings.py`): **0 errors, 0 warnings**.
+- Backend `pytest` (`test_scene_renderer.py` gồm Playwright E2E alpha overlay + fitText + Scene Cache, `test_kinetic_promo.py`, `test_settings.py`, `test_routes.py`, `test_video.py`): **81/81 passed (6.31s)**.
+- Frontend `tsc --noEmit`: **0 lỗi**; `corepack pnpm test`: **41/41 passed**.
+
+### 2026-11-28 — Căn giữa lại icon thùng rác xóa dự án (`.p1-project-delete`) trên sidebar
+
+#### Đã làm
+- Sửa `.studio-app .project-list .p1-project-delete` trong `AI-review-FE/src/app/studio.css`: reset `display: inline-flex; align-items: center; justify-content: center; grid-template-columns: none; gap: 0; padding: 0; min-height: 0` để không còn thừa hưởng lưới 3 cột + padding từ `.project-list button` làm lệch icon `<Trash2>` về mép phải.
+
+#### Danh sách file đã chỉnh sửa
+- `AI-review-FE/src/app/studio.css`
+- `memory.md`
 
 ### 2026-11-28 — Thêm tính năng dừng/hủy dự án đang chạy (BE `POST /jobs/{id}/cancel` + Proxy + nút "Dừng" trên FE) & gỡ kẹt job `8cb2c22d` (`commit: feat dual DeepSeek keys + job cancel UI/API + composer strip fix`)
 

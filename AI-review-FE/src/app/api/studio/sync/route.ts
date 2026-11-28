@@ -1,8 +1,35 @@
 import { createClient, type SupabaseClient, type User as AuthUser } from "@supabase/supabase-js";
 import { initialStudio, type Plan, type Transaction, type User } from "@/features/studio/model";
 
-const MAX_TX_PER_USER = 40;
+// Supabase nhúng toàn bộ app_metadata vào JWT access token; giữ studio_tx gọn (<= ~1.8KB)
+// để header Authorization: Bearer <jwt> luôn nằm xa dưới ngưỡng 8KB của Kong/Nginx.
+const MAX_TX_PER_USER = 10;
+const MAX_TX_REASON_LEN = 64;
+const MAX_TX_JSON_BYTES = 1800;
 const WELCOME_TOKENS = 2500;
+
+type StoredTx = {
+  id: string;
+  amount: number;
+  reason: string;
+  createdAt: string;
+};
+
+function compactTransactionsForJwt(txs: Transaction[]): StoredTx[] {
+  const out: StoredTx[] = [];
+  for (const tx of txs.slice(0, MAX_TX_PER_USER)) {
+    const item: StoredTx = {
+      id: String(tx.id).slice(0, 36),
+      amount: tx.amount,
+      reason: tx.reason.trim().slice(0, MAX_TX_REASON_LEN),
+      createdAt: tx.createdAt,
+    };
+    const nextBytes = new TextEncoder().encode(JSON.stringify([...out, item])).length;
+    if (out.length > 0 && nextBytes > MAX_TX_JSON_BYTES) break;
+    out.push(item);
+  }
+  return out;
+}
 
 type StoredUserStudio = {
   planId?: string;
@@ -228,7 +255,7 @@ export async function POST(request: Request) {
             active: current.active,
             name: current.name,
           },
-          studio_tx: nextTxs,
+          studio_tx: compactTransactionsForJwt(nextTxs),
         },
       });
       if (updErr) throw new Error(updErr.message);
@@ -330,7 +357,7 @@ export async function POST(request: Request) {
             active: current.active,
             name: current.name,
           },
-          studio_tx: nextTxs,
+          studio_tx: compactTransactionsForJwt(nextTxs),
         },
       });
       if (updErr) throw new Error(updErr.message);
@@ -366,7 +393,7 @@ export async function POST(request: Request) {
             active: current.active,
             name: current.name,
           },
-          studio_tx: nextTxs,
+          studio_tx: compactTransactionsForJwt(nextTxs),
         },
       });
       if (updErr) throw new Error(updErr.message);
@@ -400,7 +427,7 @@ export async function POST(request: Request) {
             active: current.active,
             name: current.name,
           },
-          studio_tx: nextTxs,
+          studio_tx: compactTransactionsForJwt(nextTxs),
         },
       });
       if (updErr) throw new Error(updErr.message);
@@ -442,7 +469,7 @@ export async function POST(request: Request) {
             active: nextActive,
             name: nextName,
           },
-          studio_tx: nextTxs,
+          studio_tx: compactTransactionsForJwt(nextTxs),
         },
       });
       if (updErr) throw new Error(updErr.message);

@@ -21,6 +21,7 @@ from worker.render.layouts import (
     plan_scene_layouts,
     resolve_surface_palette,
 )
+from worker.render.modular_composer import render_modular_composer
 from worker.render.modular_saas import render_modular_saas
 from worker.render.offset_lite_canvas import build_offset_lite_layers
 from worker.render.p1_variation import (
@@ -65,6 +66,7 @@ TEMPLATE_DEFAULT_TRANSITION: dict[str, str] = {
     "modular-saas": "none",
     "stomp-typo": "none",
     "swiss-lab": "none",
+    "modular-composer": "none",
 }
 VALID_CAPTION_STYLES = ("highlight-box", "karaoke-pop", "clean-minimal")
 TEMPLATE_DEFAULT_CAPTION_STYLE: dict[str, str] = {
@@ -76,6 +78,7 @@ TEMPLATE_DEFAULT_CAPTION_STYLE: dict[str, str] = {
     "modular-saas": "clean-minimal",
     "stomp-typo": "clean-minimal",
     "swiss-lab": "clean-minimal",
+    "modular-composer": "clean-minimal",
 }
 TEMPLATE_DEFAULT_BGM_PRESET: dict[str, str] = {
     "social-media": "upbeat-social",
@@ -86,6 +89,7 @@ TEMPLATE_DEFAULT_BGM_PRESET: dict[str, str] = {
     "modular-saas": "minimal-tech",
     "stomp-typo": "stomp-percussion",
     "swiss-lab": "minimal-tech",
+    "modular-composer": "upbeat-social",
 }
 
 PRO_TEMPLATES = {
@@ -98,6 +102,7 @@ PRO_TEMPLATES = {
     "modular-saas",
     "stomp-typo",
     "swiss-lab",
+    "modular-composer",
     "animation",
     "reels-aurora",
     "reels-editorial",
@@ -119,6 +124,7 @@ TEMPLATE_PALETTES = {
     "modular-saas": ("f3f4f4", "16a85c", "ffffff"),
     "stomp-typo": ("1d0e4b", "3ae873", "ffffff"),
     "swiss-lab": ("111111", "e53e22", "eae8e1"),
+    "modular-composer": ("f4f6fa", "16a85c", "ffffff"),
     "reels-aurora": ("160d35", "ff9a3d", "30205f"),
     "reels-editorial": ("efe9df", "e6372f", "28231f"),
     "reels-neon": ("070912", "22d3ee", "171b2d"),
@@ -1361,6 +1367,14 @@ def render_video(
         except Exception as exc:  # noqa: BLE001
             raise RenderError(f"Lỗi dựng swiss-lab: {exc}") from exc
         return RenderResult(video=sw_video, manifest=sw_manifest)
+    if req_template == "modular-composer":
+        try:
+            mc_video, mc_manifest = render_modular_composer(
+                script, options, output_dir, settings, tts
+            )
+        except (ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            raise RenderError(str(exc)) from exc
+        return RenderResult(video=mc_video, manifest=mc_manifest)
     scenes = script.get("scenes")
     if not isinstance(scenes, list) or not scenes:
         raise RenderError("script không có cảnh")
@@ -2286,7 +2300,7 @@ def render_video(
                     else:
                         spot_vid = ",vignette=angle=PI/5.5" if is_rp_fx else ""
                         media_prep = (
-                            f"setpts=0.69*PTS,scale={mw}:{mh}:flags=lanczos,setsar=1,"
+                            f"setpts=0.69*(PTS-STARTPTS),scale={mw}:{mh}:flags=lanczos,setsar=1,"
                             f"fps={fps}{spot_vid},format=rgba,"
                             f"fade=t=in:st={card_st_used:.2f}:d={b_fade_d:.2f}:alpha=1"
                         )
@@ -2573,7 +2587,7 @@ def render_video(
                 accent_strip_h = max(8, round(dot * 0.75))
                 accent_strip_x = card_x + card_w - border_px - accent_strip_w - 22
                 accent_strip_y = card_y + border_px + (bar_height - accent_strip_h) // 2
-                clip_speed = "setpts=0.72*PTS," if is_video_media else ""
+                clip_speed = "setpts=0.72*(PTS-STARTPTS)," if is_video_media else ""
                 dot_x0 = card_x + border_px + 20
                 bar_w = card_w - border_px * 2
 

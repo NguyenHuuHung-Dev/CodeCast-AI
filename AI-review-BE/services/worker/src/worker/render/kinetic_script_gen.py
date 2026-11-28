@@ -17,6 +17,11 @@ from urllib.parse import urlparse
 
 from worker.m1.llm import make_llm
 from worker.render.design import normalize_hex
+from worker.render.text_budget import (
+    apply_schema_max_lengths,
+    enforce_text_budget,
+    prompt_budget_rules,
+)
 
 log = logging.getLogger("worker.render.kinetic_script_gen")
 
@@ -229,6 +234,35 @@ KINETIC_SCRIPT_SCHEMA: dict[str, Any] = {
 }
 
 
+apply_schema_max_lengths(
+    KINETIC_SCRIPT_SCHEMA,
+    {
+        "pill_prefix": "headline",
+        "pill_highlight": "badge",
+        "blank_line1": "headline",
+        "blank_line2": "headline",
+        "pain_items": "badge",
+        "select_before": "word_punch",
+        "select_word": "badge",
+        "select_after": "badge",
+        "pillar_labels": "badge",
+        "beat_top": "badge",
+        "beat_mega": "word_punch",
+        "beat_bottom": "badge",
+        "trio_prefix": "word_punch",
+        "trio_words": "badge",
+        "cta_line1_pre": "badge",
+        "cta_line1_bold": "badge",
+        "cta_line2": "headline",
+        "cta_prompt_pre": "badge",
+        "cta_prompt_bold": "badge",
+        "cta_giant_top": "word_punch",
+        "cta_giant_bottom": "word_punch",
+    },
+    aspect_ratio="9:16",
+)
+
+
 def _host_from_url(url: str, fallback: str) -> str:
     try:
         host = urlparse(url).hostname or ""
@@ -253,19 +287,13 @@ def _split_brand_outro(product_name: str, host: str) -> tuple[str, str, str]:
 
 
 def _trim_words(text: str, max_words: int, max_chars: int) -> str:
-    cleaned = re.sub(r"\s+", " ", str(text or "")).strip(" ,;:-–—")
-    if not cleaned:
-        return ""
-    words = cleaned.split(" ")[:max_words]
-    out: list[str] = []
-    cur = 0
-    for w in words:
-        extra = len(w) + (1 if out else 0)
-        if out and cur + extra > max_chars:
-            break
-        out.append(w)
-        cur += extra
-    return " ".join(out) if out else cleaned[:max_chars]
+    return enforce_text_budget(
+        text,
+        "headline",
+        max_words=max_words,
+        max_chars=max_chars,
+        strip_trailing_punct=True,
+    )
 
 
 def _compact_pkb(pkb: dict[str, Any]) -> dict[str, Any]:
@@ -757,7 +785,8 @@ async def generate_kinetic_script(
         "   - cta_giant_top & cta_giant_bottom: 2 từ đơn IN HOA ghép thành khẩu hiệu cực mạnh "
         "(VD 'BỨT' / 'PHÁ' hoặc 'NHANH' / 'GỌN').\n"
         "2. Các trường *_narration viết thật ngắn (3–8 từ) khớp đúng từ hiển thị trên cảnh đó.\n"
-        "3. Nếu có 'Phiên bản trước đó', hãy chọn bộ từ khóa & góc đánh KHÁC HẲN."
+        "3. Nếu có 'Phiên bản trước đó', hãy chọn bộ từ khóa & góc đánh KHÁC HẲN.\n"
+        + prompt_budget_rules("9:16")
     )
 
     user_prompt = (
