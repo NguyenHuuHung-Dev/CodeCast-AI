@@ -62,7 +62,11 @@ def main() -> int:
     settings = Settings.from_env()
     try:
         settings.require("api", "runner")
-        provider = os.environ.get("LLM_PROVIDER", "gemini").strip().lower()
+        provider = (
+            (os.environ.get("LLM_EXTRACT_PROVIDER") or os.environ.get("LLM_PROVIDER", "gemini"))
+            .strip()
+            .lower()
+        )
         if "crawl" in types or settings.local_p1_mode:
             if provider == "freemodel":
                 if not settings.freemodel_api_key.get_secret_value():

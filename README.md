@@ -2,7 +2,9 @@
 
 Standalone research workspace separated from the `AI-review-BE` and `AI-review-FE` repositories into a single monorepo.
 
-> **Start here for full system context:** Read [SYSTEM-OVERVIEW.md](./SYSTEM-OVERVIEW.md) for a complete breakdown of the architecture, E2E workflows, crawling & PKB extraction, M2 & motion script generation, TTS/ElevenLabs audio pipeline, all 8 video templates, anti-repetition engine, and development gotchas.
+> **Start here for full system context:**
+> - Read [memory.md](./memory.md) **first** for the latest work log, active Dual-LLM setup, 2-pass Research feature, and open tasks (update `memory.md` after every completed task).
+> - Read [SYSTEM-OVERVIEW.md](./SYSTEM-OVERVIEW.md) for a complete breakdown of the architecture, E2E workflows, crawling & PKB extraction, M2 & motion script generation, TTS/ElevenLabs audio pipeline, all 8 video templates, anti-repetition engine, and development gotchas.
 
 ## Structure
 

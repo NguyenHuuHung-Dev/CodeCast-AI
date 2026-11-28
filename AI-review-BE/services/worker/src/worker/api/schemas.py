@@ -35,6 +35,10 @@ class CrawlRequest(Strict):
     creative_preferences: str | None = Field(default=None, max_length=4000)
     # Chỉ dùng trong demo local. Đây là id phiên cookie Playwright, không phải tài khoản/mật khẩu.
     auth_session_id: UUID | None = None
+    # Chế độ cào 2 lần: Lần 1 cào trực tiếp từ máy (ưu tiên) + Lần 2 AI Research bổ sung.
+    enable_research: bool = False
+    research_focus: str | None = Field(default=None, max_length=1000)
+    research_urls: list[str] = Field(default_factory=list, max_length=5)
 
 
 class LoginOpen(Strict):
@@ -93,6 +97,21 @@ class PkbRevise(Strict):
 
     name: str = Field(min_length=1, max_length=200)
     description: str = Field(min_length=1, max_length=4000)
+
+
+class PkbResearchRequest(Strict):
+    """Chạy lượt Research Lần 2 bổ sung cho PKB hiện có (luôn ưu tiên dữ liệu cào trực tiếp)."""
+
+    research_focus: str | None = Field(default=None, max_length=1000)
+    research_urls: list[str] = Field(default_factory=list, max_length=5)
+    crawl_job_id: UUID | None = None
+
+
+class PkbResearchOut(BaseModel):
+    version: int
+    report: dict[str, Any] = {}
+    warnings: list[str] = []
+    cost_breakdown: dict[str, Any] = {}
 
 
 class VersionCreated(BaseModel):

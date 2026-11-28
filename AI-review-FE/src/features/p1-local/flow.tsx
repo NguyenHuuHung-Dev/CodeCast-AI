@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
-import { Globe, Lock, RotateCcw, Sparkles, Zap, Check, ArrowRight, AudioLines, Pause, Play, Download, SlidersHorizontal } from "lucide-react";
+import { Globe, Lock, RotateCcw, Sparkles, Zap, Check, ArrowRight, AudioLines, Pause, Play, Download, SlidersHorizontal, Search, Layers } from "lucide-react";
 import "./local-p1.css";
 import { Wave3DCanvas } from "./wave-3d";
 import { getP1AccessToken, p1AuthHeaders, p1MediaUrl, recoverOrClearStaleP1Session } from "./auth";
@@ -560,6 +560,11 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const [videoGoal, setVideoGoal] = useState("brand");
   const [manualLogin, setManualLogin] = useState(false);
   const [discoveryMode, setDiscoveryMode] = useState<"public" | "authenticated">("public");
+  const [enableResearch, setEnableResearch] = useState(true);
+  const [researchFocus, setResearchFocus] = useState("");
+  const [researchUrlsText, setResearchUrlsText] = useState("");
+  const [researchLoading, setResearchLoading] = useState(false);
+  const [researchReport, setResearchReport] = useState<Json | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -768,6 +773,9 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         setVideoGoal(saved.videoGoal ?? "brand");
         setManualLogin(saved.manualLogin ?? false);
         setDiscoveryMode(saved.discoveryMode ?? (saved.manualLogin ? "authenticated" : "public"));
+        setEnableResearch(saved.enableResearch ?? true);
+        setResearchFocus(saved.researchFocus ?? "");
+        setResearchUrlsText(saved.researchUrlsText ?? "");
         setFeedback(saved.revisionFeedback ?? "");
         const videoPreferences = JSON.parse(
           localStorage.getItem(VIDEO_PREFS_KEY) ?? JSON.stringify(DEFAULT_VIDEO_PREFS),
@@ -814,7 +822,39 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
 
   const pkbData = record(pkb?.data);
   const features = list(pkbData.features);
+  const pricingPlans = list(record(pkbData.pricing).plans);
+  const useCases = list(pkbData.use_cases);
+  const audiencesList = list(pkbData.audiences);
+  const usps = list(pkbData.usp);
   const sources = list(pkb?.sources);
+  const sourceTypeById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const src of sources) {
+      const id = text(src.id);
+      if (id) map.set(id, text(src.page_type, "other"));
+    }
+    return map;
+  }, [sources]);
+  const directSourceCount = useMemo(
+    () => sources.filter(src => !text(src.page_type).startsWith("research")).length,
+    [sources],
+  );
+  const researchSourceCount = useMemo(
+    () => sources.filter(src => text(src.page_type).startsWith("research")).length,
+    [sources],
+  );
+  function isResearchOrigin(item: Json) {
+    const sid = text(item.source_id);
+    if (!sid) return false;
+    return (sourceTypeById.get(sid) ?? "").startsWith("research");
+  }
+  function parseResearchUrls(raw: string): string[] {
+    return raw
+      .split(/[\r\n,]+/)
+      .map(item => item.trim())
+      .filter(item => /^https?:\/\/.+/i.test(item))
+      .slice(0, 5);
+  }
   const scriptContent = record(script?.content);
   const scenes = list(scriptContent.scenes);
   const scriptNarrationWords = script ? narrationWordCount(script) : 0;
@@ -1145,9 +1185,13 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           return;
         }
 
-        // 2. Crawl & thu tư liệu thật (M1)
+        // 2. Crawl & thu tư liệu thật (M1 — hỗ trợ cào 2 lần: trực tiếp từ máy + AI Research)
         setAutoPhase("crawl");
-        setStatus("Automation: Đang thu thập nội dung website và chụp ảnh sản phẩm…");
+        setStatus(
+          enableResearch
+            ? "Automation: Đang cào 2 lần (Lần 1 trực tiếp từ máy → Lần 2 AI Research bổ sung)…"
+            : "Automation: Đang thu thập nội dung website và chụp ảnh sản phẩm…",
+        );
         const createdCrawl = await post<Json>(`products/${productId}/crawl`, {
           idempotency_key: idempotency("crawl"),
           owner_context: [
@@ -1156,18 +1200,25 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           ].filter(Boolean).join("\n") || null,
           creative_preferences: `Mục tiêu video: ${goal}`,
           auth_session_id: null,
+          enable_research: enableResearch,
+          research_focus: researchFocus.trim() || null,
+          research_urls: parseResearchUrls(researchUrlsText),
         });
         crawlJobId = text(createdCrawl.job_id);
-        save({ crawlJobId, loginRequired: false });
+        save({ crawlJobId, loginRequired: false, enableResearch, researchFocus, researchUrlsText });
         const finishedCrawl = await waitForJob(crawlJobId, value => {
           setCrawlJob(value);
           setStatus(
             value.status === "running"
-              ? "Automation: Đang đọc nội dung, trích xuất tính năng và chụp màn hình…"
+              ? enableResearch
+                ? "Automation: Đang cào trực tiếp từ máy, chạy AI Research bổ sung và chụp màn hình…"
+                : "Automation: Đang đọc nội dung, trích xuất tính năng và chụp màn hình…"
               : "Automation: Đang chờ runner local bắt đầu thu thập…",
           );
         });
         setCrawlJob(finishedCrawl);
+        const finishedResearch = record(record(finishedCrawl.result_manifest).research);
+        if (Object.keys(finishedResearch).length) setResearchReport(finishedResearch);
         version = Number(finishedCrawl.pkb_version);
         if (!Number.isInteger(version) || version < 1) {
           throw new Error("M1 hoàn tất nhưng chưa tạo PKB.");
@@ -1712,7 +1763,12 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
 
   async function runCrawl(productId: string, authSessionId?: string) {
     setStage("crawl");
-    setStatus("M1 đang nhận phiên truy cập, crawl dữ kiện và chụp tư liệu thật…");
+    setResearchReport(null);
+    setStatus(
+      enableResearch
+        ? "M1 đang cào 2 lần: Lần 1 cào trực tiếp từ máy (ưu tiên) → Lần 2 AI Research bổ sung…"
+        : "M1 đang nhận phiên truy cập, crawl dữ kiện và chụp tư liệu thật…",
+    );
     const created = await post<Json>(`products/${productId}/crawl`, {
       idempotency_key: idempotency("crawl"),
       owner_context: [
@@ -1724,21 +1780,71 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         preferences.trim(),
       ].filter(Boolean).join("\n") || null,
       auth_session_id: authSessionId ?? null,
+      enable_research: enableResearch,
+      research_focus: researchFocus.trim() || null,
+      research_urls: parseResearchUrls(researchUrlsText),
     });
     const crawlJobId = text(created.job_id);
-    save({ crawlJobId, loginRequired: false, authSessionId });
+    save({ crawlJobId, loginRequired: false, authSessionId, enableResearch, researchFocus, researchUrlsText });
     const job = await waitForJob(crawlJobId, value => {
       setCrawlJob(value);
-      setStatus(value.status === "running" ? "M1 đang crawl, trích xuất dữ kiện, chụp ảnh và quay clip thao tác đọc-only…" : "M1 đang chờ runner local…");
+      setStatus(
+        value.status === "running"
+          ? enableResearch
+            ? "M1 đang cào trực tiếp từ máy, chạy AI Research bổ sung (ưu tiên dữ liệu máy) và chụp màn hình…"
+            : "M1 đang crawl, trích xuất dữ kiện, chụp ảnh và quay clip thao tác đọc-only…"
+          : "M1 đang chờ runner local…",
+      );
     });
     setCrawlJob(job);
+    const manifestResearch = record(record(job.result_manifest).research);
+    if (Object.keys(manifestResearch).length) setResearchReport(manifestResearch);
     const version = Number(job.pkb_version);
     if (!Number.isInteger(version) || version < 1) throw new Error("M1 hoàn tất nhưng chưa tạo PKB.");
     const captured = list(record(job.result_manifest).assets);
     if (!captured.length) throw new Error("M1 chưa thu được ảnh sản phẩm hợp lệ; không cho tạo video chỉ có nền trắng.");
     save({ pkbVersion: version });
     await loadPkb(productId, version);
-    setStatus(`M1 đã tạo PKB và thu ${captured.length} tư liệu. Chủ sản phẩm cần kiểm tra trước khi tạo kịch bản.`);
+    const addedCount = Number(manifestResearch.total_added_items || 0);
+    setStatus(
+      enableResearch && addedCount > 0
+        ? `Hoàn tất cào 2 lần: giữ nguyên dữ liệu cào trực tiếp từ máy + AI Research bổ sung ${addedCount} dữ kiện mới (${captured.length} tư liệu).`
+        : `M1 đã tạo PKB và thu ${captured.length} tư liệu. Chủ sản phẩm cần kiểm tra trước khi tạo kịch bản.`,
+    );
+  }
+
+  async function runPkbResearch() {
+    if (!session.productId || !session.pkbVersion) return;
+    clearError();
+    setResearchLoading(true);
+    setBusy(true);
+    try {
+      setStatus("Đang chạy Research Lần 2 (ưu tiên giữ nguyên dữ liệu đã cào trực tiếp từ máy)…");
+      const res = await post<Json>(`products/${session.productId}/pkb/${session.pkbVersion}/research`, {
+        research_focus: researchFocus.trim() || null,
+        research_urls: parseResearchUrls(researchUrlsText),
+        crawl_job_id: session.crawlJobId ?? null,
+      });
+      const nextVersion = Number(res.version);
+      const rep = record(res.report);
+      setResearchReport(rep);
+      if (Number.isInteger(nextVersion) && nextVersion >= 1) {
+        save({ pkbVersion: nextVersion, researchFocus, researchUrlsText });
+        await loadPkb(session.productId, nextVersion);
+      }
+      const addedTotal = Number(rep.total_added_items || 0);
+      const resSources = Number(rep.research_sources_count || 0);
+      setStatus(
+        addedTotal > 0
+          ? `Research Lần 2 hoàn tất (bản v${nextVersion}): giữ nguyên dữ liệu cào từ máy và bổ sung thêm ${addedTotal} dữ kiện từ ${resSources} nguồn Research.`
+          : `Research Lần 2 đã quét ${resSources} nguồn bổ sung — toàn bộ dữ kiện chính đã đầy đủ từ bản cào trực tiếp trên máy (bản v${nextVersion}).`,
+      );
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setResearchLoading(false);
+      setBusy(false);
+    }
   }
 
   async function openLogin() {
@@ -1908,7 +2014,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       }
       const productId = text(product.id);
       const needsLogin = discoveryMode === "authenticated" || manualLogin;
-      save({ productId, url: url.trim(), ownerContext, preferences, audience, videoGoal, manualLogin: needsLogin, discoveryMode, crawlJobId: undefined, loginRequired: needsLogin });
+      save({ productId, url: url.trim(), ownerContext, preferences, audience, videoGoal, manualLogin: needsLogin, discoveryMode, enableResearch, researchFocus, researchUrlsText, crawlJobId: undefined, loginRequired: needsLogin });
       if (needsLogin) {
         save({ loginRequired: true, loginUrl: url.trim(), loginReason: "owner_requested" });
         setStatus("Chủ sản phẩm yêu cầu đăng nhập trước. M1 đang chờ bạn mở phiên truy cập.");
@@ -3197,6 +3303,57 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           </button>
         </fieldset>
 
+        <fieldset className="local-p1-discovery-modes">
+          <legend>Chế độ cào dữ liệu đầu vào (Research 2 lần)</legend>
+          <button type="button" className={enableResearch ? "active" : ""} aria-pressed={enableResearch} onClick={() => setEnableResearch(true)}>
+            <span className="local-p1-mode-ico" aria-hidden="true"><Layers size={15} strokeWidth={2} /></span>
+            <div className="local-p1-mode-copy">
+              <strong>Cào 2 lần: Máy + AI Research (Khuyên dùng)</strong>
+              <span>Lần 1 cào trực tiếp từ máy (ưu tiên giữ nguyên) + Lần 2 Research web & trang phụ bổ sung phần thiếu.</span>
+            </div>
+            <i className="local-p1-radio-dot" aria-hidden="true" />
+          </button>
+          <button type="button" className={!enableResearch ? "active" : ""} aria-pressed={!enableResearch} onClick={() => setEnableResearch(false)}>
+            <span className="local-p1-mode-ico" aria-hidden="true"><Globe size={15} strokeWidth={2} /></span>
+            <div className="local-p1-mode-copy">
+              <strong>Cào 1 lần (Chỉ trực tiếp từ máy)</strong>
+              <span>Chỉ lấy dữ liệu Crawl4AI trực tiếp trên website, không chạy lượt Research bổ sung.</span>
+            </div>
+            <i className="local-p1-radio-dot" aria-hidden="true" />
+          </button>
+        </fieldset>
+
+        {enableResearch && (
+          <div className="local-p1-research-intake">
+            <div className="local-p1-grid">
+              <label className="local-p1-field">
+                <span>Trọng tâm Research thêm <small>(tùy chọn)</small></span>
+                <input
+                  name="research_focus"
+                  maxLength={1000}
+                  value={researchFocus}
+                  onChange={event => setResearchFocus(event.target.value)}
+                  placeholder="VD: so sánh gói giá, điểm mạnh nổi bật, hạn chế, đối tượng dùng…"
+                />
+              </label>
+              <label className="local-p1-field">
+                <span>Link tham khảo bổ sung <small>(tùy chọn, tối đa 5 URL, cách nhau bằng xuống dòng)</small></span>
+                <textarea
+                  name="research_urls"
+                  rows={2}
+                  value={researchUrlsText}
+                  onChange={event => setResearchUrlsText(event.target.value)}
+                  placeholder={"https://docs.sanpham.com/pricing\nhttps://www.producthunt.com/posts/..."}
+                />
+              </label>
+            </div>
+            <p className="local-p1-research-rule">
+              <Check size={13} strokeWidth={2.4} aria-hidden="true" />
+              <span>Quy tắc hợp nhất: dữ liệu <strong>cào trực tiếp từ máy (Lần 1)</strong> luôn được ưu tiên tuyệt đối; Research (Lần 2) chỉ bổ sung thông tin còn thiếu và không bao giờ ghi đè giá/mô tả trực tiếp.</span>
+            </p>
+          </div>
+        )}
+
         <div className="local-p1-grid">
           <label className="local-p1-field">
             <span>Mục tiêu video</span>
@@ -3277,7 +3434,15 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         </div>
       </div>
       <div className="local-p1-pipeline">
-        <span>Đọc website</span><i>→</i><span>Tóm tắt tính năng</span><i>→</i><span>Chụp ảnh & clip</span><i>→</i><span>Sẵn sàng duyệt</span>
+        {enableResearch ? (
+          <>
+            <span>1. Cào trực tiếp (Ưu tiên)</span><i>→</i><span>2. AI Research bổ sung</span><i>→</i><span>Gộp PKB hoàn chỉnh</span><i>→</i><span>Chụp ảnh & clip</span><i>→</i><span>Sẵn sàng duyệt</span>
+          </>
+        ) : (
+          <>
+            <span>Đọc website</span><i>→</i><span>Tóm tắt tính năng</span><i>→</i><span>Chụp ảnh & clip</span><i>→</i><span>Sẵn sàng duyệt</span>
+          </>
+        )}
       </div>
     </section>}
 
@@ -3302,16 +3467,136 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         </label>
       </div>
 
+      <div className="local-p1-research-panel">
+        <div className="local-p1-research-head">
+          <div>
+            <strong><Search size={14} strokeWidth={2.2} aria-hidden="true" /> Nghiên cứu 2 lần (Ưu tiên dữ liệu cào trực tiếp từ máy)</strong>
+            <p>Dữ liệu cào trực tiếp từ website luôn được giữ làm gốc; Research Lần 2 chỉ lấp đầy phần thiếu (tính năng, bảng giá phụ, USP, use case, khán giả).</p>
+          </div>
+          <div className="local-p1-research-badges">
+            <span className="local-p1-origin-badge direct">Trực tiếp từ máy: {directSourceCount} nguồn</span>
+            <span className="local-p1-origin-badge research">AI Research: {researchSourceCount} nguồn</span>
+          </div>
+        </div>
+        {researchReport && Number(researchReport.total_added_items || 0) > 0 && (
+          <p className="local-p1-research-summary">
+            Đã bổ sung thêm <strong>{Number(researchReport.total_added_items)}</strong> dữ kiện mới từ Research (tính năng +{Number(record(researchReport.added_counts).features || 0)}, gói giá +{Number(record(researchReport.added_counts).plans || 0)}, use case +{Number(record(researchReport.added_counts).use_cases || 0)}, USP +{Number(record(researchReport.added_counts).usp || 0)}, khán giả +{Number(record(researchReport.added_counts).audiences || 0)}) và bảo toàn 100% dữ liệu trực tiếp từ máy.
+          </p>
+        )}
+        <div className="local-p1-grid">
+          <label className="local-p1-field">
+            <span>Trọng tâm Research bổ sung <small>(tùy chọn)</small></span>
+            <input
+              value={researchFocus}
+              maxLength={1000}
+              onChange={event => setResearchFocus(event.target.value)}
+              placeholder="VD: ưu nhược điểm, trường hợp sử dụng thực tế, gói doanh nghiệp…"
+            />
+          </label>
+          <label className="local-p1-field">
+            <span>Thêm URL nguồn Research <small>(tùy chọn, tối đa 5 link)</small></span>
+            <input
+              value={researchUrlsText}
+              onChange={event => setResearchUrlsText(event.target.value)}
+              placeholder="https://docs.example.com/features, https://..."
+            />
+          </label>
+        </div>
+        <div className="local-p1-research-actions">
+          <button type="button" className="secondary-button" onClick={runPkbResearch} disabled={busy || researchLoading}>
+            <Search size={14} strokeWidth={2.1} aria-hidden="true" />
+            {researchLoading ? "Đang chạy Research lần 2…" : researchSourceCount > 0 ? "Chạy Research bổ sung thêm" : "Chạy Research lần 2 (bổ sung & giữ dữ liệu máy)"}
+          </button>
+        </div>
+      </div>
+
       <h3 className="local-p1-section-title">Tính năng nổi bật ({features.length})</h3>
       <div className="local-p1-facts">
-        {features.length ? features.map((feature, index) => (
-          <article key={text(feature.id, String(index))}>
-            <strong>{text(feature.name, "Tính năng")}</strong>
-            <p>{text(feature.description, "Chưa có mô tả chi tiết.")}</p>
-            {text(feature.evidence) && <small>“{text(feature.evidence)}”</small>}
-          </article>
-        )) : <p className="local-p1-muted">Chưa trích xuất được danh sách tính năng riêng — AI sẽ bám theo mô tả ở trên.</p>}
+        {features.length ? features.map((feature, index) => {
+          const fromResearch = isResearchOrigin(feature);
+          return (
+            <article key={text(feature.id, String(index))}>
+              <div className="local-p1-fact-head">
+                <strong>{text(feature.name, "Tính năng")}</strong>
+                <span className={`local-p1-origin-pill ${fromResearch ? "research" : "direct"}`}>
+                  {fromResearch ? "Research bổ sung" : "Trực tiếp từ máy"}
+                </span>
+              </div>
+              <p>{text(feature.description, "Chưa có mô tả chi tiết.")}</p>
+              {text(feature.evidence) && <small>“{text(feature.evidence)}”</small>}
+            </article>
+          );
+        }) : <p className="local-p1-muted">Chưa trích xuất được danh sách tính năng riêng — AI sẽ bám theo mô tả ở trên.</p>}
       </div>
+
+      {!!pricingPlans.length && <>
+        <h3 className="local-p1-section-title">Bảng giá & gói dịch vụ ({pricingPlans.length})</h3>
+        <div className="local-p1-facts">
+          {pricingPlans.map((plan, index) => {
+            const fromResearch = isResearchOrigin(plan);
+            return (
+              <article key={`${text(plan.name, "plan")}-${index}`}>
+                <div className="local-p1-fact-head">
+                  <strong>{text(plan.name, "Gói")} — {text(plan.price_text, "Liên hệ")}</strong>
+                  <span className={`local-p1-origin-pill ${fromResearch ? "research" : "direct"}`}>
+                    {fromResearch ? "Research bổ sung" : "Trực tiếp từ máy"}
+                  </span>
+                </div>
+                {text(plan.evidence) && <small>“{text(plan.evidence)}”</small>}
+              </article>
+            );
+          })}
+        </div>
+      </>}
+
+      {(useCases.length > 0 || usps.length > 0 || audiencesList.length > 0) && <>
+        <h3 className="local-p1-section-title">Use cases, USP & Khán giả ({useCases.length + usps.length + audiencesList.length})</h3>
+        <div className="local-p1-facts">
+          {useCases.map((item, index) => {
+            const fromResearch = isResearchOrigin(item);
+            return (
+              <article key={`uc-${index}`}>
+                <div className="local-p1-fact-head">
+                  <strong>Use case: {text(item.title)}</strong>
+                  <span className={`local-p1-origin-pill ${fromResearch ? "research" : "direct"}`}>
+                    {fromResearch ? "Research bổ sung" : "Trực tiếp từ máy"}
+                  </span>
+                </div>
+                {text(item.evidence) && <small>“{text(item.evidence)}”</small>}
+              </article>
+            );
+          })}
+          {usps.map((item, index) => {
+            const fromResearch = isResearchOrigin(item);
+            return (
+              <article key={`usp-${index}`}>
+                <div className="local-p1-fact-head">
+                  <strong>USP: {text(item.text)}</strong>
+                  <span className={`local-p1-origin-pill ${fromResearch ? "research" : "direct"}`}>
+                    {fromResearch ? "Research bổ sung" : "Trực tiếp từ máy"}
+                  </span>
+                </div>
+                {text(item.evidence) && <small>“{text(item.evidence)}”</small>}
+              </article>
+            );
+          })}
+          {audiencesList.map((item, index) => {
+            const fromResearch = isResearchOrigin(item);
+            return (
+              <article key={`aud-${index}`}>
+                <div className="local-p1-fact-head">
+                  <strong>Khán giả: {text(item.segment)}</strong>
+                  <span className={`local-p1-origin-pill ${fromResearch ? "research" : "direct"}`}>
+                    {fromResearch ? "Research bổ sung" : "Trực tiếp từ máy"}
+                  </span>
+                </div>
+                {text(item.jtbd) && <p>{text(item.jtbd)}</p>}
+                {text(item.evidence) && <small>“{text(item.evidence)}”</small>}
+              </article>
+            );
+          })}
+        </div>
+      </>}
 
       {!!assets.length && session.crawlJobId && <>
         <h3 className="local-p1-section-title">Ảnh & clip thu được ({assets.length})</h3>
@@ -3328,16 +3613,21 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       <details className="local-p1-disclosure">
         <summary>Xem {sources.length} trang đã đọc & ghi chú an toàn</summary>
         <div className="local-p1-discovery-map">
-          {sources.length ? sources.map((source, index) => (
-            <article key={text(source.id, String(index))}>
-              <span>{String(index + 1).padStart(2, "0")}</span>
-              <div>
-                <strong>{text(source.page_type, "Trang sản phẩm").replaceAll("_", " ")}</strong>
-                <a href={text(source.url)} target="_blank" rel="noreferrer">{text(source.url)}</a>
-              </div>
-              <i>Đã đọc</i>
-            </article>
-          )) : <p>Chưa có trang nào được lập bản đồ.</p>}
+          {sources.length ? sources.map((source, index) => {
+            const isRes = text(source.page_type).startsWith("research");
+            return (
+              <article key={text(source.id, String(index))}>
+                <span>{String(index + 1).padStart(2, "0")}</span>
+                <div>
+                  <strong>{text(source.page_type, "Trang sản phẩm").replaceAll("_", " ")}</strong>
+                  <a href={text(source.url)} target="_blank" rel="noreferrer">{text(source.url)}</a>
+                </div>
+                <i className={isRes ? "local-p1-src-research" : "local-p1-src-direct"}>
+                  {isRes ? "Research bổ sung" : "Trực tiếp từ máy"}
+                </i>
+              </article>
+            );
+          }) : <p>Chưa có trang nào được lập bản đồ.</p>}
         </div>
         <p className="local-p1-disclosure-note">Trình duyệt tự động chỉ đọc nội dung và cuộn trang — không bấm thanh toán, đăng xuất hay gửi biểu mẫu.</p>
       </details>

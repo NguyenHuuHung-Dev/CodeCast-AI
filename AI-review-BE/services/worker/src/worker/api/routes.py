@@ -49,6 +49,8 @@ from worker.api.schemas import (
     LoginStatusOut,
     ModularScriptRequest,
     PkbCreate,
+    PkbResearchOut,
+    PkbResearchRequest,
     PkbRevise,
     ProductCreate,
     ProductOut,
@@ -69,7 +71,9 @@ from worker.api.storage import (
     make_storage,
 )
 from worker.auth.browser import LoginWindows
+from worker.m1.llm import make_llm
 from worker.m1.pkb.validate import validate_pkb
+from worker.m1.research import ResearchError, research_enrich_pkb
 from worker.m1.url import InvalidUrlError, normalize_product_url
 from worker.m2.assets_match import build_asset_catalog
 from worker.settings import Settings
@@ -416,6 +420,13 @@ def create_crawl_job(
         ):
             raise ApiError(422, "phiên đăng nhập không hợp lệ hoặc đã bị xóa")
         snapshot["auth_session_id"] = str(body.auth_session_id)
+    if body.enable_research:
+        snapshot["enable_research"] = True
+        if body.research_focus and body.research_focus.strip():
+            snapshot["research_focus"] = body.research_focus.strip()
+        clean_urls = [u.strip() for u in body.research_urls if u.strip()]
+        if clean_urls:
+            snapshot["research_urls"] = clean_urls
     job_id = _db_call(
         db.rpc,
         "create_generation_job",
@@ -706,6 +717,85 @@ def revise_pkb(product_id: UUID, version: int, body: PkbRevise, owner: OwnerDep,
         {"p_product_id": str(product_id), "p_data": data, "p_sources": sources},
     )
     return {"version": new_version}
+
+
+@router.post("/products/{product_id}/pkb/{version}/research", response_model=PkbResearchOut)
+async def research_pkb(
+    product_id: UUID,
+    version: int,
+    body: PkbResearchRequest,
+    owner: OwnerDep,
+    db: Db,
+    settings: SettingsDep,
+) -> Any:
+    """Chạy Research Lần 2 bổ sung cho PKB; luôn ưu tiên giữ nguyên dữ liệu đã cào trực tiếp."""
+    product = await run_in_threadpool(_product, db, owner, product_id)
+    current = await run_in_threadpool(
+        lambda: _one(
+            _read(
+                db,
+                owner,
+                "product_knowledge",
+                {"product_id": f"eq.{product_id}", "version": f"eq.{version}"},
+            ),
+            "PKB version",
+        )
+    )
+    if (current.get("data") or {}).get("schema_version") != "0.3":
+        raise ApiError(422, "chỉ hỗ trợ Research bổ sung trên PKB v0.3")
+
+    crawl_dir: Path | None = None
+    if body.crawl_job_id is not None:
+        cand = Path(settings.page_store_dir) / str(body.crawl_job_id)
+        if cand.is_dir():
+            crawl_dir = cand
+    else:
+        crawl_rows = await run_in_threadpool(
+            _read,
+            db,
+            owner,
+            "generation_jobs",
+            {"product_id": f"eq.{product_id}", "job_type": "eq.crawl", "status": "eq.completed"},
+        )
+        if crawl_rows:
+            store_dir = str((crawl_rows[-1].get("result_manifest") or {}).get("store_dir") or "")
+            if store_dir and Path(store_dir).is_dir():
+                crawl_dir = Path(store_dir)
+
+    try:
+        llm = make_llm(role="extract")
+    except ValueError as exc:
+        raise ApiError(503, f"chưa cấu hình LLM Research: {exc}") from exc
+
+    try:
+        result = await research_enrich_pkb(
+            direct_pkb=current["data"],
+            direct_sources=current["sources"],
+            website_url=str(product["website_url"]),
+            llm=llm,
+            crawl_dir=crawl_dir,
+            extra_urls=body.research_urls,
+            research_focus=body.research_focus,
+        )
+    except ResearchError as exc:
+        raise ApiError(502, str(exc)) from exc
+
+    new_version = await run_in_threadpool(
+        _db_call,
+        db.rpc,
+        "create_pkb_version",
+        {
+            "p_product_id": str(product_id),
+            "p_data": result.data,
+            "p_sources": result.sources,
+        },
+    )
+    return {
+        "version": new_version,
+        "report": result.report,
+        "warnings": result.warnings,
+        "cost_breakdown": result.cost_breakdown,
+    }
 
 
 @router.post("/products/{product_id}/pkb/{version}/review", response_model=ReviewOut)

@@ -67,7 +67,7 @@ def _summary(res: ExtractResult) -> None:
 async def _main(args: argparse.Namespace) -> int:
     crawl_dir, out = Path(args.crawl_dir), Path(args.out)
     crawl = CrawlResult.model_validate_json((crawl_dir / "crawl.json").read_text(encoding="utf-8"))
-    llm = make_llm()
+    llm = make_llm(role="extract")
     try:
         res = await extract_product(crawl, LocalPageStore(crawl_dir), llm)
     except ExtractError as e:

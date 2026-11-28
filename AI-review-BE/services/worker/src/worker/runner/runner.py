@@ -30,7 +30,9 @@ from worker.api.db import Database, Row
 from worker.api.errors import DatabaseError
 from worker.api.m2_input import build_m2_input
 from worker.api.storage import CRAWL_ASSETS_BUCKET, Storage
+from worker.m1.llm import make_llm
 from worker.m1.models import CrawlResult
+from worker.m1.research import research_enrich_pkb
 from worker.runner.steps import (
     CrawlStep,
     ExtractOutcome,
@@ -219,9 +221,53 @@ class JobRunner:
             )
 
         extract: ExtractOutcome | None = None
+        research_manifest: dict[str, Any] | None = None
         pkb_version = job.get("pkb_version")
         if pkb_version is None and self._extract is not None:
             extract = await self._extract(crawl, out_dir)
+            final_data = extract.data
+            final_sources = extract.sources
+            final_cost = extract.cost_breakdown
+            final_warnings = list(extract.warnings)
+            if snapshot.get("enable_research"):
+                try:
+                    research_llm = make_llm(role="extract")
+                    research_res = await research_enrich_pkb(
+                        direct_pkb=final_data,
+                        direct_sources=final_sources,
+                        website_url=url,
+                        llm=research_llm,
+                        crawl_dir=out_dir,
+                        extra_urls=snapshot.get("research_urls") or (),
+                        research_focus=snapshot.get("research_focus"),
+                    )
+                    final_data = research_res.data
+                    final_sources = research_res.sources
+                    final_warnings.extend(research_res.warnings)
+                    combined_items = [
+                        *(final_cost.get("items") or []),
+                        *(research_res.cost_breakdown.get("items") or []),
+                    ]
+                    final_cost = {
+                        "schema_version": 1,
+                        "currency": "USD",
+                        "items": combined_items,
+                    }
+                    research_manifest = {"status": "completed", **research_res.report}
+                except Exception as exc:  # noqa: BLE001 - luôn giữ PKB cào trực tiếp từ máy
+                    log.warning(
+                        "job %s: research pass 2 fallback về dữ liệu trực tiếp: %s", job_id, exc
+                    )
+                    research_manifest = {
+                        "status": "fallback_direct_only",
+                        "warning": f"{type(exc).__name__}: {exc}"[:300],
+                    }
+            extract = ExtractOutcome(
+                data=final_data,
+                sources=final_sources,
+                cost_breakdown=final_cost,
+                warnings=final_warnings,
+            )
             pkb_version = self._db.rpc(
                 "create_pkb_version",
                 {"p_product_id": product_id, "p_data": extract.data, "p_sources": extract.sources},
@@ -230,6 +276,8 @@ class JobRunner:
             self._db.update("generation_jobs", {"id": f"eq.{job_id}"}, {"pkb_version": pkb_version})
 
         manifest = build_manifest(crawl, out_dir, extract)
+        if research_manifest is not None:
+            manifest["research"] = research_manifest
         if self._media is not None:
             assets: list[dict[str, Any]] = []
             media_warning: str | None = None

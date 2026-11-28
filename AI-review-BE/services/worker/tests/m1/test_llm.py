@@ -176,6 +176,32 @@ def test_settings_doc_tu_env() -> None:
         {"LLM_PROVIDER": "fixture", "LLM_RETRY_DELAYS_S": "1,2", "GEMINI_API_KEY": "k"}
     )
     assert s.provider == "fixture" and s.retry_delays_s == (1, 2) and s.api_key == "k"
+    assert LLMSettings(model="gemini-3.8-flash").prices == (0.75, 3.75)
+    assert LLMSettings(model="gemini-4-hydrogen").prices == (1.50, 7.50)
+
+    dual_env = {
+        "LLM_EXTRACT_PROVIDER": "freemodel",
+        "LLM_EXTRACT_MODEL": "deepseek-v4.1-flash-1017",
+        "LLM_EXTRACT_BASE_URL": "https://api.pgsgrove.com/v1",
+        "FREEMODEL_API_KEY": "pgs-key",
+        "LLM_PROVIDER": "gemini",
+        "LLM_MODEL": "gemini-3.8-flash",
+        "GEMINI_API_KEY": "gem-key",
+    }
+    ext = LLMSettings.from_env(dual_env, role="extract")
+    assert (ext.provider, ext.model, ext.base_url, ext.api_key) == (
+        "freemodel",
+        "deepseek-v4.1-flash-1017",
+        "https://api.pgsgrove.com/v1",
+        "pgs-key",
+    )
+    script = LLMSettings.from_env(dual_env)
+    assert (script.provider, script.model, script.api_key) == (
+        "gemini",
+        "gemini-3.8-flash",
+        "gem-key",
+    )
+
     with pytest.raises(ValueError, match="chưa có giá"):
         _ = LLMSettings(model="unknown-model").prices
 
@@ -243,6 +269,43 @@ def test_gemini_doi_loi_sdk_va_loi_mang_thanh_provider_error() -> None:
     assert e.status_code == 429 and classify_429(e.details) == "rpd"
     for exc in (aiohttp.ClientConnectionError("down"), TimeoutError(), httpx.ConnectError("x")):
         assert _gemini_error(exc).status_code is None
+
+
+def test_gemini_4_hydrogen_bo_qua_temperature() -> None:
+    captured: list[Any] = []
+
+    class _CapturingModels:
+        async def generate_content(self, **kwargs: Any) -> Any:
+            captured.append(kwargs)
+            return SimpleNamespace(
+                text='{"ok": true}',
+                usage_metadata=SimpleNamespace(
+                    prompt_token_count=10,
+                    candidates_token_count=5,
+                    thoughts_token_count=0,
+                ),
+                candidates=[SimpleNamespace(finish_reason="STOP")],
+            )
+
+    t = GeminiTransport(api_key="test-key", timeout_s=1)
+    t._client = SimpleNamespace(aio=SimpleNamespace(models=_CapturingModels()))  # type: ignore[assignment]
+
+    async def call(model: str) -> None:
+        await t.generate(
+            model=model,
+            system="s",
+            prompt="p",
+            response_schema={"type": "object"},
+            temperature=0.0,
+            max_output_tokens=32768,
+        )
+
+    asyncio.run(call("gemini-4-hydrogen"))
+    asyncio.run(call("gemini-3.8-flash"))
+    asyncio.run(call("gemini-3.5-flash-lite"))
+    assert captured[0]["config"].temperature is None
+    assert captured[1]["config"].temperature is None
+    assert captured[2]["config"].temperature == 0.0
 
 
 def test_make_llm_fixture_doc_file(tmp_path: Path) -> None:

@@ -24,9 +24,16 @@ def test_success_maps_result(monkeypatch: pytest.MonkeyPatch) -> None:
             warnings=["w"],
         )
 
-    monkeypatch.setattr(steps, "make_llm", lambda: object())
+    seen_roles: list[object] = []
+
+    def fake_make_llm(*, role=None):  # type: ignore[no-untyped-def]
+        seen_roles.append(role)
+        return object()
+
+    monkeypatch.setattr(steps, "make_llm", fake_make_llm)
     monkeypatch.setattr(steps, "extract_product", fake_extract)
     out = call()
+    assert seen_roles == ["extract"]
     assert out.data == {"identity": {}} and out.sources == [{"source_id": "src_01"}]
     assert out.cost_breakdown == {"items": []} and out.warnings == ["w"]
 
@@ -35,7 +42,7 @@ def test_extract_error_keeps_retryable_and_cost(monkeypatch: pytest.MonkeyPatch)
     async def boom(crawl, store, llm):  # type: ignore[no-untyped-def]
         raise ExtractError(ExtractErrorCode.NO_PAGES, "không có trang", retryable=True)
 
-    monkeypatch.setattr(steps, "make_llm", lambda: object())
+    monkeypatch.setattr(steps, "make_llm", lambda **_: object())
     monkeypatch.setattr(steps, "extract_product", boom)
     with pytest.raises(StepError) as e:
         call()
@@ -44,7 +51,7 @@ def test_extract_error_keeps_retryable_and_cost(monkeypatch: pytest.MonkeyPatch)
 
 
 def test_bad_llm_config_is_not_retryable(monkeypatch: pytest.MonkeyPatch) -> None:
-    def bad():  # type: ignore[no-untyped-def]
+    def bad(**_):  # type: ignore[no-untyped-def]
         raise ValueError("LLM_PROVIDER=fixture cần LLM_FIXTURE_PATH")
 
     monkeypatch.setattr(steps, "make_llm", bad)

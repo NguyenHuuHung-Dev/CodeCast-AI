@@ -718,3 +718,121 @@
 @media(max-width:640px) { .local-p1 { padding:14px 12px 44px; } .local-p1-auto-canvas { padding:14px 12px 8px; } .local-p1-auto-motion-btn span { display:none; } .local-p1-card { padding:16px 14px; } .local-p1-grid,.local-p1-config,.local-p1-color-pickers,.local-p1-media-review,.local-p1-storyboard article,.local-p1-discovery-modes,.local-p1-palettes { grid-template-columns:1fr; } .local-p1-template-catalog { grid-template-columns:1fr 1fr; } .local-p1-footer-bar { flex-direction:column; align-items:stretch; } }
 @media(prefers-reduced-motion:reduce) { .local-p1-spinner { animation:none; } }
 @media(forced-colors:active) { .local-p1-steps li.active, .local-p1-discovery-modes button.active, .local-p1-auto-frame { outline:2px solid Highlight; } .local-p1-auto-progress { --auto-progress-fill:Highlight; } }
+
+/* --- Two-Pass Research (Direct Machine Priority + AI Research) --- */
+.local-p1-research-intake,
+.local-p1-research-panel {
+  border: 1px solid color-mix(in srgb, var(--accent, #2563eb) 22%, var(--border, #e5e7eb));
+  background: color-mix(in srgb, var(--accent, #2563eb) 4%, var(--surface, #ffffff));
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: grid;
+  gap: 12px;
+}
+
+.local-p1-research-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.local-p1-research-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.94rem;
+}
+
+.local-p1-research-head p,
+.local-p1-research-rule,
+.local-p1-research-summary {
+  margin: 4px 0 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--muted, #52525b);
+}
+
+.local-p1-research-rule {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 0;
+}
+
+.local-p1-research-rule svg {
+  flex: none;
+  margin-top: 2px;
+  color: #16a34a;
+}
+
+.local-p1-research-summary {
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: color-mix(in srgb, #16a34a 9%, transparent);
+  color: inherit;
+}
+
+.local-p1-research-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.local-p1-origin-badge,
+.local-p1-origin-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.local-p1-origin-badge.direct,
+.local-p1-origin-pill.direct,
+.local-p1-discovery-map i.local-p1-src-direct {
+  background: color-mix(in srgb, #16a34a 14%, transparent);
+  color: #15803d;
+}
+
+.local-p1-origin-badge.research,
+.local-p1-origin-pill.research,
+.local-p1-discovery-map i.local-p1-src-research {
+  background: color-mix(in srgb, #2563eb 14%, transparent);
+  color: #1d4ed8;
+}
+
+.dark .local-p1-origin-badge.direct,
+.dark .local-p1-origin-pill.direct,
+.dark .local-p1-discovery-map i.local-p1-src-direct {
+  color: #4ade80;
+}
+
+.dark .local-p1-origin-badge.research,
+.dark .local-p1-origin-pill.research,
+.dark .local-p1-discovery-map i.local-p1-src-research {
+  color: #60a5fa;
+}
+
+.local-p1-fact-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.local-p1-research-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.local-p1-research-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

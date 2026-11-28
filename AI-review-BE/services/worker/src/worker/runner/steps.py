@@ -112,11 +112,12 @@ class Crawl4AICrawlStep:
 
 
 class GeminiExtractStep:
-    """Adapter mặc định: `extract_product` của M1 (1 lời gọi LLM), provider theo `LLM_PROVIDER`."""
+    """Adapter mặc định: `extract_product` của M1 (1 lời gọi LLM), provider theo
+    `LLM_EXTRACT_PROVIDER` (fallback `LLM_PROVIDER`)."""
 
     async def __call__(self, crawl: CrawlResult, out_dir: Path) -> ExtractOutcome:
         try:
-            llm = make_llm()
+            llm = make_llm(role="extract")
         except ValueError as e:  # cấu hình LLM sai (vd. fixture thiếu đường dẫn): không retry
             raise StepError(f"cấu hình LLM không hợp lệ: {e}") from e
         try:
