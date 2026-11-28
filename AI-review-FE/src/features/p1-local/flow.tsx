@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
-import { Globe, Lock, RotateCcw, Sparkles, Zap, Check, ArrowRight, AudioLines, Pause, Play, Download, SlidersHorizontal, Search, Layers } from "lucide-react";
+import { Globe, Lock, RotateCcw, Sparkles, Zap, Check, ArrowRight, AudioLines, Pause, Play, Square, Download, SlidersHorizontal, Search, Layers } from "lucide-react";
 import "./local-p1.css";
 import { Wave3DCanvas } from "./wave-3d";
 import { getP1AccessToken, p1AuthHeaders, p1MediaUrl, recoverOrClearStaleP1Session } from "./auth";
@@ -502,13 +502,47 @@ async function post<T>(path: string, body: Json): Promise<T> {
   return api<T>(path, { method: "POST", body: JSON.stringify(body) });
 }
 
-async function waitForJob(jobId: string, onTick: (job: Json) => void): Promise<Json> {
+class RunCancelledError extends Error {
+  constructor(msg = "Đã dừng dự án theo yêu cầu.") {
+    super(msg);
+    this.name = "RunCancelledError";
+  }
+}
+
+async function waitForJob(
+  jobId: string,
+  onTick: (job: Json) => void,
+  signal?: AbortSignal,
+): Promise<Json> {
   for (let attempt = 0; attempt < 900; attempt += 1) {
+    if (signal?.aborted) throw new RunCancelledError();
     const job = await api<Json>(`jobs/${jobId}`);
+    if (signal?.aborted) throw new RunCancelledError();
     onTick(job);
     if (job.status === "completed") return job;
-    if (job.status === "failed") throw new Error(text(job.error, "Tác vụ thất bại."));
-    await new Promise(resolve => setTimeout(resolve, 2000));
+    if (job.status === "failed") {
+      const errText = text(job.error, "Tác vụ thất bại.");
+      if (errText.includes("Đã dừng bởi người dùng")) throw new RunCancelledError(errText);
+      throw new Error(errText);
+    }
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, 2000);
+      function onAbort() {
+        clearTimeout(timer);
+        reject(new RunCancelledError());
+      }
+      if (signal) {
+        if (signal.aborted) {
+          clearTimeout(timer);
+          reject(new RunCancelledError());
+        } else {
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+      }
+    });
   }
   throw new Error("Tác vụ chạy quá 30 phút. Có thể mở lại trang để tiếp tục theo dõi.");
 }
@@ -660,6 +694,44 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const [swissPreviewIdx, setSwissPreviewIdx] = useState(0);
   const swissAutoKeyRef = useRef<string>("");
   const [videoJob, setVideoJob] = useState<Json | null>(null);
+  const [stoppingRun, setStoppingRun] = useState(false);
+  const activeRunAbortRef = useRef<AbortController | null>(null);
+  const activeJobIdRef = useRef<string>("");
+
+  function beginAbortableRun(): AbortSignal {
+    activeRunAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeRunAbortRef.current = controller;
+    return controller.signal;
+  }
+
+  async function stopActiveRun() {
+    if (stoppingRun) return;
+    setStoppingRun(true);
+    try {
+      activeRunAbortRef.current?.abort();
+      activeRunAbortRef.current = null;
+      const targetJobId =
+        activeJobIdRef.current
+        || sessionRef.current.videoJobId
+        || sessionRef.current.crawlJobId
+        || "";
+      activeJobIdRef.current = "";
+      if (targetJobId) {
+        await post<Json>(`jobs/${targetJobId}/cancel`, {}).catch(() => undefined);
+      }
+      save({
+        crawlJobId: sessionRef.current.pkbVersion ? sessionRef.current.crawlJobId : undefined,
+        videoJobId: undefined,
+      });
+      setAutoRunning(false);
+      setBusy(false);
+      setError("");
+      setStatus("Đã dừng dự án theo yêu cầu.");
+    } finally {
+      setStoppingRun(false);
+    }
+  }
 
   const parsedKineticScript = useMemo(() => {
     const raw = kineticScriptJson.trim();
@@ -1083,6 +1155,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     setAutoPhase("product");
     setAutoElapsedSec(0);
     setAutoSubmittedUrl(cleanUrl);
+    const runSignal = beginAbortableRun();
+    activeJobIdRef.current = "";
     setStage("crawl");
     setUrl(cleanUrl);
     setTemplate(tpl);
@@ -1197,6 +1271,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           research_urls: parseResearchUrls(researchUrlsText),
         });
         crawlJobId = text(createdCrawl.job_id);
+        activeJobIdRef.current = crawlJobId;
         save({ crawlJobId, loginRequired: false, enableResearch, researchFocus, researchUrlsText });
         const finishedCrawl = await waitForJob(crawlJobId, value => {
           setCrawlJob(value);
@@ -1207,7 +1282,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 : "Automation: Đang đọc nội dung, trích xuất tính năng và chụp màn hình…"
               : "Automation: Đang chờ runner local bắt đầu thu thập…",
           );
-        });
+        }, runSignal);
+        activeJobIdRef.current = "";
         setCrawlJob(finishedCrawl);
         const finishedResearch = record(record(finishedCrawl.result_manifest).research);
         if (Object.keys(finishedResearch).length) setResearchReport(finishedResearch);
@@ -1713,6 +1789,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         },
       });
       const videoJobId = text(createdVideo.job_id);
+      activeJobIdRef.current = videoJobId;
       save({ videoJobId });
       const finishedVideo = await waitForJob(videoJobId, value => {
         setVideoJob(value);
@@ -1723,7 +1800,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               : "Automation: Đang phối nhạc, hiệu ứng âm thanh, dựng từng cảnh FFmpeg và kiểm tra QA…")
             : "Automation: Đang chờ runner local nhận tác vụ dựng video…",
         );
-      });
+      }, runSignal);
+      activeJobIdRef.current = "";
       setVideoJob(finishedVideo);
       const doneManifest = record(finishedVideo.result_manifest);
       const doneQa = record(doneManifest.qa);
@@ -1746,9 +1824,15 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       setStatus("Automation hoàn tất! Video đã dựng xong và đã chạy QA.");
     } catch (cause) {
       setAutoRunning(false);
-      setError(message(cause));
-      setStatus("Automation tạm dừng do lỗi. Bạn có thể chỉnh tiếp ở chế độ thủ công.");
+      if (cause instanceof RunCancelledError) {
+        setError("");
+        setStatus("Đã dừng dự án theo yêu cầu.");
+      } else {
+        setError(message(cause));
+        setStatus("Automation tạm dừng do lỗi. Bạn có thể chỉnh tiếp ở chế độ thủ công.");
+      }
     } finally {
+      activeJobIdRef.current = "";
       setBusy(false);
     }
   }
@@ -1777,6 +1861,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       research_urls: parseResearchUrls(researchUrlsText),
     });
     const crawlJobId = text(created.job_id);
+    const runSignal = beginAbortableRun();
+    activeJobIdRef.current = crawlJobId;
     save({ crawlJobId, loginRequired: false, authSessionId, enableResearch, researchFocus, researchUrlsText });
     const job = await waitForJob(crawlJobId, value => {
       setCrawlJob(value);
@@ -1787,7 +1873,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             : "M1 đang crawl, trích xuất dữ kiện, chụp ảnh và quay clip thao tác đọc-only…"
           : "M1 đang chờ runner local…",
       );
-    });
+    }, runSignal);
+    activeJobIdRef.current = "";
     setCrawlJob(job);
     const manifestResearch = record(record(job.result_manifest).research);
     if (Object.keys(manifestResearch).length) setResearchReport(manifestResearch);
@@ -2922,7 +3009,19 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                   </div>
                   <div className="local-p1-auto-tile-meta">
                     <span className="local-p1-auto-tile-caption" title={autoLiveCaption}>{autoLiveCaption}</span>
-                    <span className="local-p1-auto-tile-time">{formatClock(autoElapsedSec)}</span>
+                    <div className="local-p1-auto-tile-right">
+                      <span className="local-p1-auto-tile-time">{formatClock(autoElapsedSec)}</span>
+                      <button
+                        type="button"
+                        className="local-p1-stop-btn"
+                        onClick={() => void stopActiveRun()}
+                        disabled={stoppingRun}
+                        title="Dừng dự án đang chạy ngay lập tức"
+                      >
+                        <Square size={10} fill="currentColor" aria-hidden="true" />
+                        <span>{stoppingRun ? "Đang dừng…" : "Dừng"}</span>
+                      </button>
+                    </div>
                   </div>
                 </article>
               )}
@@ -3028,7 +3127,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                     value={kineticAudioMode}
                     onChange={event => setKineticAudioMode(event.target.value as KineticAudioMode)}
                   >
-                    <option value="music-sfx">Nhạc + SFX (không giọng đọc)</option>
+                    <option value="music-sfx">Nhạc + SFX</option>
                     <option value="voiceover">Giọng đọc + Nhạc</option>
                   </select>
                 </label>
@@ -3429,6 +3528,17 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             <span>Đọc website</span><i>→</i><span>Tóm tắt tính năng</span><i>→</i><span>Chụp ảnh & clip</span><i>→</i><span>Sẵn sàng duyệt</span>
           </>
         )}
+      </div>
+      <div className="local-p1-actions">
+        <button
+          type="button"
+          className="local-p1-stop-btn"
+          onClick={() => void stopActiveRun()}
+          disabled={stoppingRun}
+        >
+          <Square size={10} fill="currentColor" aria-hidden="true" />
+          <span>{stoppingRun ? "Đang dừng…" : "Dừng thu thập"}</span>
+        </button>
       </div>
     </section>}
 

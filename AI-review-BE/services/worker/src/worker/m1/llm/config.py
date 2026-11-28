@@ -68,13 +68,28 @@ class LLMSettings(BaseModel):
             return env.get(ENV_PREFIX + suffix)
 
         provider = (_get("PROVIDER") or "gemini").strip().lower() or "gemini"
+        resolved_base_url = (_get("BASE_URL") or cls.model_fields["base_url"].default or "").strip()
+        scoped_api_key = (env.get(role_prefix + "API_KEY", "") if role_prefix else "").strip()
+        if scoped_api_key:
+            api_key = scoped_api_key
+        elif provider == "freemodel":
+            if "deepseek.com" in resolved_base_url.lower():
+                api_key = (
+                    env.get("DEEPSEEK_API_KEY", "").strip()
+                    or env.get("LLM_API_KEY", "").strip()
+                    or env.get("FREEMODEL_API_KEY", "").strip()
+                )
+            else:
+                api_key = (
+                    env.get("LLM_API_KEY", "").strip()
+                    or env.get("FREEMODEL_API_KEY", "").strip()
+                )
+        else:
+            api_key = env.get("GEMINI_API_KEY", "").strip() or env.get("LLM_API_KEY", "").strip()
+
         values: dict[str, Any] = {
             "provider": provider,
-            "api_key": (
-                env.get("FREEMODEL_API_KEY", "")
-                if provider == "freemodel"
-                else env.get("GEMINI_API_KEY", "")
-            ),
+            "api_key": api_key,
         }
         if provider == "freemodel" and not _get("MODEL"):
             values["model"] = "gpt-6.1-sol"

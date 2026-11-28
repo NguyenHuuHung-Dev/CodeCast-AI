@@ -230,7 +230,7 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
                   value={p1AudioMode}
                   onChange={e => setP1AudioMode(e.target.value as "music-sfx" | "voiceover")}
                 >
-                  <option value="music-sfx">{t("Nhạc + SFX (không giọng đọc)", "Music + SFX (no voice)")}</option>
+                  <option value="music-sfx">{t("Nhạc + SFX", "Music + SFX")}</option>
                   <option value="voiceover">{t("Giọng đọc + Nhạc", "Voiceover + Music")}</option>
                 </select>
               </label>

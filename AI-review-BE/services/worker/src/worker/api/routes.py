@@ -537,6 +537,27 @@ def get_job(job_id: UUID, who: AnyoneDep, db: Db) -> Any:
     )
 
 
+@router.post("/jobs/{job_id}/cancel")
+def cancel_job(job_id: UUID, who: AnyoneDep, db: Db) -> Any:
+    """Cho phép chủ sở hữu dừng ngay một job đang `queued` hoặc `running`."""
+    job = _one(
+        _read(db, who, "generation_jobs", {"id": f"eq.{job_id}", "select": JOB_COLUMNS}), "job"
+    )
+    if job.get("status") in {"completed", "failed"}:
+        return job
+    rows = _db_call(
+        db.update,
+        "generation_jobs",
+        {"id": f"eq.{job_id}"},
+        {
+            "status": "failed",
+            "error": "Đã dừng bởi người dùng",
+            "finished_at": datetime.now(UTC).isoformat(),
+        },
+    )
+    return _one(rows, "job")
+
+
 @router.get("/jobs/{job_id}/video")
 def get_job_video(
     job_id: UUID,

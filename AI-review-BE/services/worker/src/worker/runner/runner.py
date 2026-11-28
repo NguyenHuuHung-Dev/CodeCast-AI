@@ -328,6 +328,10 @@ class JobRunner:
         }
         if extract is not None:
             patch["cost_breakdown"] = extract.cost_breakdown
+        if self._is_cancelled(job_id):
+            self._not_before.pop(job_id, None)
+            log.info("job %s: đã bị người dùng dừng trước khi ghi completed", job_id)
+            return
         self._db.update("generation_jobs", {"id": f"eq.{job_id}"}, patch)
         self._not_before.pop(job_id, None)
         log.info(
@@ -422,10 +426,27 @@ class JobRunner:
         self._not_before.pop(job_id, None)
         log.info("job %s: video %s (%s)", job_id, outcome.manifest.get("status"), out_dir)
 
+    def _is_cancelled(self, job_id: str) -> bool:
+        try:
+            rows = self._db.select(
+                "generation_jobs",
+                {"id": f"eq.{job_id}", "select": "status,error"},
+            )
+            if rows and rows[0].get("status") == "failed":
+                err = str(rows[0].get("error") or "")
+                return "Đã dừng bởi người dùng" in err
+        except Exception:  # noqa: BLE001
+            return False
+        return False
+
     def _fail(
         self, job: Row, message: str, *, retryable: bool, cost: dict[str, Any] | None = None
     ) -> None:
         job_id, attempts = str(job["id"]), int(job.get("attempts") or 0)
+        if self._is_cancelled(job_id):
+            self._not_before.pop(job_id, None)
+            log.info("job %s: đã bị người dùng dừng, bỏ qua retry/ghi đè lỗi", job_id)
+            return
         message = _clip(message)
         if retryable and attempts < self._settings.runner_max_attempts:
             delay = self._settings.runner_retry_backoff_s * (2 ** (attempts - 1))
@@ -438,6 +459,10 @@ class JobRunner:
         patch: dict[str, Any] = {"status": "failed", "error": message or "lỗi không rõ"}
         if cost:
             patch["cost_breakdown"] = cost
+        if self._is_cancelled(job_id):
+            self._not_before.pop(job_id, None)
+            log.info("job %s: đã bị người dùng dừng trước khi ghi completed", job_id)
+            return
         self._db.update("generation_jobs", {"id": f"eq.{job_id}"}, patch)
         self._not_before.pop(job_id, None)
         log.error("job %s: failed: %s", job_id, message)

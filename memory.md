@@ -10,20 +10,23 @@
 
 ## 1. Hiện trạng nhanh (Quick Context)
 
-### A. Cấu hình Dual-LLM hiện tại (`AI-review-BE/services/worker/.env`)
-Worker đã hỗ trợ tách riêng model cho **Research/Extract (M1)** và **Viết nội dung (M2 + Design + Motion)** thông qua `make_llm(role=...)`:
-- **M1 Research / Cào & Extract PKB (`role="extract"`):**
+### A. Cấu hình LLM hiện tại (`AI-review-BE/services/worker/.env`)
+Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSettings.from_env(role=...)` (`DEEPSEEK_API_KEY` / `LLM_EXTRACT_API_KEY` / `FREEMODEL_API_KEY`):
+- **M2 Kịch bản + `design-suggest` + 4 Motion Script Generators (mặc định `role=None`) — DeepSeek chính hãng:**
+  - `LLM_PROVIDER=freemodel`
+  - `LLM_MODEL=deepseek-flash` *(tương ứng `DeepSeek-V4.1-Flash-1017`: \$0.30/\$1.20 Peak, \$0.15/\$0.60 Off-Peak)*
+  - `LLM_BASE_URL=https://api.deepseek.com/v1`
+  - `LLM_MAX_OUTPUT_TOKENS=32768`
+  - Key: `DEEPSEEK_API_KEY=` *(mở sẵn ở dòng 4 trong `.env` chờ dán key `sk-...`)*
+  - `GEMINI_API_KEY=` *(đã gỡ trống theo yêu cầu người dùng)*
+- **M1 Research / Cào & Extract PKB (`role="extract"`) — DeepSeek qua PGS Grove (0đ):**
   - `LLM_EXTRACT_PROVIDER=freemodel`
   - `LLM_EXTRACT_MODEL=deepseek-v4.1-flash-1017`
   - `LLM_EXTRACT_BASE_URL=https://api.pgsgrove.com/v1`
-  - Key: `FREEMODEL_API_KEY` *(đã có sẵn key PGS Grove trong `.env`)*
-- **M2 Kịch bản + `design-suggest` + 4 Motion Script Generators (mặc định `role=None`):**
-  - `LLM_PROVIDER=gemini`
-  - `LLM_MODEL=gemini-3.8-flash` *(có sẵn bảng giá trong `MODEL_PRICES` cho `gemini-3.1-flash-lite`, `gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-4-hydrogen`)*
-  - `LLM_MAX_OUTPUT_TOKENS=32768`
-  - Key: `GEMINI_API_KEY` *(đang để trống sẵn ở dòng 4 trong `.env` chờ dán key từ project `mona`)*
+  - Key: `LLM_EXTRACT_API_KEY` *(đã giữ sẵn key PGS Grove 0đ ở dòng 15 trong `.env`)*
+- **Search / Crawl bổ trợ:** `TAVILY_API_KEY` (Lần 2 Research) và `FIRECRAWL_API_KEY` (Lần 1 Fallback + Screenshot) đều đã được người dùng cấu hình trong `.env`.
 - **TTS hiện tại:** `TTS_PROVIDER=elevenlabs` (`eleven_v4_turbo`, `vi`), có key sẵn trong `.env` (có thể đổi sang `edge` để tiết kiệm khi test số lượng lớn).
-- **Lưu ý tham số Gemini:** `worker/m1/llm/gemini.py` tự bỏ `temperature` cho dòng `gemini-3.8-*` và `gemini-4-*`.
+- **Lưu ý tham số Gemini:** `worker/m1/llm/gemini.py` tự bỏ `temperature` cho dòng `gemini-3.8-*` và `gemini-4-*` (vẫn giữ sẵn nếu sau này muốn bật lại).
 
 ### B. Tài khoản Google AI Studio / Billing đã kiểm tra (28/11/2026)
 - Tài khoản: `huuhungstart@gmail.com` · Billing Account: `My Billing Account` (`0138E2-6D51C8-C39D1B`).
@@ -71,6 +74,77 @@ Worker đã hỗ trợ tách riêng model cho **Research/Extract (M1)** và **Vi
 ---
 
 ## 2. Nhật ký công việc đã làm (Session Log)
+
+### 2026-11-28 — Thêm tính năng dừng/hủy dự án đang chạy (BE `POST /jobs/{id}/cancel` + Proxy + nút "Dừng" trên FE) & gỡ kẹt job `8cb2c22d` (`commit: feat dual DeepSeek keys + job cancel UI/API + composer strip fix`)
+
+#### Đã làm
+1. **Gỡ kẹt ngay job `8cb2c22d-e18f-4985-91b5-72cdff8629ff` (`https://qldt.ute.udn.vn`):** Chuyển trạng thái trong DB Supabase local từ `running` sang `failed` (`Đã dừng bởi người dùng`).
+2. **Backend (`worker/api/routes.py`, `worker/runner/runner.py`):**
+   - Thêm endpoint `POST /jobs/{job_id}/cancel` cho phép chủ sở hữu dừng ngay job `queued`/`running` (đánh dấu `failed` + `"Đã dừng bởi người dùng"`).
+   - Thêm kiểm tra `_is_cancelled(job_id)` trong `JobRunner` để runner không tự retry hoặc ghi đè lại `completed` sau khi người dùng đã bấm dừng.
+3. **Frontend Proxy & UI (`route.ts`, `flow.tsx`, `local-p1.css`):**
+   - Mở route `jobs/<uuid>/cancel` trong proxy `/api/p1/[...path]/route.ts`.
+   - Nâng cấp `waitForJob` hỗ trợ `AbortSignal` (`RunCancelledError`) và thêm `stopActiveRun()` để hủy polling ngay lập tức + gọi API cancel job + xóa `crawlJobId`/`videoJobId` đang chờ.
+   - Gắn nút **Dừng** (biểu tượng `Square` đỏ nổi bật) ngay trên khung tiến độ Automation (`Đang tạo…`) và trên màn hình chờ thu thập thủ công (`Dừng thu thập`).
+
+#### Danh sách file đã chỉnh sửa
+- `AI-review-BE/services/worker/src/worker/api/routes.py`
+- `AI-review-BE/services/worker/src/worker/runner/runner.py`
+- `AI-review-FE/src/app/api/p1/[...path]/route.ts`
+- `AI-review-FE/src/features/p1-local/flow.tsx`
+- `AI-review-FE/src/features/p1-local/local-p1.css`
+- `memory.md`
+
+#### Kết quả kiểm tra
+- Backend `ruff check`: **All checks passed (`exit 0`)**.
+- Backend `pytest` (`tests/api/test_routes.py` + `tests/runner`): **95/95 passed**; (`test_llm.py`, `test_research.py`): **28/28 passed**.
+- Frontend `tsc --noEmit`: **0 lỗi**.
+
+### 2026-11-28 — Sửa vỡ layout thanh cấu hình trên của khung chat Composer khi chọn Kinetic Promo + Giọng đọc + Nhạc
+
+#### Đã làm
+1. **CSS (`AI-review-FE/src/app/studio.css`):** Giữ nguyên kiểu dáng `width: fit-content` lệch trái ban đầu của `.composer-top-strip` và giữ nguyên vị trí nhãn `525 token` ngay cạnh mục cuối; đặt `flex-wrap: nowrap` trên desktop (wrap chỉ ở mobile `<= 640px`) kết hợp `max-width: 155px; overflow: hidden; text-overflow: ellipsis` cho `<select>` bên trong để ẩn gọn phần chữ dài thừa thay vì đẩy rớt dòng.
+2. **JSX (`creator.tsx`, `flow.tsx`):** Rút gọn nhãn option `"Nhạc + SFX (không giọng đọc)"` → `"Nhạc + SFX"` để giảm bề rộng thừa của dropdown `Âm thanh`.
+
+#### Danh sách file đã chỉnh sửa
+- `AI-review-FE/src/app/studio.css`
+- `AI-review-FE/src/features/studio/creator.tsx`
+- `AI-review-FE/src/features/p1-local/flow.tsx`
+- `memory.md`
+
+#### Kết quả kiểm tra
+- Frontend `tsc --noEmit`: **0 lỗi**.
+
+### 2026-11-28 — Hỗ trợ 2 key DeepSeek tách biệt (`DEEPSEEK_API_KEY` cho M2 chính hãng + `LLM_EXTRACT_API_KEY` PGS Grove 0đ cho M1)
+
+#### Đã làm
+1. Cập nhật `LLMSettings.from_env` (`worker/m1/llm/config.py`) hỗ trợ đọc `LLM_<ROLE>_API_KEY` (vd. `LLM_EXTRACT_API_KEY`) ưu tiên theo role, và đọc `DEEPSEEK_API_KEY` khi `base_url` trỏ tới `api.deepseek.com` (fallback về `LLM_API_KEY` / `FREEMODEL_API_KEY`).
+2. Cập nhật thông báo lỗi thiếu key trong `OpenAICompatibleTransport` (`worker/m1/llm/openai_compatible.py`) và ghi chú trong `.env.example`.
+3. Mở sẵn dòng `DEEPSEEK_API_KEY=` (dòng 4) trong `AI-review-BE/services/worker/.env` cho M2 (`deepseek-flash` @ `https://api.deepseek.com/v1`), đồng thời giữ key PGS Grove 0đ ở `LLM_EXTRACT_API_KEY` (dòng 15) cho M1.
+4. Thêm unit test `test_dual_deepseek_keys_separate_m2_official_and_m1_extract` trong `tests/m1/test_llm.py`.
+
+#### Danh sách file đã chỉnh sửa
+- `AI-review-BE/services/worker/src/worker/m1/llm/config.py`
+- `AI-review-BE/services/worker/src/worker/m1/llm/openai_compatible.py`
+- `AI-review-BE/services/worker/tests/m1/test_llm.py`
+- `AI-review-BE/services/worker/.env.example`
+- `AI-review-BE/services/worker/.env` *(gitignored)*
+- `memory.md`
+
+#### Kết quả kiểm tra
+- `ruff check` (`worker/m1/llm`, `tests/m1/test_llm.py`): **All checks passed (`exit 0`)**.
+- `pytest` (`test_llm.py`, `test_research.py`): **28/28 passed**.
+
+### 2026-11-28 — Gỡ `GEMINI_API_KEY` và chuyển toàn bộ LLM (M1 + M2 + Design + Motion) sang DeepSeek (PGS Grove)
+
+#### Đã làm
+1. Gỡ bỏ `GEMINI_API_KEY` trong `AI-review-BE/services/worker/.env` (để trống).
+2. Chuyển cấu hình LLM mặc định (`LLM_PROVIDER=freemodel`, `LLM_MODEL=deepseek-v4.1-flash-1017`, `LLM_BASE_URL=https://api.pgsgrove.com/v1`, `LLM_MAX_OUTPUT_TOKENS=32768`) dùng chung `FREEMODEL_API_KEY` (PGS Grove) cho toàn bộ pipeline thay vì trả phí Gemini mỗi video.
+3. Giữ nguyên `TAVILY_API_KEY`, `FIRECRAWL_API_KEY`, `ELEVENLABS_API_KEY` và cấu hình Supabase local.
+
+#### Danh sách file đã chỉnh sửa
+- `AI-review-BE/services/worker/.env` *(gitignored)*
+- `memory.md`
 
 ### 2026-11-28 — Sửa Automation nhảy sang đăng nhập thủ công & mở rộng Firecrawl fallback toàn diện cho Crawl + Ảnh Lần 1 (`commit: feat Tavily + Firecrawl fallback + Automation crawl flow`)
 

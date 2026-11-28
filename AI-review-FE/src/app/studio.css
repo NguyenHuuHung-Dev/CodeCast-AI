@@ -1095,14 +1095,38 @@
   box-shadow:0 12px 30px rgb(15 23 42 / .08),0 0 0 3px color-mix(in oklab,var(--s-accent) 10%,transparent);
 }
 .studio-app .composer-top-strip {
+  width:fit-content;
+  max-width:calc(100% - 28px);
+  margin:0 14px -5px;
+  padding:4px 13px 8px;
   border-radius:10px 10px 0 0;
   background:var(--s-shell);
-  flex-wrap:wrap;
-  gap:8px 14px;
+  flex-wrap:nowrap;
+  gap:8px 12px;
 }
 .studio-app .composer-top-strip > label + label {
-  padding-left:14px;
+  padding-left:12px;
   border-left:1px solid var(--s-line);
+}
+.studio-app .composer-top-strip .composer-strip-control {
+  min-width:0;
+  flex:0 1 auto;
+}
+.studio-app .composer-top-strip .composer-strip-control select {
+  max-width:155px;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.studio-app .composer-top-strip .composer-strip-cost {
+  flex:none;
+  padding-left:12px;
+  border-left:1px solid var(--s-line);
+}
+@media(max-width:640px) {
+  .studio-app .composer-top-strip {
+    flex-wrap:wrap;
+  }
 }
 .studio-app .composer-voice-control svg {
   color:var(--s-accent);

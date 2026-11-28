@@ -315,3 +315,28 @@ def test_make_llm_fixture_doc_file(tmp_path: Path) -> None:
     assert isinstance(llm.transport, FixtureTransport)
     with pytest.raises(ValueError, match="LLM_FIXTURE_PATH"):
         make_llm(LLMSettings(provider="fixture"))
+
+
+def test_dual_deepseek_keys_separate_m2_official_and_m1_extract() -> None:
+    env = {
+        "LLM_PROVIDER": "freemodel",
+        "LLM_MODEL": "deepseek-flash",
+        "LLM_BASE_URL": "https://api.deepseek.com/v1",
+        "DEEPSEEK_API_KEY": "sk-official-deepseek-key",
+        "LLM_EXTRACT_PROVIDER": "freemodel",
+        "LLM_EXTRACT_MODEL": "deepseek-v4.1-flash-1017",
+        "LLM_EXTRACT_BASE_URL": "https://api.pgsgrove.com/v1",
+        "LLM_EXTRACT_API_KEY": "pgsk-extract-key",
+    }
+    m2 = LLMSettings.from_env(env)
+    m1 = LLMSettings.from_env(env, role="extract")
+
+    assert m2.provider == "freemodel"
+    assert m2.model == "deepseek-flash"
+    assert m2.base_url == "https://api.deepseek.com/v1"
+    assert m2.api_key == "sk-official-deepseek-key"
+
+    assert m1.provider == "freemodel"
+    assert m1.model == "deepseek-v4.1-flash-1017"
+    assert m1.base_url == "https://api.pgsgrove.com/v1"
+    assert m1.api_key == "pgsk-extract-key"
