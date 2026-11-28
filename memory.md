@@ -81,6 +81,19 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-11-28 — Tối ưu tốc độ render Modular Scene (memoize `fitText`, tái sử dụng cache font theo worker, FFmpeg `-preset fast -threads 2`) (`commits: perf fitText memoization + perf scene_renderer context/FFmpeg`)
+
+#### Đã làm
+- **Memoize `StageUtils.fitText()` (`worker/render/assets/stage_utils.js`):** Cache kết quả cỡ chữ đã co theo `(tag|inlineSize|maxLines|minPx|text)` để chỉ chạy đo layout + binary search 1 lần ở frame đầu cảnh; frame 1..N áp thẳng trong O(1) (triệt tiêu hàng nghìn lần reflow trên video 1.440 frame).
+- **Tối ưu `worker/render/scene_renderer.py`:**
+  - Giữ 1 `context` dùng chung mỗi worker (vẫn đóng/tạo mới `page` sau từng scene để giải phóng RAM tab) và đổi `wait_until="load"` thay `networkidle`, giúp tái sử dụng HTTP cache Google Fonts thay vì tải lại ở mỗi scene.
+  - Chuyển FFmpeg đóng gói scene sang `-preset fast -threads 2` (giữ `crf 18`, `yuv420p`, `timescale 30000`) và JPEG quality 88 để giảm tranh chấp CPU giữa 3 Chromium + 3 FFmpeg chạy song song.
+
+#### Danh sách file đã chỉnh sửa
+- `AI-review-BE/services/worker/src/worker/render/assets/stage_utils.js`
+- `AI-review-BE/services/worker/src/worker/render/scene_renderer.py`
+- `memory.md`
+
 ### 2026-11-28 — Sửa lỗi đăng nhập bị đẩy ngược ra `/login` do JWT phình > 8KB (`app_metadata.studio_tx`) (`commit: feat modular scene-based rendering + 14-scene composer + auth/runner fixes`)
 
 #### Đã làm

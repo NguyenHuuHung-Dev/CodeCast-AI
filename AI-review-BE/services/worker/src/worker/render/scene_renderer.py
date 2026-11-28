@@ -233,7 +233,9 @@ def _build_scene_ffmpeg_cmd(
             "-c:v",
             "libx264",
             "-preset",
-            "medium",
+            "fast",
+            "-threads",
+            "2",
             "-crf",
             "18",
             "-pix_fmt",
@@ -267,7 +269,9 @@ def _build_scene_ffmpeg_cmd(
         "-c:v",
         "libx264",
         "-preset",
-        "medium",
+        "fast",
+        "-threads",
+        "2",
         "-crf",
         "18",
         "-pix_fmt",
@@ -280,15 +284,16 @@ def _build_scene_ffmpeg_cmd(
     return cmd, False
 
 
-def _render_scene_on_browser(
-    browser: Any,
+def _render_scene_on_context(
+    context: Any,
     job: SceneJob,
     start_frame: int,
     end_frame: int,
     out_mp4: Path,
     ffmpeg_bin: str,
 ) -> None:
-    """Render đúng 1 scene trong context+page cô lập, đóng sạch ngay sau khi xong."""
+    """Render đúng 1 scene trong tab `page` cô lập (đóng `page` ngay sau khi xong),
+    nhưng giữ `context` dùng chung của worker để tái sử dụng HTTP cache font Google."""
     num_frames = max(1, end_frame - start_frame)
     tmp_mp4 = out_mp4.with_suffix(f".tmp.{threading.get_ident()}.mp4")
     ff_cmd, use_alpha = _build_scene_ffmpeg_cmd(
@@ -303,15 +308,12 @@ def _render_scene_on_browser(
     )
     use_alpha = use_alpha or job.transparent_bg
 
-    context = browser.new_context(
-        viewport={"width": job.width, "height": job.height},
-        device_scale_factor=1,
-    )
     page = context.new_page()
     proc = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.stdin is not None
     try:
-        page.goto(job.stage_html.resolve().as_uri(), wait_until="networkidle")
+        page.set_viewport_size({"width": job.width, "height": job.height})
+        page.goto(job.stage_html.resolve().as_uri(), wait_until="load")
         page.evaluate("() => document.fonts.ready")
         page.evaluate("() => { if (window.StageUtils) window.StageUtils.freezeCssAnimations(); }")
         init_payload = {**job.payload, "transparent_bg": use_alpha}
@@ -323,7 +325,7 @@ def _render_scene_on_browser(
             if use_alpha:
                 frame_bytes = page.screenshot(type="png", omit_background=True)
             else:
-                frame_bytes = page.screenshot(type="jpeg", quality=92)
+                frame_bytes = page.screenshot(type="jpeg", quality=88)
             proc.stdin.write(frame_bytes)
     finally:
         try:
@@ -332,10 +334,6 @@ def _render_scene_on_browser(
             pass
         try:
             page.close()
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            context.close()
         except Exception:  # noqa: BLE001
             pass
 
@@ -409,6 +407,10 @@ def render_scenes_parallel(
             try:
                 with sync_playwright() as pw:
                     browser = pw.chromium.launch(headless=True)
+                    context = browser.new_context(
+                        viewport={"width": jobs[0].width, "height": jobs[0].height},
+                        device_scale_factor=1,
+                    )
                     try:
                         while True:
                             with err_lock:
@@ -419,8 +421,8 @@ def render_scenes_parallel(
                             except queue.Empty:
                                 break
                             try:
-                                _render_scene_on_browser(
-                                    browser,
+                                _render_scene_on_context(
+                                    context,
                                     job,
                                     s_f,
                                     e_f,
@@ -437,6 +439,7 @@ def render_scenes_parallel(
                             finally:
                                 work_q.task_done()
                     finally:
+                        context.close()
                         browser.close()
             except BaseException as exc:  # noqa: BLE001
                 with err_lock:
