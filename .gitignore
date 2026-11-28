@@ -1,0 +1,51 @@
+# Secrets / environment files
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editors
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Logs
+*.log
+.pnpm-debug.log*
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+build/
+coverage/
+test-results/
+next-env.d.ts
+*.tsbuildinfo
+.vercel
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ruff_cache/
+.pytest_cache/
+dist/
+*.egg-info/
+
+# Local runtime outputs
+AI-review-BE/services/worker/data/
+supabase/snippets/
+
+# Local AI tool configs
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/worktrees/
+.remember/
+.local/
+*.pem

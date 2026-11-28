@@ -1,0 +1,59 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { CreatorStudio, type P1StartExtra } from "@/features/studio/creator";
+import type { Draft } from "@/features/studio/model";
+import { usePreferences } from "@/features/studio/preferences";
+import { LocalP1Flow } from "./flow";
+import { P1_INTAKE_KEY, P1_PENDING_OPEN_KEY, P1_SESSION_KEY, P1_TITLE_EVENT } from "./sessions";
+
+export { P1_INTAKE_KEY };
+export const P1_NEW_EVENT = "reviewlab:p1-new";
+
+export function LocalP1Entry() {
+  const { workflowMode } = usePreferences();
+  const [flow, setFlow] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    queueMicrotask(() => {
+      if (!alive) return;
+      try {
+        const active = localStorage.getItem(P1_SESSION_KEY);
+        setFlow(Boolean(active && JSON.parse(active)?.productId));
+      } catch {
+        setFlow(false);
+      }
+    });
+    const begin = () => setFlow(false);
+    const open = () => setFlow(true);
+    window.addEventListener(P1_NEW_EVENT, begin);
+    window.addEventListener("reviewlab:p1-open", open);
+    return () => { alive = false; window.removeEventListener(P1_NEW_EVENT, begin); window.removeEventListener("reviewlab:p1-open", open); };
+  }, []);
+
+  function start(draft: Draft, extra?: P1StartExtra) {
+    localStorage.removeItem(P1_SESSION_KEY);
+    localStorage.setItem(P1_INTAKE_KEY, JSON.stringify({
+      url: draft.sourceUrl,
+      template: draft.style,
+      ratio: draft.ratio,
+      resolution: draft.resolution,
+      duration: draft.duration,
+      voice: draft.voice,
+      audioMode: extra?.audioMode,
+      scriptLanguage: extra?.scriptLanguage,
+      autoRun: workflowMode === "automation",
+    }));
+    localStorage.removeItem(P1_PENDING_OPEN_KEY);
+    window.dispatchEvent(new Event(P1_TITLE_EVENT));
+    setFlow(true);
+  }
+
+  function handleReset() {
+    localStorage.removeItem(P1_INTAKE_KEY);
+    window.dispatchEvent(new Event(P1_TITLE_EVENT));
+    setFlow(false);
+  }
+
+  return flow ? <LocalP1Flow onReset={handleReset} /> : <CreatorStudio localP1Start={start} />;
+}

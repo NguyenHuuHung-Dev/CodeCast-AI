@@ -1,0 +1,44 @@
+# Secrets / env
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editors
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Claude Code local files
+.claude/settings.local.json
+.claude/worktrees/
+.remember/
+
+# Logs
+*.log
+
+# Python (worker)
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+
+# Node (pnpm dlx supabase)
+node_modules/
+
+# Personal Claude Code configuration
+CLAUDE.local.md
+.local/
+.claude/settings.local.json
+supabase/snippets/
+
+# Local P1 runtime outputs (pages, videos, local json db)
+services/worker/data/
