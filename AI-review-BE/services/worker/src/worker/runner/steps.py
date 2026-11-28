@@ -18,6 +18,13 @@ from urllib.parse import urljoin, urlparse
 
 from worker.m1.config import CrawlOptions, CrawlSettings
 from worker.m1.crawl.fetcher import Crawl4AIFetcher, FetchResult
+from worker.m1.crawl.firecrawl import (
+    capture_screenshots_with_firecrawl,
+    crawl_site_with_firecrawl,
+    firecrawl_configured,
+    should_retry_crawl_with_firecrawl,
+    wrap_with_firecrawl_fallback,
+)
 from worker.m1.crawl.service import crawl_product
 from worker.m1.crawl.store import LocalPageStore
 from worker.m1.extract.service import ExtractError, extract_product
@@ -101,14 +108,26 @@ class Crawl4AICrawlStep:
                 LocalPageStore(out_dir),
                 settings=self._settings,
             )
-        async with Crawl4AIFetcher(self._settings, storage_state) as fetcher:
-            return await crawl_product(
+        store = LocalPageStore(out_dir)
+        async with Crawl4AIFetcher(self._settings, storage_state) as raw_fetcher:
+            fetcher = wrap_with_firecrawl_fallback(raw_fetcher, self._settings)
+            result = await crawl_product(
                 url,
                 CrawlOptions(),
                 fetcher,
-                LocalPageStore(out_dir),
+                store,
                 settings=self._settings,
             )
+        if should_retry_crawl_with_firecrawl(result):
+            rescued = await crawl_site_with_firecrawl(
+                url,
+                store,
+                self._settings,
+                options=CrawlOptions(),
+            )
+            if rescued is not None:
+                return rescued
+        return result
 
 
 class GeminiExtractStep:
@@ -226,6 +245,18 @@ class HomepageCaptureStep:
             return None
 
     async def __call__(
+        self, url: str, out_dir: Path, storage_state: Path | None = None
+    ) -> list[dict[str, Any]]:
+        try:
+            return await self._capture_playwright(url, out_dir, storage_state)
+        except Exception:
+            if storage_state is None and firecrawl_configured():
+                fc_captured = await capture_screenshots_with_firecrawl(url, out_dir / "media")
+                if fc_captured:
+                    return self._assets(fc_captured, [])
+            raise
+
+    async def _capture_playwright(
         self, url: str, out_dir: Path, storage_state: Path | None = None
     ) -> list[dict[str, Any]]:
         from PIL import Image, ImageStat

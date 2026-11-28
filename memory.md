@@ -43,8 +43,14 @@ Worker đã hỗ trợ tách riêng model cho **Research/Extract (M1)** và **Vi
 
 ### D. Tính năng Cào 2 lần (Direct Crawl + AI Research bổ sung)
 - **Kiến trúc:**
-  - **Lần 1 (Ưu tiên tuyệt đối):** Crawl4AI cào trực tiếp website trên máy → PKB v0.3 gốc (`src_01..`).
-  - **Lần 2 (AI Research bổ sung):** Module `worker/m1/research/service.py` dùng `make_llm(role="extract")` (DeepSeek PGS Grove) đọc thêm: (1) trang cục bộ đã crawl vượt top-10 (`research_extra`), (2) URL bổ sung người dùng nhập (`research_url`), (3) kết quả tìm kiếm web công khai (`research_web`).
+  - **Lần 1 (Ưu tiên tuyệt đối):** Crawl4AI cào trực tiếp website trên máy → PKB v0.3 gốc (`src_01..`). Khi có `FIRECRAWL_API_KEY`, module `worker/m1/crawl/firecrawl.py` cung cấp đủ 3 tầng fallback:
+    1. `FallbackPageFetcher`: tự động gọi Firecrawl `POST /v2/scrape` cứu từng trang bị lỗi render/timeout (`success=False`), HTTP `403`/`429`/`5xx`, hoặc trang trắng (`< min_home_chars`); vẫn bỏ qua `401`/`404`/`410`/`login_redirect` và giới hạn trần `FIRECRAWL_MAX_PAGES=10`.
+    2. `crawl_site_with_firecrawl`: fallback cấp job trong `Crawl4AICrawlStep` & CLI nếu `crawl_product` dừng sớm do host chặn `urllib`/Crawl4AI (`WAF_CHALLENGE`, `ROBOTS_UNAVAILABLE`, `NO_CONTENT`, `HOME_UNREACHABLE` — trừ `ROBOTS_DISALLOW`, `INVALID_URL`, `LOGIN_REDIRECT`).
+    3. `capture_screenshots_with_firecrawl`: fallback trong `HomepageCaptureStep` khi Playwright chụp trang chủ bị chặn/trắng — lấy ảnh full-page từ Firecrawl (1 credit) và cắt thành tối đa 3 khung 16:9 (`top`/`middle`/`bottom`) cho video.
+  - **Cấu hình Firecrawl (`AI-review-BE/services/worker/.env`):** Đã mở sẵn biến `FIRECRAWL_API_KEY=` (dòng 23) và `FIRECRAWL_MAX_PAGES=10` (chờ người dùng dán key `fc-...`).
+  - **Luồng đăng nhập FE (`flow.tsx`):** Chế độ **Automation** (và chế độ Thủ công chọn **Trang công khai**) không còn tự gọi `/discovery/preflight` để nhảy sang màn hình đăng nhập thủ công; màn hình đăng nhập chỉ mở khi người dùng chủ động chọn **Thủ công + Cần đăng nhập**.
+  - **Lần 2 (AI Research bổ sung):** Module `worker/m1/research/service.py` dùng `make_llm(role="extract")` (DeepSeek PGS Grove) đọc thêm: (1) trang cục bộ đã crawl vượt top-10 (`research_extra`), (2) URL bổ sung người dùng nhập (`research_url` — ưu tiên **Tavily `/extract`** batch tối đa 5 URL khi có `TAVILY_API_KEY`, fallback `httpx`), (3) kết quả tìm kiếm web công khai (`research_web` — ưu tiên **Tavily `/search`** kèm `include_raw_content=True` khi có `TAVILY_API_KEY`, fallback DuckDuckGo HTML).
+  - **Cấu hình Tavily (`AI-review-BE/services/worker/.env`):** Đã mở sẵn biến `TAVILY_API_KEY=` (dòng 17) cùng 2 tùy chọn `TAVILY_SEARCH_DEPTH=basic` và `TAVILY_EXTRACT_DEPTH=basic` (chờ người dùng dán key `tvly-...`). Nếu để trống hoặc lỗi/hết quota (`429`), hệ thống tự fallback về DuckDuckGo + `httpx`.
   - **Luật hợp nhất `merge_direct_priority`:** Mọi trường đơn (`name`, `description`, `tagline`, `category`, `company`, `pricing.*`) và mọi gói giá (`pricing.plans`) đã có từ Lần 1 được **giữ nguyên 100%**; Lần 2 chỉ điền trường còn thiếu và nối thêm mục mới chưa trùng (`features`, `plans` tên mới, `use_cases`, `audiences`, `usp`, `limitations`, `models`). Nếu Lần 2 lỗi, fallback an toàn về PKB Lần 1 từ máy.
 - **API & Proxy:**
   - `POST /products/{product_id}/crawl` nhận thêm `enable_research`, `research_focus`, `research_urls`.
@@ -56,16 +62,99 @@ Worker đã hỗ trợ tách riêng model cho **Research/Extract (M1)** và **Vi
   - Bước 3 (PKB): Có Panel Research hiển thị số nguồn `Trực tiếp từ máy` vs `AI Research`, nút chạy Research bổ sung, hiển thị đầy đủ Tính năng / Bảng giá / Use cases / USP / Khán giả / Nguồn kèm nhãn nguồn gốc.
 
 ### E. Trạng thái môi trường local trên máy hiện tại
-- Workspace `D:\1.HKDN\CodeCast AI` vừa tách từ `D:\1.HKDN\AI-review-BE` + `D:\1.HKDN\AI-review-FE` ngày 28/11/2026.
-- **Chưa cài riêng** `.venv` trong `CodeCast AI\AI-review-BE\services\worker` và `node_modules` trong `CodeCast AI\AI-review-FE` (khi test tự động đã mượn môi trường cũ `D:\1.HKDN\AI-review-*`).
-- Trước khi chạy `start-reviewlab.bat`, cần:
-  1. Dán `GEMINI_API_KEY` vào `AI-review-BE/services/worker/.env` (dòng 4).
-  2. Chạy `python -m uv sync --frozen --link-mode copy` trong `AI-review-BE/services/worker`.
-  3. Chạy `corepack pnpm install --frozen-lockfile` trong `AI-review-FE`.
+- Workspace `D:\1.HKDN\CodeCast AI` tách từ `D:\1.HKDN\AI-review-BE` + `D:\1.HKDN\AI-review-FE` ngày 28/11/2026.
+- **Đã cài xong đầy đủ dependencies cục bộ** ngày 28/11/2026:
+  - Python worker `.venv`: `AI-review-BE/services/worker/.venv` (121 packages, CPython 3.12.12 qua `uv sync --frozen --link-mode copy`).
+  - Frontend `node_modules`: `AI-review-FE/node_modules` (584 packages qua `corepack pnpm install --frozen-lockfile`) + đã có sẵn `AI-review-FE/.env.local`.
+- Đã sẵn sàng chạy `start-reviewlab.bat` (chỉ cần điền `GEMINI_API_KEY` dòng 4, và tùy chọn `TAVILY_API_KEY` dòng 17, `FIRECRAWL_API_KEY` dòng 23 trong `AI-review-BE/services/worker/.env`).
 
 ---
 
 ## 2. Nhật ký công việc đã làm (Session Log)
+
+### 2026-11-28 — Sửa Automation nhảy sang đăng nhập thủ công & mở rộng Firecrawl fallback toàn diện cho Crawl + Ảnh Lần 1 (`commit: feat Tavily + Firecrawl fallback + Automation crawl flow`)
+
+#### Đã làm
+1. **Frontend (`AI-review-FE/src/features/p1-local/flow.tsx`):**
+   - Gỡ bỏ kiểm tra `/discovery/preflight` tự động nhảy sang màn hình đăng nhập thủ công ở `runAutomationPipeline` (chế độ **Automation**) và ở `start()` khi chọn **Trang công khai**.
+   - Màn hình **Đăng nhập website sản phẩm** giờ chỉ mở khi người dùng chủ động chọn **Thủ công + Cần đăng nhập** (`discoveryMode === "authenticated" || manualLogin`).
+2. **Backend Firecrawl fallback toàn diện (`worker/m1/crawl/firecrawl.py`, `worker/runner/steps.py`, `worker/m1/crawl/__main__.py`):**
+   - Mở rộng `_should_fallback_to_firecrawl` để cứu cả trang bị Crawl4AI trả HTTP `403`/`429`/`5xx`, `success=False`, hoặc trang trắng (`< min_home_chars`), vẫn bỏ qua `401`/`404`/`410`/`login_redirect`.
+   - Thêm `should_retry_crawl_with_firecrawl` + `crawl_site_with_firecrawl` trong `Crawl4AICrawlStep` và CLI để cứu toàn bộ job nếu `crawl_product` dừng sớm vì `WAF_CHALLENGE` / `ROBOTS_UNAVAILABLE` / `NO_CONTENT` / `HOME_UNREACHABLE` (vẫn tôn trọng `ROBOTS_DISALLOW`).
+   - Thêm `capture_screenshots_with_firecrawl` trong `HomepageCaptureStep`: nếu Playwright chụp ảnh trang chủ lỗi/403/trắng, tự gọi Firecrawl full-page screenshot (1 credit) và cắt thành 3 khung 16:9 (`top`, `middle`, `bottom`) để Automation không bị dừng ở bước kiểm tra ảnh.
+3. **Unit test (`tests/m1/test_firecrawl.py`):** Bổ sung test cho `403` rescue, `crawl_site_with_firecrawl` (tôn trọng trần `FIRECRAWL_MAX_PAGES` & `ROBOTS_DISALLOW`) và `capture_screenshots_with_firecrawl`.
+
+#### Danh sách file đã chỉnh sửa
+- `AI-review-FE/src/features/p1-local/flow.tsx`
+- `AI-review-BE/services/worker/src/worker/m1/crawl/firecrawl.py`
+- `AI-review-BE/services/worker/src/worker/runner/steps.py`
+- `AI-review-BE/services/worker/src/worker/m1/crawl/__main__.py`
+- `AI-review-BE/services/worker/tests/m1/test_firecrawl.py`
+- `memory.md`
+
+#### Kết quả kiểm tra
+- Backend `ruff check`: **All checks passed (`exit 0`)**.
+- Backend `pytest` (`test_firecrawl.py`, `test_service.py`, `test_research.py`, `test_steps.py`): **65/65 passed**.
+- Frontend `tsc --noEmit`: **0 lỗi**.
+
+### 2026-11-28 — Cài đặt `.venv` worker & `node_modules` FE cho `CodeCast AI` để chạy `start-reviewlab.bat`
+
+#### Đã làm
+1. Chạy `uv sync --frozen --link-mode copy` trong `AI-review-BE/services/worker` → tạo `.venv` (CPython 3.12.12, cài đủ 121 packages).
+2. Chạy `corepack pnpm install --frozen-lockfile` trong `AI-review-FE` → cài đủ 584 packages vào `node_modules` (đã xác nhận có sẵn `.env.local`).
+3. Chạy smoke test import `worker.main`, `worker.runner`, `worker.m1.crawl.firecrawl`, `worker.m1.research` bằng đúng môi trường của `start-reviewlab.bat` → **OK** (`AI Review Content Factory — Worker`).
+
+#### Danh sách file đã cập nhật
+- `memory.md` *(và tạo môi trường local `.venv` + `node_modules`, gitignored)*.
+
+### 2026-11-28 — Gắn Firecrawl fallback (`/v2/scrape`) cho Crawl Lần 1 & mở chỗ nhập `FIRECRAWL_API_KEY`
+
+#### Đã làm
+1. **Tạo adapter Firecrawl fallback cho M1 Crawl (`worker/m1/crawl/firecrawl.py`):**
+   - Triển khai `FirecrawlConfig`, `load_firecrawl_config`, `firecrawl_configured`, `FirecrawlFetcher` (`POST https://api.firecrawl.dev/v2/scrape`, `formats=["markdown", "links"]`, dùng sẵn `httpx`), `FallbackPageFetcher` và `wrap_with_firecrawl_fallback`.
+   - Giữ **Crawl4AI cục bộ** chạy chính (0 đồng); chỉ gọi Firecrawl khi trang lỗi render/timeout (`success=False`), lỗi `5xx`, hoặc trang trắng/thiếu nội dung (`< min_home_chars`).
+   - Bỏ qua Firecrawl với `404`/`410`, `login_redirect`, `401`/`403`/`429` và dấu hiệu thử thách/bot; giữ nguyên kiểm tra `robots.txt`; đặt trần `FIRECRAWL_MAX_PAGES` (mặc định `10` trang/job) để tiết kiệm credit Free.
+2. **Gắn vào toàn bộ điểm chạy Crawl4AI:**
+   - `Crawl4AICrawlStep.__call__` trong `worker/runner/steps.py`.
+   - CLI `worker/m1/crawl/__main__.py`.
+3. **Mở chỗ nhập API key:** Thêm `FIRECRAWL_API_KEY=` ở dòng 23 của `AI-review-BE/services/worker/.env` (gitignored) và ghi chú đầy đủ trong `AI-review-BE/services/worker/.env.example`.
+
+#### Danh sách file đã tạo / chỉnh sửa
+- Tạo mới: `AI-review-BE/services/worker/src/worker/m1/crawl/firecrawl.py`, `AI-review-BE/services/worker/tests/m1/test_firecrawl.py`.
+- Chỉnh sửa: `AI-review-BE/services/worker/src/worker/runner/steps.py`, `AI-review-BE/services/worker/src/worker/m1/crawl/__main__.py`, `AI-review-BE/services/worker/.env.example`, `AI-review-BE/services/worker/.env` *(gitignored)*, `memory.md`.
+
+#### Kết quả kiểm tra
+- `ruff check` (`worker/m1/crawl`, `worker/runner/steps.py`, `tests/m1/test_firecrawl.py`): **All checks passed (`exit 0`)**.
+- `pytest` (`test_firecrawl.py`, `test_service.py`, `test_research.py`, `test_steps.py`): **63/63 passed**.
+
+#### Việc còn mở
+- [ ] Người dùng dán `FIRECRAWL_API_KEY=fc-...` vào dòng 23 của `AI-review-BE/services/worker/.env` (cùng `TAVILY_API_KEY` ở dòng 17 và `GEMINI_API_KEY` ở dòng 4).
+
+### 2026-11-28 — Tích hợp Tavily API (`/search` + `/extract`) cho Research Lần 2 & mở chỗ nhập `TAVILY_API_KEY`
+
+#### Đã làm
+1. **Đánh giá độ phù hợp của Tavily API với CodeCast AI:** Xác nhận Tavily không thay LLM bóc JSON PKB (DeepSeek) mà thay thế/nâng cấp lớp thu thập web (DuckDuckGo HTML + `httpx`) ở Research Lần 2 với chi phí 1–2 credits/sản phẩm (gói Free 1.000 credits/tháng).
+2. **Tích hợp Tavily trong `worker/m1/research/service.py` (không thêm dependency ngoài, dùng sẵn `httpx`):**
+   - Đọc `TAVILY_API_KEY`, `TAVILY_SEARCH_DEPTH` (`basic`/`advanced`), `TAVILY_EXTRACT_DEPTH` (`basic`/`advanced`), `TAVILY_BASE_URL` (mặc định `https://api.tavily.com`). Export thêm helper `tavily_configured()`.
+   - Khi có `TAVILY_API_KEY`: gộp batch tối đa 5 `research_urls` vào 1 request `POST /extract` (`format="markdown"`), và dùng `POST /search` (`include_raw_content=True`) để tận dụng luôn nội dung sạch của top kết quả mà không tốn thêm lượt fetch/credit.
+   - Gắn nhãn nguồn minh bạch (`https://tavily.com/search?q=...`, `Web Research (Tavily): ...`) và bổ sung trường `report["search_provider"]` (`tavily` | `duckduckgo` | `custom` | `none`).
+   - Tự động fallback an toàn về DuckDuckGo HTML + `httpx` khi chưa có key, hết quota (`429`) hoặc lỗi mạng; không bao giờ rò rỉ API key vào warning/log.
+3. **Mở chỗ nhập API key:** Thêm mục `TAVILY_API_KEY=` ở dòng 17 trong `AI-review-BE/services/worker/.env` (gitignored) và ghi chú đầy đủ vào `AI-review-BE/services/worker/.env.example`.
+
+#### Danh sách file đã chỉnh sửa
+- `AI-review-BE/services/worker/src/worker/m1/research/service.py`
+- `AI-review-BE/services/worker/src/worker/m1/research/__init__.py`
+- `AI-review-BE/services/worker/tests/m1/test_research.py`
+- `AI-review-BE/services/worker/.env.example`
+- `AI-review-BE/services/worker/.env` *(gitignored)*
+- `memory.md`
+
+#### Kết quả kiểm tra
+- `ruff check` (`worker/m1/research`, `tests/m1/test_research.py`): **All checks passed (`exit 0`)**.
+- `pytest` (`test_research.py` gồm 3 test Tavily mới + `test_routes.py`): **42/42 passed**.
+
+#### Việc còn mở
+- [ ] Người dùng dán `TAVILY_API_KEY=tvly-...` vào dòng 17 của `AI-review-BE/services/worker/.env` (và `GEMINI_API_KEY` ở dòng 4).
 
 ### 2026-11-28 — Cập nhật 1 dòng ghi chú `memory.md` trong `README.md` (`commit: docs`, co-authored với `shubh2294`)
 - Bổ sung 1 dòng liệt kê `memory.md` trong mục Structure của `README.md` (kèm trailer `Co-authored-by: shubh2294 <shubhammishra98@gmail.com>`).

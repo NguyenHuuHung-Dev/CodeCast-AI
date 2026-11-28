@@ -12,7 +12,9 @@ from worker.m1.research import (
     analyze_pkb_gaps,
     merge_direct_priority,
     research_enrich_pkb,
+    tavily_configured,
 )
+from worker.m1.research import service as research_service
 
 
 def _direct_pkb() -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -321,3 +323,144 @@ def test_research_enrich_pkb_end_to_end_with_fake_search_and_llm() -> None:
     assert res.report["direct_sources_count"] == 2
     assert res.report["research_sources_count"] >= 1
     assert len(res.cost_breakdown["items"]) == 1
+
+
+def test_tavily_configured_checks_non_empty_api_key() -> None:
+    assert not tavily_configured({})
+    assert not tavily_configured({"TAVILY_API_KEY": "   "})
+    assert tavily_configured({"TAVILY_API_KEY": "tvly-test-key"})
+
+
+def test_gather_research_docs_uses_tavily_extract_and_search(monkeypatch: Any) -> None:
+    _, direct_sources = _direct_pkb()
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def fake_tavily_post(
+        cfg: Any, path: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        assert cfg.api_key == "tvly-secret-test"
+        calls.append((path, dict(payload)))
+        if path == "/extract":
+            return {
+                "results": [
+                    {
+                        "url": "https://docs.acme.ai/overview",
+                        "raw_content": (
+                            "# AcmeAI Docs\n\n"
+                            "AcmeAI provides enterprise workflow automation, SSO, and webhook APIs "
+                            "for engineering and marketing teams."
+                        ),
+                    }
+                ],
+                "failed_results": [],
+            }
+        if path == "/search":
+            return {
+                "results": [
+                    {
+                        "title": "AcmeAI Independent Review 2026",
+                        "url": "https://reviews.example.org/acme-2026",
+                        "content": "AcmeAI stands out for speed and webhook integrations.",
+                        "raw_content": (
+                            "Full review of AcmeAI 2026: Fast workflow builder with clean API "
+                            "webhooks, ideal for small teams, lacks offline desktop mode."
+                        ),
+                    }
+                ]
+            }
+        raise AssertionError(f"Unexpected path {path}")
+
+    async def fail_if_ddg_called(_query: str) -> list[dict[str, str]]:
+        raise AssertionError("DuckDuckGo should not be called when Tavily succeeds")
+
+    async def fail_if_httpx_fetch_called(_url: str) -> tuple[str, str] | None:
+        raise AssertionError("httpx fetch should not be called when Tavily raw_content is present")
+
+    monkeypatch.setattr(research_service, "_tavily_post", fake_tavily_post)
+    monkeypatch.setattr(research_service, "_ddg_search_web", fail_if_ddg_called)
+    monkeypatch.setattr(research_service, "_default_fetch_url", fail_if_httpx_fetch_called)
+
+    docs, warnings = asyncio.run(
+        research_service.gather_research_docs(
+            product_name="AcmeAI",
+            website_url="https://acme.ai",
+            existing_sources=direct_sources,
+            extra_urls=["https://docs.acme.ai/overview"],
+            env={
+                "TAVILY_API_KEY": "tvly-secret-test",
+                "TAVILY_SEARCH_DEPTH": "advanced",
+                "TAVILY_EXTRACT_DEPTH": "basic",
+            },
+        )
+    )
+
+    assert not warnings
+    assert [path for path, _ in calls] == ["/extract", "/search"]
+    assert calls[0][1]["urls"] == ["https://docs.acme.ai/overview"]
+    assert calls[0][1]["extract_depth"] == "basic"
+    assert calls[1][1]["search_depth"] == "advanced"
+    assert calls[1][1]["include_raw_content"] is True
+
+    # 1 extra_url (Tavily /extract) + 1 Tavily digest + 1 full raw_content page
+    assert len(docs) == 3
+    assert docs[0].page_type == "research_url"
+    assert docs[0].url == "https://docs.acme.ai/overview"
+    assert "enterprise workflow automation" in docs[0].text
+    assert docs[1].url.startswith("https://tavily.com/search?q=")
+    assert "Tavily" in docs[1].title
+    assert docs[2].url == "https://reviews.example.org/acme-2026"
+    assert "lacks offline desktop mode" in docs[2].text
+
+
+def test_gather_research_docs_falls_back_to_ddg_and_httpx_when_tavily_errors(
+    monkeypatch: Any,
+) -> None:
+    import httpx
+
+    _, direct_sources = _direct_pkb()
+
+    async def failing_tavily_post(
+        cfg: Any, path: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        req = httpx.Request("POST", f"{cfg.base_url}{path}")
+        resp = httpx.Response(429, request=req)
+        raise httpx.HTTPStatusError("rate limited", request=req, response=resp)
+
+    async def fake_ddg(query: str) -> list[dict[str, str]]:
+        return [
+            {
+                "title": "DDG Fallback Review",
+                "url": "https://fallback.example.net/acme",
+                "snippet": "AcmeAI fallback review from DuckDuckGo search results.",
+                "provider": "duckduckgo",
+            }
+        ]
+
+    async def fake_httpx_fetch(url: str) -> tuple[str, str] | None:
+        return (
+            "Fallback Page",
+            f"Fetched via httpx fallback for {url} with enough detailed text to pass threshold "
+            "validation for research document ingestion.",
+        )
+
+    monkeypatch.setattr(research_service, "_tavily_post", failing_tavily_post)
+    monkeypatch.setattr(research_service, "_ddg_search_web", fake_ddg)
+    monkeypatch.setattr(research_service, "_default_fetch_url", fake_httpx_fetch)
+
+    docs, warnings = asyncio.run(
+        research_service.gather_research_docs(
+            product_name="AcmeAI",
+            website_url="https://acme.ai",
+            existing_sources=direct_sources,
+            extra_urls=["https://docs.acme.ai/guide"],
+            env={"TAVILY_API_KEY": "tvly-never-leak-this-key"},
+        )
+    )
+
+    assert "research_tavily_extract_fallback:http_429" in warnings
+    assert "research_tavily_search_fallback:http_429" in warnings
+    assert all("tvly-never-leak-this-key" not in w for w in warnings)
+    assert len(docs) == 3
+    assert docs[0].url == "https://docs.acme.ai/guide"
+    assert docs[1].url.startswith("https://duckduckgo.com/?q=")
+    assert docs[2].url == "https://fallback.example.net/acme"

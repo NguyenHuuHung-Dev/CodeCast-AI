@@ -1175,16 +1175,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           loginRequired: false,
         });
 
-        const preflight = await post<Json>(`products/${productId}/discovery/preflight`, {});
-        if (preflight.requires_login) {
-          const loginUrl = text(preflight.login_url, cleanUrl);
-          save({ loginRequired: true, loginUrl, loginReason: text(preflight.reason) });
-          setAutoRunning(false);
-          setStage("crawl");
-          setStatus("Website yêu cầu đăng nhập. Vui lòng đăng nhập thủ công để tiếp tục.");
-          return;
-        }
-
+        // Automation luôn cào trực tiếp (Crawl4AI + tự động fallback Firecrawl nếu bị chặn/trắng),
+        // KHÔNG tự ý nhảy sang màn hình đăng nhập thủ công.
         // 2. Crawl & thu tư liệu thật (M1 — hỗ trợ cào 2 lần: trực tiếp từ máy + AI Research)
         setAutoPhase("crawl");
         setStatus(
@@ -2020,14 +2012,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         setStatus("Chủ sản phẩm yêu cầu đăng nhập trước. M1 đang chờ bạn mở phiên truy cập.");
         return;
       }
-      const preflight = await post<Json>(`products/${productId}/discovery/preflight`, {});
-      if (preflight.requires_login) {
-        const loginUrl = text(preflight.login_url, url.trim());
-        save({ loginRequired: true, loginUrl, loginReason: text(preflight.reason) });
-        setStage("crawl");
-        setStatus("M1 phát hiện màn hình đăng nhập và đã tạm dừng trước khi đọc sản phẩm.");
-        return;
-      }
+      // Chỉ mở đăng nhập khi người dùng chủ động chọn Thủ công + Cần đăng nhập;
+      // chế độ Trang công khai đi thẳng vào crawl (Crawl4AI + fallback Firecrawl).
       await runCrawl(productId);
     } catch (cause) {
       setStage("crawl");

@@ -4,8 +4,10 @@ Luồng Cào 2 lần (Two-Pass Intelligence):
 1. Lần 1 (Direct Crawl): Crawl4AI cào trực tiếp website trên máy → trích xuất PKB gốc (`src_01..`).
 2. Lần 2 (Research Pass): Thu thập thêm nguồn bổ trợ theo thứ tự ưu tiên:
    - Các trang cục bộ đã crawl nhưng chưa gửi ở Lần 1 (vượt quá `top_pages=10`) → `research_extra`.
-   - Các URL bổ sung do người dùng nhập trên Web (`research_urls`) → `research_url`.
-   - Kết quả tìm kiếm web công khai (DuckDuckGo HTML, không cần API key riêng) → `research_web`.
+   - Các URL bổ sung do người dùng nhập trên Web (`research_urls`) → `research_url`
+     (ưu tiên Tavily `/extract` khi có `TAVILY_API_KEY`, fallback `httpx`).
+   - Kết quả tìm kiếm web công khai → `research_web`
+     (ưu tiên Tavily `/search` khi có `TAVILY_API_KEY`, fallback DuckDuckGo HTML).
 3. Gọi LLM (mặc định dùng cấu hình `role="extract"`, vd. DeepSeek PGS Grove) để bóc tách CHỈ các
    thông tin còn thiếu/mỏng thành JSON theo schema `PKBResearchExtract`.
 4. Hợp nhất theo luật cứng **Ưu tiên dữ liệu cào trực tiếp từ máy (`merge_direct_priority`)**:
@@ -22,6 +24,7 @@ import hashlib
 import ipaddress
 import json
 import logging
+import os
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from copy import deepcopy
@@ -30,7 +33,7 @@ from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote_plus, unquote, urlsplit
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError
@@ -58,6 +61,9 @@ MAX_DOC_CHARS = 10_000
 MAX_EXTRA_URLS = 5
 MAX_WEB_FETCH_URLS = 2
 HTTP_TIMEOUT_S = 12.0
+TAVILY_TIMEOUT_S = 20.0
+TAVILY_DEFAULT_BASE_URL = "https://api.tavily.com"
+_TAVILY_DEPTHS = frozenset({"basic", "advanced"})
 USER_AGENT = "CodeCastAI-Research/1.0 (+https://codecast.local)"
 
 _SRC_NUM_RE = re.compile(r"^src_(\d{2})$")
@@ -243,6 +249,140 @@ def _unwrap_ddg_href(href: str) -> str:
     return raw
 
 
+@dataclass(frozen=True)
+class _TavilyConfig:
+    api_key: str
+    base_url: str = TAVILY_DEFAULT_BASE_URL
+    search_depth: str = "basic"
+    extract_depth: str = "basic"
+
+
+def _load_tavily_config(env: Mapping[str, str] | None = None) -> _TavilyConfig | None:
+    source = os.environ if env is None else env
+    api_key = (source.get("TAVILY_API_KEY") or "").strip()
+    if not api_key:
+        return None
+    base_url = (source.get("TAVILY_BASE_URL") or TAVILY_DEFAULT_BASE_URL).strip().rstrip("/")
+    if not base_url:
+        base_url = TAVILY_DEFAULT_BASE_URL
+    raw_search_depth = (source.get("TAVILY_SEARCH_DEPTH") or "basic").strip().lower()
+    raw_extract_depth = (source.get("TAVILY_EXTRACT_DEPTH") or "basic").strip().lower()
+    return _TavilyConfig(
+        api_key=api_key,
+        base_url=base_url,
+        search_depth=raw_search_depth if raw_search_depth in _TAVILY_DEPTHS else "basic",
+        extract_depth=raw_extract_depth if raw_extract_depth in _TAVILY_DEPTHS else "basic",
+    )
+
+
+def tavily_configured(env: Mapping[str, str] | None = None) -> bool:
+    """Trả True khi biến môi trường `TAVILY_API_KEY` đã được cấu hình."""
+    return _load_tavily_config(env) is not None
+
+
+async def _tavily_post(
+    cfg: _TavilyConfig,
+    path: str,
+    payload: Mapping[str, Any],
+) -> dict[str, Any]:
+    headers = {
+        "Authorization": f"Bearer {cfg.api_key}",
+        "Content-Type": "application/json",
+    }
+    async with httpx.AsyncClient(timeout=TAVILY_TIMEOUT_S) as client:
+        resp = await client.post(f"{cfg.base_url}{path}", headers=headers, json=dict(payload))
+        resp.raise_for_status()
+        data = resp.json()
+    if not isinstance(data, dict):
+        raise ValueError("Tavily response is not a JSON object")
+    return data
+
+
+async def _tavily_search_web(
+    query: str,
+    cfg: _TavilyConfig,
+) -> tuple[list[dict[str, str]], str | None]:
+    """Tìm kiếm web qua Tavily `/search` (kèm `include_raw_content=True`)."""
+    payload = {
+        "query": query,
+        "search_depth": cfg.search_depth,
+        "topic": "general",
+        "max_results": 6,
+        "include_answer": False,
+        "include_raw_content": True,
+        "include_images": False,
+    }
+    try:
+        data = await _tavily_post(cfg, "/search", payload)
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        log.warning("tavily /search HTTP %s, sẽ fallback về DuckDuckGo", code)
+        return [], f"http_{code}"
+    except Exception as exc:  # noqa: BLE001
+        log.warning("tavily /search lỗi (%s), sẽ fallback về DuckDuckGo", type(exc).__name__)
+        return [], type(exc).__name__
+
+    results: list[dict[str, str]] = []
+    for item in data.get("results") or []:
+        if not isinstance(item, Mapping):
+            continue
+        url = str(item.get("url") or "").strip()
+        if not _is_safe_public_url(url):
+            continue
+        title = re.sub(r"\s+", " ", str(item.get("title") or "")).strip()[:180]
+        snippet = re.sub(r"\s+", " ", str(item.get("content") or "")).strip()[:1200]
+        raw_content = str(item.get("raw_content") or "").strip()[:MAX_DOC_CHARS]
+        if title or snippet or raw_content:
+            results.append(
+                {
+                    "title": title,
+                    "url": url,
+                    "snippet": snippet,
+                    "raw_content": raw_content,
+                    "provider": "tavily",
+                }
+            )
+    return results, None
+
+
+async def _tavily_extract_urls(
+    urls: Sequence[str],
+    cfg: _TavilyConfig,
+) -> tuple[dict[str, tuple[str, str]], str | None]:
+    """Trích xuất nội dung Markdown sạch cho tối đa 5 URL bằng 1 request Tavily `/extract`."""
+    safe_urls = [u for u in urls if _is_safe_public_url(u)]
+    if not safe_urls:
+        return {}, None
+    payload = {
+        "urls": safe_urls,
+        "extract_depth": cfg.extract_depth,
+        "format": "markdown",
+        "include_images": False,
+    }
+    try:
+        data = await _tavily_post(cfg, "/extract", payload)
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        log.warning("tavily /extract HTTP %s, sẽ fallback về httpx", code)
+        return {}, f"http_{code}"
+    except Exception as exc:  # noqa: BLE001
+        log.warning("tavily /extract lỗi (%s), sẽ fallback về httpx", type(exc).__name__)
+        return {}, type(exc).__name__
+
+    extracted: dict[str, tuple[str, str]] = {}
+    for item in data.get("results") or []:
+        if not isinstance(item, Mapping):
+            continue
+        u = str(item.get("url") or "").strip()
+        raw = str(item.get("raw_content") or "").strip()[:MAX_DOC_CHARS]
+        if u and len(raw) >= 80:
+            first_line = next(
+                (ln.lstrip("# ").strip() for ln in raw.splitlines() if ln.strip()), ""
+            )
+            extracted[u.rstrip("/")] = (first_line[:180], raw)
+    return extracted, None
+
+
 async def _default_fetch_url(url: str) -> tuple[str, str] | None:
     if not _is_safe_public_url(url):
         return None
@@ -268,7 +408,7 @@ async def _default_fetch_url(url: str) -> tuple[str, str] | None:
         return None
 
 
-async def _default_search_web(query: str) -> list[dict[str, str]]:
+async def _ddg_search_web(query: str) -> list[dict[str, str]]:
     """Tìm kiếm web công khai nhẹ qua DuckDuckGo HTML (không cần API key phụ)."""
     try:
         async with httpx.AsyncClient(
@@ -297,8 +437,21 @@ async def _default_search_web(query: str) -> list[dict[str, str]]:
             raw_snip = snippets[idx].group("snippet") or snippets[idx].group("snippet2") or ""
             snip = re.sub(r"\s+", " ", _TAG_RE.sub("", raw_snip)).strip()
         if title or snip:
-            results.append({"title": title, "url": url, "snippet": snip})
+            results.append({"title": title, "url": url, "snippet": snip, "provider": "duckduckgo"})
     return results
+
+
+async def _default_search_web(
+    query: str,
+    env: Mapping[str, str] | None = None,
+) -> list[dict[str, str]]:
+    """Tìm kiếm web: ưu tiên Tavily khi có `TAVILY_API_KEY`, fallback về DuckDuckGo HTML."""
+    cfg = _load_tavily_config(env)
+    if cfg is not None:
+        tavily_results, _ = await _tavily_search_web(query, cfg)
+        if tavily_results:
+            return tavily_results
+    return await _ddg_search_web(query)
 
 
 def _load_extra_crawled_docs(
@@ -722,10 +875,17 @@ async def gather_research_docs(
     research_focus: str | None = None,
     fetcher: UrlFetcher | None = None,
     searcher: WebSearcher | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> tuple[list[ResearchDocument], list[str]]:
-    """Thu thập tài liệu cho Lần 2 Research (trang phụ cục bộ + URL bổ sung + web search)."""
+    """Thu thập tài liệu cho Lần 2 Research (trang phụ cục bộ + URL bổ sung + web search).
+
+    Khi biến môi trường `TAVILY_API_KEY` được cấu hình (và không truyền `fetcher`/`searcher` tuỳ
+    chỉnh), bước này ưu tiên dùng Tavily `/extract` (gộp batch tối đa 5 URL = 1 credit) và Tavily
+    `/search` (1 credit, tận dụng sẵn `raw_content`), đồng thời tự động fallback về `httpx` +
+    DuckDuckGo nếu Tavily lỗi hoặc hết quota.
+    """
     fetch = fetcher or _default_fetch_url
-    search = searcher or _default_search_web
+    tavily_cfg = _load_tavily_config(env)
     warnings: list[str] = []
     next_idx = _next_source_index(existing_sources)
     region = str(existing_sources[0].get("region") or "VN") if existing_sources else "VN"
@@ -737,17 +897,29 @@ async def gather_research_docs(
         d.url.rstrip("/") for d in docs
     }
 
-    # 2. Các URL bổ sung do người dùng nhập trên Web
+    # 2. Các URL bổ sung do người dùng nhập trên Web (gộp batch Tavily /extract nếu có key)
+    candidate_extra_urls: list[str] = []
     for raw_url in list(extra_urls)[:MAX_EXTRA_URLS]:
-        if len(docs) >= MAX_RESEARCH_DOCS or next_idx > 99:
-            break
         u = raw_url.strip()
-        if not u or u.rstrip("/") in seen_urls:
+        if not u or u.rstrip("/") in seen_urls or u in candidate_extra_urls:
             continue
         if not _is_safe_public_url(u):
             warnings.append(f"research_url_skipped_unsafe:{u}")
             continue
-        fetched = await fetch(u)
+        candidate_extra_urls.append(u)
+
+    tavily_extracted: dict[str, tuple[str, str]] = {}
+    if candidate_extra_urls and fetcher is None and tavily_cfg is not None:
+        tavily_extracted, extract_err = await _tavily_extract_urls(candidate_extra_urls, tavily_cfg)
+        if extract_err:
+            warnings.append(f"research_tavily_extract_fallback:{extract_err}")
+
+    for u in candidate_extra_urls:
+        if len(docs) >= MAX_RESEARCH_DOCS or next_idx > 99:
+            break
+        fetched = tavily_extracted.get(u.rstrip("/"))
+        if not fetched:
+            fetched = await fetch(u)
         if not fetched:
             warnings.append(f"research_url_unreachable:{u}")
             continue
@@ -768,7 +940,7 @@ async def gather_research_docs(
         seen_urls.add(u.rstrip("/"))
         next_idx += 1
 
-    # 3. Tìm kiếm web công khai tự động về sản phẩm (pricing, features, reviews, use cases)
+    # 3. Tìm kiếm web công khai tự động về sản phẩm (ưu tiên Tavily /search, fallback DuckDuckGo)
     domain = (urlsplit(website_url).hostname or "").removeprefix("www.")
     query_parts = [f'"{product_name}"' if product_name else domain, domain]
     if research_focus and research_focus.strip():
@@ -778,7 +950,22 @@ async def gather_research_docs(
     query = " ".join(p for p in query_parts if p).strip()
 
     if query and len(docs) < MAX_RESEARCH_DOCS and next_idx <= 99:
-        search_results = await search(query)
+        search_provider = "custom"
+        if searcher is not None:
+            search_results = await searcher(query)
+        elif tavily_cfg is not None:
+            search_results, search_err = await _tavily_search_web(query, tavily_cfg)
+            if search_results:
+                search_provider = "tavily"
+            else:
+                if search_err:
+                    warnings.append(f"research_tavily_search_fallback:{search_err}")
+                search_results = await _ddg_search_web(query)
+                search_provider = "duckduckgo"
+        else:
+            search_results = await _ddg_search_web(query)
+            search_provider = "duckduckgo"
+
         if search_results:
             digest_lines = [f"Search query: {query}"]
             for r in search_results:
@@ -787,22 +974,28 @@ async def gather_research_docs(
                 )
             digest_text = "\n".join(digest_lines).strip()[:MAX_DOC_CHARS]
             if len(digest_text) >= 60:
+                if search_provider == "tavily":
+                    digest_url = f"https://tavily.com/search?q={quote_plus(query)}"
+                    digest_title = f"Web Research (Tavily): {product_name or domain}"
+                else:
+                    digest_url = f"https://duckduckgo.com/?q={quote_plus(query)}"
+                    digest_title = f"Web Research: {product_name or domain}"
                 docs.append(
                     ResearchDocument(
                         source_id=f"src_{next_idx:02d}",
-                        url=f"https://duckduckgo.com/?q={query.replace(' ', '+')}",
+                        url=digest_url,
                         page_type="research_web",
                         text=digest_text,
                         fetched_at=_utc_now_iso(),
                         content_hash=_sha256(digest_text),
-                        title=f"Web Research: {product_name or domain}",
+                        title=digest_title,
                         region=region,
                         locale=locale,
                     )
                 )
                 next_idx += 1
 
-            # Fetch sâu thêm tối đa 2 bài/trang kết quả công khai mới chưa cào ở Lần 1
+            # Lấy nội dung đầy đủ của tối đa 2 trang kết quả mới (tận dụng raw_content của Tavily)
             fetched_web = 0
             for r in search_results:
                 if (
@@ -814,10 +1007,15 @@ async def gather_research_docs(
                 rurl = str(r.get("url") or "").strip()
                 if not rurl or rurl.rstrip("/") in seen_urls or not _is_safe_public_url(rurl):
                     continue
-                fetched = await fetch(rurl)
-                if not fetched:
-                    continue
-                title, text = fetched
+                raw_content = str(r.get("raw_content") or "").strip()[:MAX_DOC_CHARS]
+                if len(raw_content) >= 80:
+                    title = str(r.get("title") or "Nguồn Research Web")
+                    text = raw_content
+                else:
+                    fetched = await fetch(rurl)
+                    if not fetched:
+                        continue
+                    title, text = fetched
                 docs.append(
                     ResearchDocument(
                         source_id=f"src_{next_idx:02d}",
@@ -840,6 +1038,18 @@ async def gather_research_docs(
     return docs, warnings
 
 
+def _detect_search_provider(
+    docs: Sequence[ResearchDocument],
+    *,
+    custom_searcher: bool,
+) -> str:
+    if any("tavily.com/search" in d.url for d in docs):
+        return "tavily"
+    if any("duckduckgo.com" in d.url for d in docs):
+        return "custom" if custom_searcher else "duckduckgo"
+    return "custom" if custom_searcher else "none"
+
+
 async def research_enrich_pkb(
     *,
     direct_pkb: Mapping[str, Any],
@@ -851,6 +1061,7 @@ async def research_enrich_pkb(
     research_focus: str | None = None,
     fetcher: UrlFetcher | None = None,
     searcher: WebSearcher | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> ResearchResult:
     """Chạy Research Lần 2 rồi gộp vào `direct_pkb` với ưu tiên tuyệt đối dữ liệu cào từ máy."""
     identity = direct_pkb.get("identity") if isinstance(direct_pkb.get("identity"), Mapping) else {}
@@ -868,13 +1079,16 @@ async def research_enrich_pkb(
         research_focus=research_focus,
         fetcher=fetcher,
         searcher=searcher,
+        env=env,
     )
+    search_provider = _detect_search_provider(docs, custom_searcher=searcher is not None)
 
     if not docs:
         warnings.append("research_no_additional_sources")
         direct_counts = _pkb_counts(direct_pkb)
         report = {
             "strategy": "direct_crawl_priority",
+            "search_provider": search_provider,
             "gaps_detected": gaps,
             "direct_sources_count": sum(1 for s in direct_sources if not is_research_source(s)),
             "research_sources_count": 0,
@@ -932,6 +1146,7 @@ async def research_enrich_pkb(
         research_docs=docs,
     )
     report["gaps_detected"] = gaps
+    report["search_provider"] = search_provider
     warnings += merge_warnings
 
     return ResearchResult(

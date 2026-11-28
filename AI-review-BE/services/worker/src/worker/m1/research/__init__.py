@@ -9,6 +9,7 @@ from worker.m1.research.service import (
     is_research_source,
     merge_direct_priority,
     research_enrich_pkb,
+    tavily_configured,
 )
 
 __all__ = [
@@ -20,4 +21,5 @@ __all__ = [
     "is_research_source",
     "merge_direct_priority",
     "research_enrich_pkb",
+    "tavily_configured",
 ]
