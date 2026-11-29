@@ -81,6 +81,16 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-11-29 — Viết lại `README.md` (VI) + `README.en.md` (EN song song) kèm ảnh, GIF & video demo thật
+
+#### Đã làm
+- Tạo thư mục `docs/media/` chứa 2 video demo thật (`demo-modular-saas-16x9.mp4`, `demo-stomp-typo-16x9.mp4`), 3 bản xem trước động GIF tối ưu dung lượng (`preview-modular-saas.gif`, `preview-stomp-typo.gif`, `preview-canvas-16x9.gif`) và 2 ảnh khung hình 1280px (`still-modular-saas.png`, `still-stomp-typo.png`), đồng thời liên kết trực tiếp tới bộ demo Canvas `16:9` / `9:16` có sẵn trong `AI-review-FE/public/video-template/s03-centered/`.
+- Viết lại hoàn chỉnh `README.md` (Tiếng Việt) và tạo bản song song `README.en.md` (Tiếng Anh) kèm thanh chuyển đổi ngôn ngữ ở đầu trang, badges tech stack, gallery ảnh/GIF/video demo bấm mở MP4 gốc, sơ đồ kiến trúc Mermaid, bảng 4 tiến trình local, bảng 9 template video, cấu trúc monorepo, hướng dẫn cài đặt & CI checks.
+
+#### Danh sách file đã tạo / chỉnh sửa
+- Tạo mới: `README.en.md`, `docs/media/demo-modular-saas-16x9.mp4`, `docs/media/demo-stomp-typo-16x9.mp4`, `docs/media/preview-modular-saas.gif`, `docs/media/preview-stomp-typo.gif`, `docs/media/preview-canvas-16x9.gif`, `docs/media/still-modular-saas.png`, `docs/media/still-stomp-typo.png`.
+- Chỉnh sửa: `README.md`, `memory.md`.
+
 ### 2026-11-29 — Thiết lập quy tắc tác giả & đồng tác giả Git (`gemini-code-assist[bot]` 1 lần duy nhất) trong `GEMINI.md`
 
 #### Đã làm
