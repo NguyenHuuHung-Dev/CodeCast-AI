@@ -81,6 +81,16 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-11-29 — Bổ sung mục Nhóm phát triển & Đồng tác giả vào cuối `README.md` và `README.en.md`
+
+#### Đã làm
+- Thêm mục **Nhóm phát triển & Đồng tác giả** (`Team & Co-Authors`) vào cuối cả `README.md` và `README.en.md`, ghi nhận đầy đủ cả team cùng xây dựng nền tảng gốc: Nguyễn Hữu Hưng, Hữu Hoàng, Văn Vũ, Quang Thông, Quang Khánh, Hữu Định.
+
+#### Danh sách file đã chỉnh sửa
+- `README.md`
+- `README.en.md`
+- `memory.md`
+
 ### 2026-11-29 — Viết lại `README.md` (VI) + `README.en.md` (EN song song) kèm ảnh, GIF & video demo thật
 
 #### Đã làm

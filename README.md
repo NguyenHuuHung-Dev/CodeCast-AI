@@ -232,3 +232,16 @@ corepack pnpm build
 - [SYSTEM-OVERVIEW.md](./SYSTEM-OVERVIEW.md) — Phân tích sâu kiến trúc E2E, luồng Crawl → PKB → Script → Audio → Render & Anti-Repetition.
 - [GEMINI.md](./GEMINI.md) — Quy tắc làm việc cho AI Agent trong workspace.
 - [LOCAL-SETUP.md](./LOCAL-SETUP.md) — Ghi chú dựng môi trường local ban đầu.
+
+---
+
+## Nhóm phát triển & Đồng tác giả
+
+Nền tảng gốc của hệ thống **CodeCast AI** được xây dựng và phát triển chung bởi cả team:
+
+- **Nguyễn Hữu Hưng** ([@NguyenHuuHung-Dev](https://github.com/NguyenHuuHung-Dev))
+- **Hữu Hoàng**
+- **Văn Vũ**
+- **Quang Thông**
+- **Quang Khánh**
+- **Hữu Định**
