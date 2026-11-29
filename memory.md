@@ -81,6 +81,15 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-11-29 — Thiết lập quy tắc tác giả & đồng tác giả Git (`gemini-code-assist[bot]` 1 lần duy nhất) trong `GEMINI.md`
+
+#### Đã làm
+- Cập nhật mục **Quy tắc tác giả & đồng tác giả Git (Bắt buộc)** trong `GEMINI.md`: giữ mọi `git commit` dưới `Author` của người dùng và chỉ gắn `Co-authored-by: gemini-code-assist[bot] <176961590+gemini-code-assist[bot]@users.noreply.github.com>` đúng 1 lần duy nhất tại commit thiết lập này; các commit sau không tự thêm `Co-authored-by:`.
+
+#### Danh sách file đã chỉnh sửa
+- `GEMINI.md`
+- `memory.md`
+
 ### 2026-11-28 — Tối ưu tốc độ render Modular Scene (memoize `fitText`, tái sử dụng cache font theo worker, FFmpeg `-preset fast -threads 2`) (`commits: perf fitText memoization + perf scene_renderer context/FFmpeg`)
 
 #### Đã làm
