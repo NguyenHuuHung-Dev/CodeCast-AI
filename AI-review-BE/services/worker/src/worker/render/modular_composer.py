@@ -38,8 +38,11 @@ from worker.render.scene_registry import (
     resolve_composer_theme,
 )
 from worker.render.scene_renderer import (
+    DEFAULT_XFADE_DURATION_S,
     SceneJob,
+    compute_safe_xfade,
     render_scenes_parallel,
+    resolve_xfade_name,
     stitch_scenes_and_mix_audio,
 )
 from worker.render.sfx import (
@@ -258,23 +261,46 @@ def _assemble_composer_audio(
     mix_labels: list[str] = []
 
     has_voice = "voice" in idx_map
+    has_bgm = "bgm" in idx_map
     if has_voice:
         v_i = idx_map["voice"]
-        parts.append(
-            f"[{v_i}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
-            f"apad=whole_dur={total_s:.3f},atrim=0:{total_s:.3f},asetpts=PTS-STARTPTS[v_clean]"
-        )
+        if has_bgm:
+            parts.append(
+                f"[{v_i}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
+                f"apad=whole_dur={total_s:.3f},atrim=0:{total_s:.3f},asetpts=PTS-STARTPTS,"
+                f"asplit=2[v_clean][v_sc]"
+            )
+        else:
+            parts.append(
+                f"[{v_i}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
+                f"apad=whole_dur={total_s:.3f},atrim=0:{total_s:.3f},asetpts=PTS-STARTPTS[v_clean]"
+            )
         mix_labels.append("[v_clean]")
 
-    if "bgm" in idx_map:
+    if has_bgm:
         b_i = idx_map["bgm"]
         bgm_db = bgm_base_volume_db(bgm_preset) if has_voice else -8.0
         fade_out_st = max(0.0, total_s - 0.8)
-        parts.append(
-            f"[{b_i}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
-            f"atrim=0:{total_s:.3f},asetpts=PTS-STARTPTS,"
-            f"volume={bgm_db:.1f}dB,afade=t=in:st=0:d=0.35,afade=t=out:st={fade_out_st:.3f}:d=0.8[bgm_clean]"
-        )
+        if has_voice:
+            # Đặt mức nền cao hơn +4dB để khoảng nghỉ/outro nhạc nổi nhẹ tự nhiên
+            # rồi sidechaincompress kéo xuống đúng mức mục tiêu khi có giọng đọc.
+            parts.append(
+                f"[{b_i}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
+                f"atrim=0:{total_s:.3f},asetpts=PTS-STARTPTS,"
+                f"volume={bgm_db + 4.0:.1f}dB,afade=t=in:st=0:d=0.35,"
+                f"afade=t=out:st={fade_out_st:.3f}:d=0.8[bgm_lvl]"
+            )
+            parts.append(
+                "[bgm_lvl][v_sc]sidechaincompress="
+                "threshold=0.02:ratio=4.5:attack=35:release=320:makeup=1[bgm_clean]"
+            )
+        else:
+            parts.append(
+                f"[{b_i}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
+                f"atrim=0:{total_s:.3f},asetpts=PTS-STARTPTS,"
+                f"volume={bgm_db:.1f}dB,afade=t=in:st=0:d=0.35,"
+                f"afade=t=out:st={fade_out_st:.3f}:d=0.8[bgm_clean]"
+            )
         mix_labels.append("[bgm_clean]")
 
     if "sfx" in idx_map:
@@ -522,14 +548,21 @@ def render_modular_composer(
         sfx_preset=sfx_preset,
     )
 
+    use_xfade = bool(resolve_xfade_name(transition)) and len(timeline) > 1
+    xfade_pad_s = compute_safe_xfade(durations, DEFAULT_XFADE_DURATION_S) if use_xfade else 0.0
+
     scene_jobs: list[SceneJob] = []
+    last_idx = len(timeline) - 1
     for idx, (sc_item, bg_vid) in enumerate(zip(timeline, bg_videos, strict=True)):
         # Mốc cục bộ [0, dur] giúp hit cache ngay cả khi đổi thứ tự hoặc độ dài cảnh trước.
+        # Khi bật xfade, bù thêm `xfade_pad_s` vào đuôi các cảnh trước để sau khi FFmpeg chồng
+        # cảnh tổng độ dài video khớp tuyệt đối với track audio/SFX và không cắt cụt giọng đọc.
         dur_s = round(float(sc_item["end"]) - float(sc_item["start"]), 4)
+        render_dur_s = round(dur_s + (xfade_pad_s if idx < last_idx else 0.0), 4)
         local_scene = {
             **sc_item,
             "start": 0.0,
-            "end": dur_s,
+            "end": render_dur_s,
         }
         scene_jobs.append(
             SceneJob(
@@ -545,7 +578,7 @@ def render_modular_composer(
                     "timeline": [local_scene],
                 },
                 start_s=0.0,
-                end_s=dur_s,
+                end_s=render_dur_s,
                 width=width,
                 height=height,
                 fps=fps,
@@ -567,6 +600,7 @@ def render_modular_composer(
         video,
         settings,
         transition=transition,
+        xfade_duration_s=xfade_pad_s if use_xfade else DEFAULT_XFADE_DURATION_S,
         fps=fps,
     )
 

@@ -4,14 +4,23 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
+import wave
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from worker.render.composer_script_gen import (
     _compact_pkb,
     build_fallback_composer_scenes,
 )
 from worker.render.ffmpeg import PRO_TEMPLATES, SUPPORTED_TEMPLATES, TEMPLATE_DEFAULT_BGM_PRESET
-from worker.render.modular_composer import MODULAR_SHELL_HTML
+from worker.render.modular_composer import (
+    MODULAR_SHELL_HTML,
+    _assemble_composer_audio,
+    render_modular_composer,
+)
 from worker.render.scene_registry import (
     SCENE_CATALOG,
     pick_non_repeating_scenes,
@@ -20,9 +29,14 @@ from worker.render.scene_registry import (
 from worker.render.scene_renderer import (
     STAGE_UTILS_PATH,
     SceneJob,
+    SceneRenderStats,
+    _build_scene_ffmpeg_cmd,
+    _render_scene_on_context,
+    compute_safe_xfade,
     compute_scene_cache_key,
     compute_scene_frame_ranges,
     render_scenes_parallel,
+    resolve_xfade_name,
     stitch_scenes_and_mix_audio,
 )
 from worker.render.text_budget import (
@@ -332,3 +346,393 @@ def test_playwright_fit_text_parallel_render_alpha_overlay_and_cache(tmp_path: P
     assert v_stream["height"] == 960
     assert a_stream["codec_name"] == "aac"
     assert str(a_stream["sample_rate"]) == "48000"
+
+
+def _probe_media(ffprobe_bin: str, media_path: Path) -> dict[str, Any]:
+    return dict(
+        json.loads(
+            subprocess.run(
+                [
+                    ffprobe_bin,
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "format=duration:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate",
+                    "-of",
+                    "json",
+                    str(media_path),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            ).stdout
+        )
+    )
+
+
+def test_transparent_bg_without_bg_video_uses_png_codec(tmp_path: Path) -> None:
+    """BUG-01: transparent_bg=True không bg_video_path phải dùng -vcodec png, tránh mjpeg."""
+    cmd_mp4, alpha_mp4 = _build_scene_ffmpeg_cmd(
+        ffmpeg_bin="ffmpeg",
+        width=640,
+        height=360,
+        fps=15,
+        num_frames=5,
+        out_mp4=tmp_path / "alpha.mp4",
+        bg_video_path=None,
+        bg_video_speed=1.0,
+        transparent_bg=True,
+    )
+    assert alpha_mp4 is True
+    assert "png" in cmd_mp4
+    assert "mjpeg" not in cmd_mp4
+
+    cmd_webm, alpha_webm = _build_scene_ffmpeg_cmd(
+        ffmpeg_bin="ffmpeg",
+        width=640,
+        height=360,
+        fps=15,
+        num_frames=5,
+        out_mp4=tmp_path / "alpha.webm",
+        bg_video_path=None,
+        bg_video_speed=1.0,
+        transparent_bg=True,
+    )
+    assert alpha_webm is True
+    assert "png" in cmd_webm
+    assert "libvpx-vp9" in cmd_webm
+    assert "yuva420p" in cmd_webm
+
+    # Render thật 1 cảnh ngắn với transparent_bg=True và bg_video_path=None
+    settings = Settings(
+        video_output_dir=str(tmp_path / "videos"),
+        render_scene_workers=1,
+        render_scene_cache_enabled=False,
+    )
+    theme = resolve_composer_theme("#16A85C", theme_mode="brand-light", texture="grid")
+    scene = {
+        "id": "alpha01",
+        "template_id": "text_punch",
+        "start": 0.0,
+        "end": 0.3,
+        "data": {"kicker": "ALPHA", "headline": "PNG Pipe Safe", "subtitle": "No mjpeg mismatch"},
+    }
+    job = SceneJob(
+        index=0,
+        scene_id="alpha01",
+        stage_html=MODULAR_SHELL_HTML,
+        payload={
+            "width": 320,
+            "height": 180,
+            "theme": theme,
+            "motion_profile": "snappy",
+            "scene": scene,
+            "timeline": [scene],
+        },
+        start_s=0.0,
+        end_s=0.3,
+        width=320,
+        height=180,
+        fps=10,
+        transparent_bg=True,
+        cache_namespace="test-alpha",
+    )
+    files, _stats = render_scenes_parallel([job], tmp_path / "out", settings)
+    assert len(files) == 1 and files[0].is_file()
+    probe = _probe_media(settings.ffprobe_bin, files[0])
+    v_stream = next(s for s in probe["streams"] if s["codec_type"] == "video")
+    assert v_stream["codec_name"] == "h264"
+    assert v_stream["width"] == 320 and v_stream["height"] == 180
+
+
+def test_ffmpeg_broken_pipe_preserves_stderr_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BUG-02: Khi FFmpeg thoát sớm gây BrokenPipeError vẫn phải giữ trọn log stderr gốc."""
+
+    class _FakePage:
+        def set_viewport_size(self, _size: dict[str, int]) -> None:
+            return None
+
+        def goto(self, _url: str, **_kwargs: Any) -> None:
+            return None
+
+        def evaluate(self, _expr: str, *_args: Any) -> None:
+            return None
+
+        def screenshot(self, **_kwargs: Any) -> bytes:
+            return b"\xff\xd8\xff" + (b"x" * 65536)
+
+        def close(self) -> None:
+            return None
+
+    class _FakeContext:
+        def new_page(self) -> _FakePage:
+            return _FakePage()
+
+    def _failing_cmd(**_kwargs: Any) -> tuple[list[str], bool]:
+        return (
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stderr.write('SIMULATED_FFMPEG_STDERR_BOOM\\n'); "
+                "sys.stderr.flush(); sys.exit(2)",
+            ],
+            False,
+        )
+
+    monkeypatch.setattr("worker.render.scene_renderer._build_scene_ffmpeg_cmd", _failing_cmd)
+    job = SceneJob(
+        index=0,
+        scene_id="broken01",
+        stage_html=MODULAR_SHELL_HTML,
+        payload={},
+        start_s=0.0,
+        end_s=1.0,
+        width=320,
+        height=180,
+        fps=30,
+    )
+    with pytest.raises(RuntimeError) as exc_info:
+        _render_scene_on_context(_FakeContext(), job, 0, 30, tmp_path / "broken.mp4", "ffmpeg")
+
+    msg = str(exc_info.value)
+    assert "exit 2" in msg
+    assert "SIMULATED_FFMPEG_STDERR_BOOM" in msg
+
+
+def test_mixed_viewport_and_fps_batch(tmp_path: Path) -> None:
+    """BUG-04: Batch trộn khác viewport (16:9 + 9:16) và khác fps phải render đúng từng cảnh."""
+    settings = Settings(
+        video_output_dir=str(tmp_path / "videos"),
+        render_scene_workers=1,
+        render_scene_cache_enabled=False,
+    )
+    theme = resolve_composer_theme("#2563EB", theme_mode="brand-light", texture="grid")
+    s_wide = {
+        "id": "wide",
+        "template_id": "text_punch",
+        "start": 0.0,
+        "end": 0.4,
+        "data": {"kicker": "16:9", "headline": "Wide Scene", "subtitle": "15 fps"},
+    }
+    s_tall = {
+        "id": "tall",
+        "template_id": "text_punch",
+        "start": 0.0,
+        "end": 0.5,
+        "data": {"kicker": "9:16", "headline": "Tall Scene", "subtitle": "10 fps"},
+    }
+    jobs = [
+        SceneJob(
+            index=0,
+            scene_id="wide",
+            stage_html=MODULAR_SHELL_HTML,
+            payload={
+                "width": 640,
+                "height": 360,
+                "theme": theme,
+                "motion_profile": "snappy",
+                "scene": s_wide,
+                "timeline": [s_wide],
+            },
+            start_s=0.0,
+            end_s=0.4,
+            width=640,
+            height=360,
+            fps=15,
+            cache_namespace="test-mixed",
+        ),
+        SceneJob(
+            index=1,
+            scene_id="tall",
+            stage_html=MODULAR_SHELL_HTML,
+            payload={
+                "width": 360,
+                "height": 640,
+                "theme": theme,
+                "motion_profile": "snappy",
+                "scene": s_tall,
+                "timeline": [s_tall],
+            },
+            start_s=0.0,
+            end_s=0.5,
+            width=360,
+            height=640,
+            fps=10,
+            cache_namespace="test-mixed",
+        ),
+    ]
+
+    files, _stats = render_scenes_parallel(jobs, tmp_path / "mixed", settings)
+    p0 = _probe_media(settings.ffprobe_bin, files[0])
+    p1 = _probe_media(settings.ffprobe_bin, files[1])
+    v0 = next(s for s in p0["streams"] if s["codec_type"] == "video")
+    v1 = next(s for s in p1["streams"] if s["codec_type"] == "video")
+    assert (v0["width"], v0["height"]) == (640, 360)
+    assert v0["r_frame_rate"] == "15/1"
+    assert (v1["width"], v1["height"]) == (360, 640)
+    assert v1["r_frame_rate"] == "10/1"
+
+
+def test_modular_composer_xfade_preserves_av_sync_and_ducking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BUG-03 & BUG-05: Bật xfade không bị rút ngắn video lệch audio và có sidechaincompress."""
+    settings = Settings(
+        video_output_dir=str(tmp_path / "videos"),
+        page_store_dir=str(tmp_path / "store"),
+        render_scene_workers=1,
+        render_scene_cache_enabled=False,
+    )
+
+    assert resolve_xfade_name("smoothup") == "smoothup"
+    assert resolve_xfade_name("none") == ""
+    assert compute_safe_xfade([2.0, 2.0, 2.0], 0.28) == 0.28
+    assert compute_safe_xfade([0.6, 2.0], 0.28) == 0.21
+
+    # 1. Kiểm chứng _assemble_composer_audio chạy với voice + BGM (sidechaincompress) + SFX
+    voice_wav = tmp_path / "voice.wav"
+    with wave.open(str(voice_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(48000)
+        wf.writeframes(b"\x00\x04" * (48000 * 3))
+
+    master_wav = _assemble_composer_audio(
+        timeline=[
+            {"id": "c01", "start": 0.0, "end": 1.5},
+            {"id": "c02", "start": 1.5, "end": 3.0},
+        ],
+        total_s=3.0,
+        voice_wav=voice_wav,
+        output_dir=tmp_path / "audio_check",
+        settings=settings,
+        bgm_preset="upbeat-social",
+        sfx_preset="ui-minimal",
+    )
+    assert master_wav.is_file()
+    audio_probe = _probe_media(settings.ffprobe_bin, master_wav)
+    assert abs(float(audio_probe["format"]["duration"]) - 3.0) <= 0.1
+
+    # 2. Kiểm chứng render_modular_composer bù đúng `xfade_pad_s` và stitch ra video khớp audio
+    class _StubTts:
+        provider = "stub"
+
+        def synthesize(self, scene_id: str, text: str, output_dir: Path) -> tuple[Path, float]:
+            del text
+            output_dir.mkdir(parents=True, exist_ok=True)
+            wav_path = output_dir / f"{scene_id}.wav"
+            with wave.open(str(wav_path), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(48000)
+                wf.writeframes(b"\x00\x02" * int(48000 * 2.0))
+            return wav_path, 2.0
+
+    captured_jobs: list[SceneJob] = []
+
+    def _fake_render_scenes_parallel(
+        jobs: list[SceneJob],
+        scenes_dir: Path,
+        cfg: Settings,
+        **_kwargs: Any,
+    ) -> tuple[list[Path], SceneRenderStats]:
+        scenes_dir.mkdir(parents=True, exist_ok=True)
+        captured_jobs.extend(jobs)
+        out_paths: list[Path] = []
+        colors = ("#16A85C", "#2563EB", "#F59E0B")
+        for job in jobs:
+            dur = round(job.end_s - job.start_s, 4)
+            out_file = scenes_dir / f"scene_{job.index:02d}_{job.scene_id}.mp4"
+            color_hex = colors[job.index % len(colors)]
+            lavfi_src = f"color=c={color_hex}:s={job.width}x{job.height}:r={job.fps}:d={dur:.4f}"
+            subprocess.run(
+                [
+                    cfg.ffmpeg_bin,
+                    "-y",
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    lavfi_src,
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-video_track_timescale",
+                    "30000",
+                    "-an",
+                    str(out_file),
+                ],
+                check=True,
+                timeout=60,
+            )
+            out_paths.append(out_file)
+        return out_paths, SceneRenderStats(
+            total_scenes=len(jobs),
+            cache_hits=0,
+            rendered_scenes=len(jobs),
+            workers_used=1,
+            elapsed_s=0.1,
+        )
+
+    monkeypatch.setattr(
+        "worker.render.modular_composer.render_scenes_parallel", _fake_render_scenes_parallel
+    )
+
+    composer_script = {
+        "scenes": [
+            {
+                "scene_id": "c01_hook",
+                "template_id": "text_punch",
+                "duration_s": 2.0,
+                "narration": "Cảnh mở đầu",
+                "data": {"headline": "Hook"},
+            },
+            {
+                "scene_id": "c02_mid",
+                "template_id": "bento_grid",
+                "duration_s": 2.0,
+                "narration": "Cảnh giữa",
+                "data": {"headline": "Mid"},
+            },
+            {
+                "scene_id": "c03_cta",
+                "template_id": "cta_pulse",
+                "duration_s": 2.0,
+                "narration": "Cảnh kết thúc",
+                "data": {"headline": "CTA"},
+            },
+        ]
+    }
+    video_path, manifest = render_modular_composer(
+        script={},
+        options={
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "transition": "smoothup",
+            "audio_mode": "voiceover",
+            "bgm_preset": "upbeat-social",
+            "sfx_preset": "ui-minimal",
+            "product_name": "CodeCast",
+            "website_url": "https://codecast.ai",
+            "composer_script": composer_script,
+        },
+        output_dir=tmp_path / "composer_xfade",
+        settings=settings,
+        tts=_StubTts(),
+    )
+
+    # 2 cảnh đầu được bù +0.28s, cảnh cuối giữ nguyên 2.0s → sau 2 lần xfade còn đúng ~6.0s
+    assert len(captured_jobs) == 3
+    assert captured_jobs[0].end_s == pytest.approx(2.28, abs=0.01)
+    assert captured_jobs[1].end_s == pytest.approx(2.28, abs=0.01)
+    assert captured_jobs[2].end_s == pytest.approx(2.0, abs=0.01)
+    assert video_path.is_file()
+    assert abs(float(manifest["duration_s"]) - 6.0) <= 0.15
+    assert manifest["qa"]["technical_passed"] is True
