@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 from worker.api.db import Database, PostgrestDatabase
+from worker.api.errors import DatabaseError
 from worker.api.local_db import LocalDatabase
 from worker.api.storage import make_storage
 from worker.m1.extract.__main__ import load_env
@@ -28,6 +29,8 @@ from worker.runner.steps import (
 from worker.runner.video import VideoJobRunner
 from worker.settings import MissingConfigError, Settings
 
+log = logging.getLogger("worker.runner")
+
 
 async def _loop(
     runner: JobRunner,
@@ -36,10 +39,19 @@ async def _loop(
     local_video: VideoJobRunner | None = None,
 ) -> None:
     while True:
-        if await runner.run_once():
-            continue  # còn việc thì nhận tiếp ngay
-        if local_video is not None and await asyncio.to_thread(local_video.run_once):
-            continue
+        try:
+            if await runner.run_once():
+                continue  # còn việc thì nhận tiếp ngay
+            if local_video is not None and await asyncio.to_thread(local_video.run_once):
+                continue
+        except DatabaseError as e:
+            if once:
+                raise
+            log.warning(
+                "Lỗi kết nối database khi poll hàng đợi (%s); thử lại sau %.1fs",
+                e,
+                interval_s,
+            )
         if once:
             return
         await asyncio.sleep(interval_s)

@@ -82,6 +82,25 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-11-30 — Chống `worker.runner` tự thoát khi Supabase chưa kịp lên (`DatabaseError` lúc poll) & khởi động lại Job Runner
+
+#### Đã làm
+1. **Chẩn đoán nguyên nhân tạo video bị kẹt ở `queued`:** Khi `start-reviewlab.bat` chạy lúc `20:25:47`, Supabase (`kong`/`postgrest`) khởi động chậm hơn ~19–25 giây (`20:26:06–12`). Vòng lặp `_loop()` trong `worker/runner/__main__.py` chưa bắt `DatabaseError` khi poll hàng đợi (`claim_next`/`_claim`), nên tiến trình `python.exe -m worker.runner` crash thoát hẳn, để lại 2 job `stomp-typo` (`5785d971`, `54ccc7e9`) kẹt ở `queued`.
+2. **Vá lỗi bền bỉ cho `_loop()` (`AI-review-BE/services/worker/src/worker/runner/__main__.py`):** Bọc `runner.run_once()` và `local_video.run_once()` trong `try ... except DatabaseError`; khi chạy daemon (`once=False`), ghi log cảnh báo rồi chờ `interval_s` để retry thay vì chết tiến trình (chế độ `--once` vẫn ném lỗi ra ngoài như cũ).
+3. **Thêm regression test:** Bổ sung `test_loop_recovers_from_transient_database_error_during_poll` trong `tests/runner/test_runner.py`.
+4. **Dọn hàng đợi & bật lại runner:** Đánh dấu hủy job trùng cũ `5785d971` (`failed`), đóng cửa sổ `cmd` runner cũ đã chết (PID `3492`), và khởi động mới tiến trình `python -m worker.runner --types crawl,video` (PID `25316`).
+
+#### Danh sách file đã chỉnh sửa
+- `AI-review-BE/services/worker/src/worker/runner/__main__.py`
+- `AI-review-BE/services/worker/tests/runner/test_runner.py`
+- `memory.md`
+
+#### Kết quả kiểm tra
+- `ruff check` & `ruff format --check` (`src/worker/runner/__main__.py`, `tests/runner/test_runner.py`): **All checks passed**.
+- `pyright src/worker/runner/__main__.py`: **0 errors, 0 warnings, 0 informations**.
+- `pytest tests/runner/`: **59 passed**.
+- Xác nhận tiến trình `worker.runner --types crawl,video` đang chạy ổn định và sẵn sàng nhận job mới.
+
 ### 2026-11-30 — Rà soát đánh giá dự án & Fix dứt điểm 7 lỗi lõi render, đồng bộ A/V `xfade`, CI monorepo & xanh 100% `pyright`/`ruff`
 
 #### Đã làm
