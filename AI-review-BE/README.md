@@ -1,34 +1,35 @@
-# AI-review-BE
+# CodeCast AI — Backend (`AI-review-BE`)
 
-Backend của **AI Review Content Factory & Affiliate Network**. MVP này tạo video review AI product ≤ 60 giây, khung dọc 9:16
-(screenshot demo + AI avatar thuyết minh). Video được phân phối qua mạng creator/affiliate, hệ thống track click → signup → revenue.
+Backend của **CodeCast AI** (trước đây gọi là *AI Review Content Factory*). Hệ thống thu thập dữ liệu sản phẩm web/SaaS, trích xuất Product Knowledge Base (PKB), sinh kịch bản AI và render video review ngắn (`9:16` & `16:9`, 720p/1080p) bằng Playwright + FFmpeg.
 
-Frontend: [AI-review-FE](https://github.com/PotatoMine725/AI-review-FE).
+* Tài liệu tổng quan monorepo: [../README.md](../README.md) ([English](../README.en.md))
+* Frontend trong cùng monorepo: [`../AI-review-FE/`](../AI-review-FE/)
 
 ## Cấu trúc
 
 ```
 AI-review-BE/
-├── services/            # mỗi service 1 thư mục tự chứa (deps, .env.example, README, CI riêng)
-│   └── worker/          # Python 3.12 + FastAPI (internal API), quản lý bằng uv
+├── services/            # mỗi service 1 thư mục tự chứa (deps, .env.example, README)
+│   └── worker/          # Python 3.12 + FastAPI (internal API + Job Runner), quản lý bằng uv
 │       ├── src/worker/main.py
 │       ├── pyproject.toml · uv.lock · .python-version
 │       └── .env.example
 ├── supabase/            # Supabase CLI: config.toml, migrations/
-├── docs/
-│   ├── README.md        # chỉ mục + quy ước (Spec-driven development)
-│   ├── specs/           # LÀM GÌ: PRD, đặc tả module, API contract
-│   ├── plan/            # LÀM THẾ NÀO: kế hoạch tuần/sprint
-│   ├── adr/             # quyết định kỹ thuật (đọc ADR-0005 trước)
-│   ├── report/          # ĐÃ LÀM GÌ
-│   ├── review/          # NGHIỆM THU
-│   ├── snapshot/        # bản ghi cuối ngày
-│   ├── prompts/         # prompt giao việc cho coding agent
-│   ├── logs/            # decision-log, qa-log
-│   ├── references/      # tài liệu tham khảo (không phải nguồn sự thật)
-│   └── templates/       # mẫu tài liệu
-└── .github/             # CI (1 workflow / service), PR/issue template, CODEOWNERS
+└── docs/
+    ├── README.md        # chỉ mục + quy ước (Spec-driven development)
+    ├── specs/           # LÀM GÌ: PRD, đặc tả module, API contract
+    ├── plan/            # LÀM THẾ NÀO: kế hoạch tuần/sprint
+    ├── adr/             # quyết định kỹ thuật (đọc ADR-0005 trước)
+    ├── report/          # ĐÃ LÀM GÌ
+    ├── review/          # NGHIỆM THU
+    ├── snapshot/        # bản ghi cuối ngày
+    ├── prompts/         # prompt giao việc cho coding agent
+    ├── logs/            # decision-log, qa-log
+    ├── references/      # tài liệu tham khảo (không phải nguồn sự thật)
+    └── templates/       # mẫu tài liệu
 ```
+
+CI tự động cho cả Backend Worker và Frontend Web được quản lý tập trung tại [`../.github/workflows/ci.yml`](../.github/workflows/ci.yml).
 
 Thêm service mới (ví dụ service render bằng Node nếu ADR-003 chọn Revideo/HyperFrames): xem
 [ADR-0005](docs/adr/0005-repo-structure-and-extensibility.md).
@@ -118,13 +119,16 @@ uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run 
 Báo cáo chi tiết nằm tại [docs/report/system-status-2026-11-26.md](docs/report/system-status-2026-11-26.md).
 
 ### Đã có
-- **Worker API (`:8000`) & Job Runner (`crawl`, `video`):** chạy độc lập theo 2 tiến trình, hỗ trợ cả lưu trữ đầy đủ trên **Supabase (Postgres + Auth + Storage)** (`LOCAL_P1_MODE=0`) lẫn chế độ cục bộ (`LOCAL_P1_MODE=1`).
-- **Thu thập dữ liệu & PKB:** crawl trang sản phẩm và chụp màn hình thật qua **Crawl4AI**, hỗ trợ trang cần đăng nhập (`login/browser`, `login/finish`), trích xuất **Product Knowledge Base (PKB)** qua LLM (`Gemini` hoặc OpenAI-compatible `freemodel`), quản lý phiên bản, chỉnh sửa và duyệt PKB.
-- **Kịch bản AI & gợi ý thiết kế:** sinh/sửa/duyệt kịch bản M2, AI gợi ý bảng màu & tiêu đề (`design-suggest`), cùng 4 endpoint kịch bản chuyên biệt (`modular-script`, `kinetic-script`, `stomp-script`, `swiss-script`).
-- **Render video MP4 (9:16 & 16:9, 1080p / 720p) với 8 template:** `Offset Shadow`, `Offset Shadow Lite`, `Social Media`, `Review Pro`, `Kinetic Promo`, `Modular SaaS`, `Stomp Typo`, `Swiss Motion Lab`; hỗ trợ giọng đọc TTS (`Edge TTS`, `ElevenLabs`, `Gemini`), SFX, nhạc nền BGM kèm ducking và lưu lịch sử dự án/video lên Supabase Storage.
-- **Frontend tích hợp ([AI-review-FE](https://github.com/PotatoMine725/AI-review-FE)):**
+- **Worker API (`:8000`) & Job Runner (`crawl`, `video`):** chạy độc lập theo 2 tiến trình, hỗ trợ hủy job đang chạy (`POST /jobs/{job_id}/cancel`), chạy trên **Supabase (Postgres + Auth + Storage)** (`LOCAL_P1_MODE=0`) hoặc chế độ cục bộ (`LOCAL_P1_MODE=1`).
+- **Cào 2 lần & Trích xuất PKB (Dual-LLM):**
+  - *Lần 1 (Trực tiếp từ máy):* **Crawl4AI** + fallback **Firecrawl** (`/v2/scrape` + full-page screenshot khi host chặn WAF/403), hỗ trợ trang cần đăng nhập thủ công (`login/browser`, `login/finish`).
+  - *Lần 2 (AI Research bổ sung):* **Tavily** (`/search` + `/extract`, fallback DuckDuckGo + `httpx`) kết hợp luật gộp ưu tiên dữ liệu trực tiếp `merge_direct_priority`.
+  - Hỗ trợ tách riêng model/key cho M1 Extract (`LLM_EXTRACT_*`) và M2 Script/Design (`DEEPSEEK_API_KEY` / `GEMINI_API_KEY` / `FREEMODEL_API_KEY`).
+- **Kịch bản AI & gợi ý thiết kế:** sinh/sửa/duyệt kịch bản M2, AI gợi ý bảng màu & tiêu đề (`design-suggest`), cùng 5 endpoint kịch bản chuyên biệt (`modular-script`, `kinetic-script`, `stomp-script`, `swiss-script`, `composer-script`).
+- **Render video MP4 (`9:16` & `16:9`, 1080p / 720p) với 9 template:** `Offset Shadow`, `Offset Shadow Lite`, `Social Media`, `Review Pro`, `Kinetic Promo`, `Modular SaaS`, `Stomp Typo`, `Swiss Motion Lab` và `Modular Composer` (kho 14 scene chống lặp, render song song bằng Playwright Worker Pool + Alpha Overlay + Scene Cache SHA-256 + `xfade` đồng bộ A/V); hỗ trợ giọng đọc TTS (`Edge TTS`, `ElevenLabs`, `Gemini`), SFX, nhạc nền BGM kèm `sidechaincompress` auto-ducking và lưu lịch sử lên Supabase Storage.
+- **Frontend tích hợp ([`../AI-review-FE/`](../AI-review-FE/)):**
   - Landing page tối giản + thanh điều hướng hiển thị avatar và gói khi đã đăng nhập, xác thực **Supabase Auth** (`creator` / `admin`).
-  - **Creator Studio (`/creator/create`):** 2 chế độ **Automation** (1 chạm) và **Thủ công (6 bước)**, tính giá token động theo Template/Thời lượng/Chất lượng và tự động trừ token khi nhấn tạo.
+  - **Creator Studio (`/creator/create`):** 2 chế độ **Automation** (1 chạm, có nút Dừng) và **Thủ công (6 bước)**, hỗ trợ Cào 2 lần + Research bổ sung ở Bước 3, tính giá token động theo Template/Thời lượng/Chất lượng và tự động trừ token khi nhấn tạo.
   - **Admin (`/admin/users`, `/admin/plans`, `/admin/tokens`, `/admin/pkb`):** quản lý người dùng, đổi gói trực tiếp, nút **Reset token** về hạn mức gói, lịch sử giao dịch token và duyệt PKB.
   - **Thanh tìm kiếm topbar:** tìm dự án/video thật cho Creator và người dùng/gói/PKB cho Admin (hỗ trợ gõ không dấu).
 

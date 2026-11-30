@@ -1,0 +1,122 @@
+# CI thống nhất cho monorepo CodeCast AI (Backend Worker + Frontend Web)
+name: CI
+
+on:
+  pull_request:
+    paths:
+      - "AI-review-BE/services/worker/**"
+      - "AI-review-FE/**"
+      - ".github/workflows/ci.yml"
+  push:
+    branches: [main, staging, dev]
+    paths:
+      - "AI-review-BE/services/worker/**"
+      - "AI-review-FE/**"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect changed packages
+    runs-on: ubuntu-latest
+    outputs:
+      worker: ${{ steps.filter.outputs.worker }}
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "worker=true" >> "$GITHUB_OUTPUT"
+            echo "web=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE_SHA="${{ github.event.before }}"
+          fi
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            echo "worker=true" >> "$GITHUB_OUTPUT"
+            echo "web=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only "$BASE_SHA" HEAD)
+          if echo "$CHANGED" | grep -Eq '^(AI-review-BE/services/worker/|\.github/workflows/ci\.yml$)'; then
+            echo "worker=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "worker=false" >> "$GITHUB_OUTPUT"
+          fi
+          if echo "$CHANGED" | grep -Eq '^(AI-review-FE/|\.github/workflows/ci\.yml$)'; then
+            echo "web=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "web=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  worker:
+    name: Worker (ruff + pyright + pytest)
+    needs: changes
+    if: needs.changes.outputs.worker == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: AI-review-BE/services/worker
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+        with:
+          working-directory: AI-review-BE/services/worker
+          enable-cache: true
+          cache-dependency-glob: AI-review-BE/services/worker/uv.lock
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Ensure FFmpeg & Chromium for Playwright render tests
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
+          uv run playwright install --with-deps chromium
+      - name: Lint & format check (ruff)
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: Type check (pyright)
+        run: uv run pyright
+      - name: Run tests (pytest)
+        run: uv run pytest
+
+  web:
+    name: Web (eslint + tsc + test)
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: AI-review-FE
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.3.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: AI-review-FE/pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Lint (eslint)
+        run: pnpm lint
+      - name: Typegen & TypeScript check
+        run: |
+          pnpm exec next typegen
+          pnpm exec tsc --noEmit
+      - name: Run tests
+        run: pnpm test

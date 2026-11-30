@@ -71,15 +71,51 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
   - Frontend `node_modules`: `AI-review-FE/node_modules` (584 packages qua `corepack pnpm install --frozen-lockfile`) + đã có sẵn `AI-review-FE/.env.local`.
 - Đã sẵn sàng chạy `start-reviewlab.bat` (chỉ cần điền `GEMINI_API_KEY` dòng 4, và tùy chọn `TAVILY_API_KEY` dòng 17, `FIRECRAWL_API_KEY` dòng 23 trong `AI-review-BE/services/worker/.env`).
 
-### F. Kiến trúc Render Modular / Scene-based & Template `modular-composer` (28/11/2026)
-- **Lõi render song song (`worker/render/scene_renderer.py`):** Chạy 2–4 Playwright workers (`RENDER_SCENE_WORKERS=3`), đóng/tái tạo `context`+`page` sau mỗi scene để chống tràn RAM, pipe trực tiếp vào `scene_XX.mp4` chuẩn hóa (`WxH`, `fps`, `libx264`, `yuv420p`, `video_track_timescale=30000`), hỗ trợ `omitBackground: true` + FFmpeg overlay cho clip `.webm` nền (`setpts=*(PTS-STARTPTS)`), Content-Addressed Scene Cache SHA-256 (`_scene_cache/`, `RENDER_SCENE_CACHE_ENABLED=1`, `RENDER_SCENE_CACHE_MAX_MB=1024`), nối bằng `concat`/`xfade` và trộn audio 48kHz liền mạch cuối cùng.
+### F. Kiến trúc Render Modular / Scene-based & Template `modular-composer` (28–30/11/2026)
+- **Lõi render song song (`worker/render/scene_renderer.py`):** Chạy 2–4 Playwright workers (`RENDER_SCENE_WORKERS=3`), giữ `BrowserContext` theo từng kích thước `(width, height)` (hỗ trợ an toàn batch trộn nhiều tỷ lệ & `fps`), đóng/tái tạo `page` sau mỗi scene, pipe trực tiếp vào `scene_XX.mp4` chuẩn hóa (`WxH`, `fps`, `libx264`, `yuv420p`, `video_track_timescale=30000`), tách rạch ròi nguồn sự thật codec `-vcodec png` (`omitBackground: true` cho overlay nền `.webm` hoặc alpha `.webm` `libvpx-vp9`) vs `mjpeg`, bắt gọn `BrokenPipeError` giữ trọn log `stderr` FFmpeg, Content-Addressed Scene Cache SHA-256 (`_scene_cache/`), nối bằng `concat`/`xfade` và trộn audio 48kHz liền mạch cuối cùng.
 - **Áp dụng cho cả 4 Motion template cũ + template mới `modular-composer`:** `kinetic-promo`, `modular-saas`, `stomp-typo`, `swiss-lab` đều đã chạy qua `scene_renderer.py`.
-- **Template mới `modular-composer`:** Kho **14 scene dùng chung** (`assets/modular_shell.html` + `scene_registry.py` + `composer_script_gen.py` + `modular_composer.py`), xoay vòng không hoàn lại 2 tầng (không trùng layout/visual_family kề nhau + né lịch sử 20 video gần nhất), Dynamic Brand Theme (`--accent-color`), khóa thời lượng theo `WordTiming` TTS liền mạch (hoặc lưới 120 BPM) + hỗ trợ `scene_overrides` tái sử dụng cache. Endpoint: `POST /products/{product_id}/composer-script`.
+- **Template mới `modular-composer`:** Kho **14 scene dùng chung** (`assets/modular_shell.html` + `scene_registry.py` + `composer_script_gen.py` + `modular_composer.py`), xoay vòng không hoàn lại 2 tầng, Dynamic Brand Theme (`--accent-color`), khóa thời lượng theo `WordTiming` TTS liền mạch (hoặc lưới 120 BPM), bù `xfade_pad_s` tự động chống lệch A/V khi bật chuyển cảnh `xfade`, trộn BGM tự động nén nền (`sidechaincompress`) khi có giọng đọc, và hỗ trợ `scene_overrides` tái sử dụng cache. Endpoint: `POST /products/{product_id}/composer-script`.
 - **Chống cắt chữ & lỗi PTS:** Đã thêm `assets/stage_utils.js` (`StageUtils.fitText` + `freezeCssAnimations`) vào toàn bộ stage HTML, `text_budget.py` khóa số từ/ký tự ở cả JSON Schema & prompt cho các script generator, và vá `setpts=...*(PTS-STARTPTS)` trong `ffmpeg.py`.
+- **CI Monorepo:** Đã gom CI thống nhất lên [`.github/workflows/ci.yml`](.github/workflows/ci.yml) ở root (tự phát hiện thay đổi cho `worker` và `web`, chạy `ruff` + `pyright` + `pytest` và `eslint` + `tsc` + `pnpm test`).
 
 ---
 
 ## 2. Nhật ký công việc đã làm (Session Log)
+
+### 2026-11-30 — Rà soát đánh giá dự án & Fix dứt điểm 7 lỗi lõi render, đồng bộ A/V `xfade`, CI monorepo & xanh 100% `pyright`/`ruff`
+
+#### Đã làm
+1. **Đối chiếu báo cáo đánh giá với mã nguồn thực tế:** Xác nhận các lỗi P0/P1/P2 và phát hiện thêm 2 lỗi ẩn trong `modular_composer.py` (lệch A/V khi bật `xfade` và thiếu `sidechaincompress`).
+2. **Sửa lỗi `worker/render/scene_renderer.py` (BUG-01, BUG-02, BUG-04):**
+   - Hợp nhất logic `use_alpha` vào `_build_scene_ffmpeg_cmd(..., transparent_bg=...)` để không bao giờ đẩy PNG vào pipe `-vcodec mjpeg` (hỗ trợ cả `.webm` `libvpx-vp9/yuva420p` lẫn `.mp4` `libx264/yuv420p`).
+   - Bắt `BrokenPipeError`/`OSError` trong vòng lặp ghi `stdin`, luôn đóng pipe, thu dọn tiến trình con FFmpeg và đọc đủ `stderr` để giữ trọn thông báo lỗi gốc.
+   - Hỗ trợ an toàn batch trộn nhiều `viewport` (`contexts` theo `(width, height)`) và nhiều `fps`; tách helper dùng chung `resolve_xfade_name()` & `compute_safe_xfade()`.
+3. **Sửa lỗi `worker/render/modular_composer.py` (BUG-03, BUG-05):**
+   - Khi bật `transition != "none"` (`xfade`), tự động bù `xfade_pad_s` vào đuôi các cảnh trước và truyền cùng `xfade_duration_s` sang `stitch_scenes_and_mix_audio()` để tổng độ dài video khớp tuyệt đối track audio/SFX.
+   - Gắn `sidechaincompress` (auto-duck BGM khi có giọng đọc) vào `_assemble_composer_audio()`.
+4. **Kích hoạt CI monorepo & đồng bộ tài liệu (BUG-06, BUG-07):**
+   - Tạo `.github/workflows/ci.yml` thống nhất ở root (tự lọc đường dẫn thay đổi cho `worker` và `web`) và xóa 2 file workflow cũ không chạy trong `AI-review-BE/.github/workflows/worker.yml` và `AI-review-FE/.github/workflows/ci.yml`.
+   - Cập nhật `AI-review-BE/README.md` theo thương hiệu **CodeCast AI**, đủ 9 template, luồng Cào 2 lần và liên kết monorepo.
+5. **Xử lý sạch lỗi tĩnh có sẵn để CI mới xanh 100%:** Thu hẹp kiểu `Mapping[str, Any]` sửa 18 lỗi `pyright` `reportOptionalMemberAccess` trong `worker/m1/crawl/firecrawl.py` và `worker/m1/research/service.py`; chuẩn hóa `ruff format` 5 file cũ.
+6. **Bổ sung 4 regression tests trong `tests/test_scene_renderer.py`** cho toàn bộ BUG-01 → BUG-05.
+
+#### Danh sách file đã tạo / chỉnh sửa / xóa
+- **Tạo mới:** `.github/workflows/ci.yml`.
+- **Xóa:** `AI-review-BE/.github/workflows/worker.yml`, `AI-review-FE/.github/workflows/ci.yml`.
+- **Chỉnh sửa:** `AI-review-BE/services/worker/src/worker/render/scene_renderer.py`, `AI-review-BE/services/worker/src/worker/render/modular_composer.py`, `AI-review-BE/services/worker/tests/test_scene_renderer.py`, `AI-review-BE/services/worker/src/worker/m1/crawl/firecrawl.py`, `AI-review-BE/services/worker/src/worker/m1/research/service.py`, `AI-review-BE/services/worker/src/worker/m1/llm/config.py`, `AI-review-BE/services/worker/tests/m1/test_firecrawl.py`, `AI-review-BE/services/worker/tests/m1/test_research.py`, `AI-review-BE/README.md`, `memory.md`.
+
+#### Kết quả kiểm tra
+- Backend `ruff check .`: **All checks passed**.
+- Backend `ruff format --check .`: **194 files already formatted**.
+- Backend `pyright`: **0 errors, 0 warnings, 0 informations**.
+- Backend `pytest`: **1490 passed, 10 skipped** (full suite) + **45 passed (10.81s)** sau chỉnh sửa cuối.
+- Frontend `corepack pnpm lint`: **0 errors** (2 warning hook cũ); `tsc --noEmit`: **0 lỗi**; `corepack pnpm test`: **41/41 passed**.
+
+#### Backlog nâng cấp để sau
+- [ ] Bật GPU encode (`h264_nvenc` trên RTX 3050, fallback `libx264`) & benchmark Playwright `CDPSession`.
+- [ ] Refactor `worker/render/ffmpeg.py` (3.164 dòng) thành các module nhỏ.
+- [ ] Đóng gói `Dockerfile` + `docker-compose.yml` đa nền tảng.
+- [ ] Bundle offline font + GSAP v3 cho `modular_shell.html`.
 
 ### 2026-11-29 — Bổ sung mục Nhóm phát triển & Đồng tác giả vào cuối `README.md` và `README.en.md`
 
