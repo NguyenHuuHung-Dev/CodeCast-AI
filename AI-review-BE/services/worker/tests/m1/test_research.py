@@ -335,9 +335,7 @@ def test_gather_research_docs_uses_tavily_extract_and_search(monkeypatch: Any) -
     _, direct_sources = _direct_pkb()
     calls: list[tuple[str, dict[str, Any]]] = []
 
-    async def fake_tavily_post(
-        cfg: Any, path: str, payload: dict[str, Any]
-    ) -> dict[str, Any]:
+    async def fake_tavily_post(cfg: Any, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         assert cfg.api_key == "tvly-secret-test"
         calls.append((path, dict(payload)))
         if path == "/extract":
@@ -419,9 +417,7 @@ def test_gather_research_docs_falls_back_to_ddg_and_httpx_when_tavily_errors(
 
     _, direct_sources = _direct_pkb()
 
-    async def failing_tavily_post(
-        cfg: Any, path: str, payload: dict[str, Any]
-    ) -> dict[str, Any]:
+    async def failing_tavily_post(cfg: Any, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         req = httpx.Request("POST", f"{cfg.base_url}{path}")
         resp = httpx.Response(429, request=req)
         raise httpx.HTTPStatusError("rate limited", request=req, response=resp)

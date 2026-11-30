@@ -76,9 +76,7 @@ def load_firecrawl_config(env: Mapping[str, str] | None = None) -> FirecrawlConf
     api_key = (source.get("FIRECRAWL_API_KEY") or "").strip()
     if not api_key:
         return None
-    base_url = (
-        (source.get("FIRECRAWL_BASE_URL") or FIRECRAWL_DEFAULT_BASE_URL).strip().rstrip("/")
-    )
+    base_url = (source.get("FIRECRAWL_BASE_URL") or FIRECRAWL_DEFAULT_BASE_URL).strip().rstrip("/")
     if not base_url:
         base_url = FIRECRAWL_DEFAULT_BASE_URL
     try:
@@ -183,13 +181,12 @@ class FirecrawlFetcher:
             return FetchResult(url=url, success=False, error_message="firecrawl_missing_data")
 
         markdown = str(data.get("markdown") or "").strip()
-        metadata = data.get("metadata") if isinstance(data.get("metadata"), Mapping) else {}
+        raw_metadata = data.get("metadata")
+        metadata: Mapping[str, Any] = raw_metadata if isinstance(raw_metadata, Mapping) else {}
         raw_status = metadata.get("statusCode")
         status_code = int(raw_status) if isinstance(raw_status, int) else 200
         title = str(metadata.get("title") or "").strip()
-        site_name = str(
-            metadata.get("ogSiteName") or metadata.get("og:site_name") or ""
-        ).strip()
+        site_name = str(metadata.get("ogSiteName") or metadata.get("og:site_name") or "").strip()
         redirected_url = str(metadata.get("url") or metadata.get("sourceURL") or "").strip() or None
         links = _extract_internal_links(data.get("links"))
 
@@ -481,7 +478,8 @@ async def capture_screenshots_with_firecrawl(
         log.warning("firecrawl screenshot lỗi (%s) cho %s", type(exc).__name__, url)
         return []
 
-    data = body.get("data") if isinstance(body.get("data"), Mapping) else {}
+    raw_data = body.get("data")
+    data: Mapping[str, Any] = raw_data if isinstance(raw_data, Mapping) else {}
     screenshot_url = str(data.get("screenshot") or "").strip()
     if not screenshot_url or not screenshot_url.startswith(("http://", "https://")):
         return []

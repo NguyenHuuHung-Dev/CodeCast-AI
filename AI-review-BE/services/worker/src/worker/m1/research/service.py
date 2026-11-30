@@ -517,8 +517,10 @@ def _fact_val(node: Any) -> str:
 def analyze_pkb_gaps(pkb_data: Mapping[str, Any]) -> list[str]:
     """Xác định các trường còn thiếu hoặc mỏng ở Lần 1 để Research Lần 2 tập trung bù đắp."""
     gaps: list[str] = []
-    identity = pkb_data.get("identity") if isinstance(pkb_data.get("identity"), Mapping) else {}
-    pricing = pkb_data.get("pricing") if isinstance(pkb_data.get("pricing"), Mapping) else {}
+    raw_identity = pkb_data.get("identity")
+    identity: Mapping[str, Any] = raw_identity if isinstance(raw_identity, Mapping) else {}
+    raw_pricing = pkb_data.get("pricing")
+    pricing: Mapping[str, Any] = raw_pricing if isinstance(raw_pricing, Mapping) else {}
 
     for fld in ("tagline", "description", "category", "company"):
         if not _fact_val(identity.get(fld)):
@@ -539,8 +541,10 @@ def analyze_pkb_gaps(pkb_data: Mapping[str, Any]) -> list[str]:
 
 
 def _pkb_counts(pkb_data: Mapping[str, Any]) -> dict[str, int]:
-    identity = pkb_data.get("identity") if isinstance(pkb_data.get("identity"), Mapping) else {}
-    pricing = pkb_data.get("pricing") if isinstance(pkb_data.get("pricing"), Mapping) else {}
+    raw_identity = pkb_data.get("identity")
+    identity: Mapping[str, Any] = raw_identity if isinstance(raw_identity, Mapping) else {}
+    raw_pricing = pkb_data.get("pricing")
+    pricing: Mapping[str, Any] = raw_pricing if isinstance(raw_pricing, Mapping) else {}
     return {
         "features": len(pkb_data.get("features") or []),
         "plans": len(pricing.get("plans") or []),
@@ -801,7 +805,7 @@ RESEARCH_SYSTEM_PROMPT = (
     "hồ sơ sản phẩm (đặc biệt: mô tả chi tiết nếu thiếu, tính năng nổi bật mới, trường hợp sử dụng "
     "`use_cases`, nhóm khách hàng `audiences`, điểm mạnh khác biệt `usp`, hạn chế thực tế "
     "`limitations`, và gói giá nếu Lần 1 chưa có).\n"
-    "2. TUYỆT ĐỐI KHÔNG bịa đặt số liệu hay giá cả. Mọi fact bắt buộc có `origin: \"crawled\"`, "
+    '2. TUYỆT ĐỐI KHÔNG bịa đặt số liệu hay giá cả. Mọi fact bắt buộc có `origin: "crawled"`, '
     "`source_id` khớp chính xác một `src_XX` nằm trong danh sách nguồn Lần 2 bên dưới, và "
     "`evidence` là câu trích NGUYÊN VĂN (≤ 200 ký tự) từ đúng nguồn đó.\n"
     "3. Không lặp lại những mục Lần 1 đã có; nếu không tìm thấy thêm thông tin mới cho trường nào "
@@ -819,8 +823,10 @@ def _build_research_prompt(
     docs: Sequence[ResearchDocument],
     research_focus: str | None = None,
 ) -> str:
-    identity = direct_pkb.get("identity") if isinstance(direct_pkb.get("identity"), Mapping) else {}
-    pricing = direct_pkb.get("pricing") if isinstance(direct_pkb.get("pricing"), Mapping) else {}
+    raw_identity = direct_pkb.get("identity")
+    identity: Mapping[str, Any] = raw_identity if isinstance(raw_identity, Mapping) else {}
+    raw_pricing = direct_pkb.get("pricing")
+    pricing: Mapping[str, Any] = raw_pricing if isinstance(raw_pricing, Mapping) else {}
     existing_summary = {
         "name": _fact_val(identity.get("name")),
         "tagline": _fact_val(identity.get("tagline")),
@@ -859,8 +865,7 @@ def _build_research_prompt(
     blocks.append("=== CÁC NGUỒN RESEARCH LẦN 2 ===")
     for doc in docs:
         blocks.append(
-            f"\n--- SOURCE {doc.source_id} ({doc.page_type}) | URL: {doc.url} ---\n"
-            f"{doc.text}"
+            f"\n--- SOURCE {doc.source_id} ({doc.page_type}) | URL: {doc.url} ---\n{doc.text}"
         )
     return "\n\n".join(blocks)
 
@@ -1064,7 +1069,8 @@ async def research_enrich_pkb(
     env: Mapping[str, str] | None = None,
 ) -> ResearchResult:
     """Chạy Research Lần 2 rồi gộp vào `direct_pkb` với ưu tiên tuyệt đối dữ liệu cào từ máy."""
-    identity = direct_pkb.get("identity") if isinstance(direct_pkb.get("identity"), Mapping) else {}
+    raw_identity = direct_pkb.get("identity")
+    identity: Mapping[str, Any] = raw_identity if isinstance(raw_identity, Mapping) else {}
     product_name = _fact_val(identity.get("name")) or (
         urlsplit(website_url).hostname or website_url
     )

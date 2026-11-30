@@ -81,8 +81,7 @@ class LLMSettings(BaseModel):
                 )
             else:
                 api_key = (
-                    env.get("LLM_API_KEY", "").strip()
-                    or env.get("FREEMODEL_API_KEY", "").strip()
+                    env.get("LLM_API_KEY", "").strip() or env.get("FREEMODEL_API_KEY", "").strip()
                 )
         else:
             api_key = env.get("GEMINI_API_KEY", "").strip() or env.get("LLM_API_KEY", "").strip()

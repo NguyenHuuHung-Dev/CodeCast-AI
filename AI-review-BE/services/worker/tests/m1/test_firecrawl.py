@@ -60,9 +60,7 @@ def test_load_firecrawl_config_and_wrapper() -> None:
 def test_firecrawl_fetcher_parses_v2_scrape_response(monkeypatch: Any) -> None:
     captured: list[tuple[str, dict[str, Any]]] = []
 
-    async def fake_post(
-        cfg: FirecrawlConfig, path: str, payload: dict[str, Any]
-    ) -> dict[str, Any]:
+    async def fake_post(cfg: FirecrawlConfig, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         assert cfg.api_key == "fc-secret-key"
         captured.append((path, dict(payload)))
         return {
@@ -239,9 +237,7 @@ def test_capture_screenshots_with_firecrawl_slices_fullpage(
     img.save(buf, format="PNG")
     png_bytes = buf.getvalue()
 
-    async def fake_post(
-        cfg: FirecrawlConfig, path: str, payload: dict[str, Any]
-    ) -> dict[str, Any]:
+    async def fake_post(cfg: FirecrawlConfig, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         assert path == "/v2/scrape"
         return {
             "success": True,
