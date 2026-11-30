@@ -36,9 +36,34 @@ from worker.settings import Settings
 log = logging.getLogger("worker.render.scene_renderer")
 
 SCENE_TIMESCALE = 30000
+DEFAULT_XFADE_DURATION_S = 0.28
+XFADE_TRANSITION_MAP: dict[str, str] = {
+    "smoothup": "smoothup",
+    "wipeup": "wipeup",
+    "slide": "smoothleft",
+    "zoomin": "zoomin",
+    "fadewhite": "fadewhite",
+    "fade": "fade",
+}
 STAGE_UTILS_PATH = Path(__file__).resolve().parent / "assets" / "stage_utils.js"
 _FILE_HASH_LOCK = threading.Lock()
 _FILE_HASH_CACHE: dict[tuple[str, int, int], str] = {}
+
+
+def resolve_xfade_name(transition: str) -> str:
+    """Chuẩn hóa tên transition sang tên bộ lọc `xfade` của FFmpeg (hoặc '' nếu cắt thẳng)."""
+    return XFADE_TRANSITION_MAP.get(str(transition or "none").strip().lower(), "")
+
+
+def compute_safe_xfade(
+    durations: Sequence[float],
+    xfade_duration_s: float = DEFAULT_XFADE_DURATION_S,
+) -> float:
+    """Tính thời lượng chồng cảnh `xfade` an toàn không vượt quá 35% độ dài cảnh ngắn nhất."""
+    if len(durations) <= 1:
+        return 0.0
+    shortest = min(max(0.4, float(d)) for d in durations)
+    return round(max(0.05, min(float(xfade_duration_s), shortest * 0.35)), 3)
 
 
 @dataclass(frozen=True)
@@ -195,8 +220,16 @@ def _build_scene_ffmpeg_cmd(
     out_mp4: Path,
     bg_video_path: Path | None,
     bg_video_speed: float,
+    transparent_bg: bool = False,
 ) -> tuple[list[str], bool]:
-    """Tạo lệnh FFmpeg đóng gói 1 scene chuẩn hóa (thường hoặc overlay nền clip chuyển động)."""
+    """Tạo lệnh FFmpeg đóng gói 1 scene chuẩn hóa và trả về `(cmd, use_alpha)`.
+
+    Hàm này là nguồn sự thật duy nhất cho định dạng frame đầu vào (`png` vs `mjpeg`):
+    - Có `bg_video_path`: nhận PNG alpha và overlay lên clip nền → H.264 `.mp4`.
+    - `transparent_bg=True` không có `bg_video_path`: luôn nhận PNG alpha (`.webm` giữ kênh
+      alpha `libvpx-vp9/yuva420p`; `.mp4` chuẩn hóa `libx264/yuv420p` để nối pipeline an toàn).
+    - Mặc định (không trong suốt): nhận `mjpeg` nhanh → H.264 `.mp4`.
+    """
     if bg_video_path is not None and bg_video_path.is_file():
         pts_mul = 1.0 / max(0.25, min(3.0, float(bg_video_speed or 1.0)))
         filter_complex = (
@@ -226,6 +259,74 @@ def _build_scene_ffmpeg_cmd(
             filter_complex,
             "-map",
             "[out]",
+            "-frames:v",
+            str(num_frames),
+            "-r",
+            str(fps),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-threads",
+            "2",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+            "-video_track_timescale",
+            str(SCENE_TIMESCALE),
+            "-an",
+            str(out_mp4),
+        ]
+        return cmd, True
+
+    if transparent_bg:
+        if out_mp4.suffix.lower() == ".webm":
+            cmd = [
+                ffmpeg_bin,
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "png",
+                "-framerate",
+                str(fps),
+                "-i",
+                "-",
+                "-vf",
+                f"scale={width}:{height},setsar=1,format=yuva420p",
+                "-frames:v",
+                str(num_frames),
+                "-r",
+                str(fps),
+                "-c:v",
+                "libvpx-vp9",
+                "-pix_fmt",
+                "yuva420p",
+                "-auto-alt-ref",
+                "0",
+                "-an",
+                str(out_mp4),
+            ]
+            return cmd, True
+
+        cmd = [
+            ffmpeg_bin,
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "png",
+            "-framerate",
+            str(fps),
+            "-i",
+            "-",
+            "-vf",
+            f"scale={width}:{height},setsar=1,format=yuv420p",
             "-frames:v",
             str(num_frames),
             "-r",
@@ -295,22 +396,24 @@ def _render_scene_on_context(
     """Render đúng 1 scene trong tab `page` cô lập (đóng `page` ngay sau khi xong),
     nhưng giữ `context` dùng chung của worker để tái sử dụng HTTP cache font Google."""
     num_frames = max(1, end_frame - start_frame)
-    tmp_mp4 = out_mp4.with_suffix(f".tmp.{threading.get_ident()}.mp4")
+    tmp_out = out_mp4.with_name(f"{out_mp4.stem}.tmp.{threading.get_ident()}{out_mp4.suffix}")
     ff_cmd, use_alpha = _build_scene_ffmpeg_cmd(
         ffmpeg_bin=ffmpeg_bin,
         width=job.width,
         height=job.height,
         fps=job.fps,
         num_frames=num_frames,
-        out_mp4=tmp_mp4,
+        out_mp4=tmp_out,
         bg_video_path=job.bg_video_path,
         bg_video_speed=job.bg_video_speed,
+        transparent_bg=job.transparent_bg,
     )
-    use_alpha = use_alpha or job.transparent_bg
 
     page = context.new_page()
     proc = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.stdin is not None
+    pipe_error: BaseException | None = None
+    render_error: BaseException | None = None
     try:
         page.set_viewport_size({"width": job.width, "height": job.height})
         page.goto(job.stage_html.resolve().as_uri(), wait_until="load")
@@ -326,7 +429,13 @@ def _render_scene_on_context(
                 frame_bytes = page.screenshot(type="png", omit_background=True)
             else:
                 frame_bytes = page.screenshot(type="jpeg", quality=88)
-            proc.stdin.write(frame_bytes)
+            try:
+                proc.stdin.write(frame_bytes)
+            except (BrokenPipeError, OSError) as exc:
+                pipe_error = exc
+                break
+    except BaseException as exc:  # noqa: BLE001
+        render_error = exc
     finally:
         try:
             proc.stdin.close()
@@ -337,16 +446,52 @@ def _render_scene_on_context(
         except Exception:  # noqa: BLE001
             pass
 
+    if render_error is not None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=10)
+        except Exception:  # noqa: BLE001
+            try:
+                proc.kill()
+                proc.wait(timeout=5)
+            except Exception:  # noqa: BLE001
+                pass
+        if proc.stderr is not None:
+            try:
+                proc.stderr.close()
+            except OSError:
+                pass
+        tmp_out.unlink(missing_ok=True)
+        raise render_error
+
     stderr_bytes = b""
     try:
         stderr_bytes = proc.stderr.read() if proc.stderr is not None else b""
     finally:
-        ret = proc.wait(timeout=300)
-    if ret != 0 or not tmp_mp4.is_file():
-        tmp_mp4.unlink(missing_ok=True)
+        if proc.stderr is not None:
+            try:
+                proc.stderr.close()
+            except OSError:
+                pass
+        try:
+            ret = proc.wait(timeout=300)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=10)
+            tmp_out.unlink(missing_ok=True)
+            detail = stderr_bytes.decode("utf-8", errors="ignore")[-800:]
+            raise RuntimeError(
+                f"FFmpeg encode scene {job.scene_id} quá thời gian (timeout): {detail}"
+            ) from None
+
+    if pipe_error is not None or ret != 0 or not tmp_out.is_file():
+        tmp_out.unlink(missing_ok=True)
         detail = stderr_bytes.decode("utf-8", errors="ignore")[-800:]
-        raise RuntimeError(f"FFmpeg encode scene {job.scene_id} thất bại (exit {ret}): {detail}")
-    tmp_mp4.replace(out_mp4)
+        pipe_note = f" ({type(pipe_error).__name__}: {pipe_error})" if pipe_error else ""
+        raise RuntimeError(
+            f"FFmpeg encode scene {job.scene_id} thất bại (exit {ret}){pipe_note}: {detail}"
+        )
+    tmp_out.replace(out_mp4)
 
 
 def render_scenes_parallel(
@@ -372,7 +517,13 @@ def render_scenes_parallel(
         resolved_cache.mkdir(parents=True, exist_ok=True)
 
     spans = [(j.start_s, j.end_s) for j in jobs]
-    frame_ranges = compute_scene_frame_ranges(spans, fps=jobs[0].fps)
+    unique_fps = {j.fps for j in jobs}
+    if len(unique_fps) == 1:
+        frame_ranges = compute_scene_frame_ranges(spans, fps=jobs[0].fps)
+    else:
+        frame_ranges = [
+            compute_scene_frame_ranges([(j.start_s, j.end_s)], fps=j.fps)[0] for j in jobs
+        ]
 
     output_paths: list[Path] = []
     pending: list[tuple[SceneJob, int, int, Path, Path | None]] = []
@@ -407,10 +558,7 @@ def render_scenes_parallel(
             try:
                 with sync_playwright() as pw:
                     browser = pw.chromium.launch(headless=True)
-                    context = browser.new_context(
-                        viewport={"width": jobs[0].width, "height": jobs[0].height},
-                        device_scale_factor=1,
-                    )
+                    contexts: dict[tuple[int, int], Any] = {}
                     try:
                         while True:
                             with err_lock:
@@ -421,6 +569,14 @@ def render_scenes_parallel(
                             except queue.Empty:
                                 break
                             try:
+                                size_key = (job.width, job.height)
+                                context = contexts.get(size_key)
+                                if context is None:
+                                    context = browser.new_context(
+                                        viewport={"width": job.width, "height": job.height},
+                                        device_scale_factor=1,
+                                    )
+                                    contexts[size_key] = context
                                 _render_scene_on_context(
                                     context,
                                     job,
@@ -439,7 +595,11 @@ def render_scenes_parallel(
                             finally:
                                 work_q.task_done()
                     finally:
-                        context.close()
+                        for ctx in contexts.values():
+                            try:
+                                ctx.close()
+                            except Exception:  # noqa: BLE001
+                                pass
                         browser.close()
             except BaseException as exc:  # noqa: BLE001
                 with err_lock:
@@ -492,15 +652,7 @@ def stitch_scenes_and_mix_audio(
         raise ValueError("Không có file scene để nối")
 
     output_video.parent.mkdir(parents=True, exist_ok=True)
-    xfade_map = {
-        "smoothup": "smoothup",
-        "wipeup": "wipeup",
-        "slide": "smoothleft",
-        "zoomin": "zoomin",
-        "fadewhite": "fadewhite",
-        "fade": "fade",
-    }
-    xfade_name = xfade_map.get(str(transition or "none").strip().lower(), "")
+    xfade_name = resolve_xfade_name(transition)
 
     if not xfade_name or len(scene_files) == 1:
         listing = output_video.parent / "scenes.ffconcat"
@@ -562,7 +714,7 @@ def stitch_scenes_and_mix_audio(
             )
             durations.append(max(0.4, float(done.stdout.strip() or "1.0")))
 
-        safe_xfade = min(xfade_duration_s, min(durations) * 0.35)
+        safe_xfade = compute_safe_xfade(durations, xfade_duration_s)
         cmd = [settings.ffmpeg_bin, "-y", "-v", "error"]
         for path in scene_files:
             cmd += ["-i", str(path)]
