@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from worker.render.asset_paths import resolve_page_asset_path
 from worker.render.design import extract_brand_colors, normalize_hex
 from worker.render.elevenlabs_audio import fetch_elevenlabs_sfx_pack
 from worker.render.kinetic_script_gen import resolve_kinetic_theme
@@ -222,13 +223,8 @@ def _collect_image_assets(options: dict[str, Any], settings: Settings) -> list[P
     found: list[Path] = []
     seen: set[str] = set()
     for raw_path in ordered_values:
-        path = Path(str(raw_path)).resolve()
-        if (
-            str(path) not in seen
-            and path.suffix.lower() in image_exts
-            and path.is_file()
-            and path.is_relative_to(asset_root)
-        ):
+        path = resolve_page_asset_path(raw_path, asset_root)
+        if path is not None and str(path) not in seen and path.suffix.lower() in image_exts:
             seen.add(str(path))
             found.append(path)
     return found

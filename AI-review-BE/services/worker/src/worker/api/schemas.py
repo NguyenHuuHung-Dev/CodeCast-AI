@@ -225,3 +225,16 @@ class ComposerScriptRequest(Strict):
     variation_seed: int = Field(default=1, ge=1, le=999)
     previous_summary: str | None = Field(default=None, max_length=600)
     crawl_job_id: UUID | None = None
+
+
+class MusicMvScriptRequest(Strict):
+    pkb_version: int = Field(ge=1)
+    music_genre: Literal[
+        "street-pop-rap", "lofi-chill-rap", "edm-hype", "acoustic-jingle", "kpop-bounce"
+    ] = "street-pop-rap"
+    custom_music_prompt: str | None = Field(default=None, max_length=200)
+    format_length: Literal["short", "full"] = "short"
+    language: Literal["bilingual", "en", "vi"] = "bilingual"
+    variation_seed: int = Field(default=1, ge=1, le=999)
+    previous_summary: str | None = Field(default=None, max_length=600)
+    crawl_job_id: UUID | None = None

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from worker.render.asset_paths import resolve_page_asset_path
 from worker.render.composer_script_gen import (
     _compact_pkb,
     _sanitize_scene_data,
@@ -94,13 +95,8 @@ def _collect_media_assets(
     videos: list[Path] = []
     seen: set[str] = set()
     for raw_path in raw_assets.values():
-        if not raw_path:
-            continue
-        try:
-            path = Path(str(raw_path)).resolve()
-        except OSError:
-            continue
-        if str(path) in seen or not path.is_file() or not path.is_relative_to(asset_root):
+        path = resolve_page_asset_path(raw_path, asset_root)
+        if path is None or str(path) in seen:
             continue
         seen.add(str(path))
         ext = path.suffix.lower()

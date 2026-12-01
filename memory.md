@@ -82,6 +82,57 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-11-30 — Xây dựng hoàn chỉnh template mới `music-mv` (Music MV · Rap Review — ElevenLabs Music AI / Nhạc upload + Scribe Karaoke + Nhân vật 2D SVG)
+
+#### Đã làm
+1. **Nâng cấp `worker/render/elevenlabs_audio.py` & `worker/render/asset_paths.py`:**
+   - Thêm `fetch_elevenlabs_vocal_song()` gọi `POST /v1/music` theo `composition_plan` có vocal + lyrics (cache WAV 48kHz + MP3 tại `elevenlabs_cache/songs/`).
+   - Thêm `transcribe_audio_word_timings()` gọi ElevenLabs Scribe (`POST /v1/speech-to-text`, `scribe_v1`, `timestamps_granularity="word"`, cache `.scribe.json`) tách mốc thời gian từng từ cho chữ Karaoke (tự fallback nội suy theo section nếu không có key/offline).
+   - Thêm `resolve_music_upload_path()` kiểm tra sandbox `is_relative_to()` cho tệp nhạc người dùng upload.
+2. **Xây dựng bộ tạo lời & storyboard `worker/render/music_mv_script_gen.py`:**
+   - Hỗ trợ 5 thể loại nhạc (`street-pop-rap` 120 BPM, `lofi-chill-rap` 96 BPM, `edm-hype` 126 BPM, `acoustic-jingle` 114 BPM, `kpop-bounce` 124 BPM) + `custom_music_prompt` tùy ý.
+   - Hỗ trợ 3 ngôn ngữ lời (`bilingual` Anh–Việt mặc định, `en`, `vi`) và 2 độ dài (`short` ~30s ~480 credits, `full` ~60s ~900 credits), bám sát PKB thật (`features`, `usp`, `pricing`) kèm `flashcard`, `speech_bubbles`, `recap_items`.
+3. **Xây dựng stage hoạt hình 2D `worker/render/assets/music_mv_stage.html` & renderer `worker/render/music_mv.py`:**
+   - 4 bối cảnh SVG minh họa (`cafe-street`, `crosswalk-city`, `park-corner`, `neon-studio` kèm equalizer động), nhân vật 2D SVG nhép miệng 4 trạng thái theo đường năng lượng RMS 30fps thật của bài hát & nhún đúng nhịp BPM, chữ Karaoke tô vàng nhảy từng từ, bong bóng thoại, flashcard đáy màn hình gài ảnh chụp UI sản phẩm thật và thẻ tổng kết cuối video (`3 KEY HIGHLIGHTS` + CTA domain).
+   - Hỗ trợ đồng thời cả 2 nguồn nhạc (ElevenLabs Music AI hoặc file `.mp3`/`.wav`/`.m4a`/`.ogg` upload) và render song song qua `scene_renderer.py`.
+4. **Tích hợp Backend API & Frontend Studio:**
+   - Đăng ký `music-mv` vào `worker/render/ffmpeg.py`, thêm `MusicMvScriptRequest` (`schemas.py`), thêm 2 endpoint `POST /products/{product_id}/music-mv-script` và `POST /products/{product_id}/music-mv-audio` (upload nhị phân trực tiếp, giới hạn 25MB, không cần thêm dependency `python-multipart`) trong `routes.py`.
+   - Mở route proxy `music-mv-script|music-mv-audio` trong `AI-review-FE/src/app/api/p1/[...path]/route.ts`, thêm `music-mv` vào `studio/model.ts`, `modular-config.ts` và bảng cấu hình + upload file nhạc + trình sửa lời trực tiếp từng section trong `p1-local/flow.tsx`.
+5. **Bổ sung test:** Tạo `tests/test_music_mv.py` (script gen fallback, sandbox upload, RMS + Scribe karaoke alignment, và Playwright E2E render thật ra MP4).
+
+#### Danh sách file đã tạo / chỉnh sửa
+- **Tạo mới (Backend):** `AI-review-BE/services/worker/src/worker/render/music_mv_script_gen.py`, `AI-review-BE/services/worker/src/worker/render/music_mv.py`, `AI-review-BE/services/worker/src/worker/render/assets/music_mv_stage.html`, `AI-review-BE/services/worker/tests/test_music_mv.py`.
+- **Chỉnh sửa (Backend):** `AI-review-BE/services/worker/src/worker/render/elevenlabs_audio.py`, `AI-review-BE/services/worker/src/worker/render/asset_paths.py`, `AI-review-BE/services/worker/src/worker/render/ffmpeg.py`, `AI-review-BE/services/worker/src/worker/api/schemas.py`, `AI-review-BE/services/worker/src/worker/api/routes.py`.
+- **Chỉnh sửa (Frontend):** `AI-review-FE/src/app/api/p1/[...path]/route.ts`, `AI-review-FE/src/features/studio/model.ts`, `AI-review-FE/src/features/p1-local/modular-config.ts`, `AI-review-FE/src/features/p1-local/flow.tsx`.
+- **Root:** `memory.md`.
+
+#### Kết quả kiểm tra
+- Backend `ruff check .`: **All checks passed** · `ruff format --check .`: **199 files already formatted** · `pyright`: **0 errors, 0 warnings**.
+- Backend `pytest` (`test_music_mv.py`, `test_routes.py`): **42 passed (12.85s)**.
+- Frontend `tsc --noEmit`: **0 lỗi** · `eslint`: **0 errors** · `pnpm test`: **41/41 passed**.
+
+### 2026-11-30 — Fix mất ảnh demo/màu thương hiệu cho 20 sản phẩm crawl cũ & lọc meta-text (`NHÁ ẢNH`)/cải thiện copy `stomp_script_gen` (giữ nguyên kiểu template cũ)
+
+#### Đã làm
+1. **Đồng bộ thư mục tư liệu crawl cũ:** Copy toàn bộ 20 thư mục sản phẩm từ `D:\1.HKDN\AI-review-BE\services\worker\data\pages\*` sang `D:\1.HKDN\CodeCast AI\AI-review-BE\services\worker\data\pages\` (tổng 21 thư mục, không ghi đè dữ liệu mới).
+2. **Tạo helper ánh xạ đường dẫn an toàn `resolve_page_asset_path()` (`worker/render/asset_paths.py`):** Giữ nguyên sandbox `is_relative_to(asset_root)` và chặn path traversal (`..`), nhưng tự ánh xạ phần đuôi sau `data/pages/` của các đường dẫn tuyệt đối lưu từ workspace cũ sang `page_store_dir` hiện tại. Gắn vào toàn bộ 17 điểm đọc asset ở `routes.py`, `ffmpeg.py`, `stomp_typo.py`, `kinetic_promo.py`, `modular_saas.py`, `modular_composer.py`, `swiss_lab.py`.
+   - Khắc phục triệt để lỗi khung demo bị đen trống và lỗi mất màu thương hiệu (ví dụ Todoist giờ bóc đúng màu đỏ `#E86858`/`#E84838` thay vì rơi về `#3AE873`).
+3. **Sửa prompt & thêm bộ lọc meta-text trong `worker/render/stomp_script_gen.py` (giữ nguyên 100% kiểu template Stomp Typo cũ):**
+   - Bỏ cụm `"nhá ảnh"` trong prompt tiếng Việt (nguyên nhân khiến DeepSeek copy nguyên chữ `"NHÁ ẢNH"` lên màn hình), cấm tự chế từ ghép tối nghĩa (`ĐẦU NÉN`, `AI GỌN`) và hướng dẫn ưu tiên tính năng/số liệu thật từ PKB (`50M+ DÙNG`, `50K NHÓM`, `LỊCH TUẦN`, `0Đ FREE → PRO $5`).
+   - Thêm `_BANNED_META_LABELS` + `_sanitize_demo_label()` trong `_assemble_stomp_scenes()` chặn mọi nhãn meta như `NHÁ ẢNH`, `ẢNH CHỤP`, `DEMO`, `SCREENSHOT`, `PLACEHOLDER`.
+4. **Thêm regression tests:** Tạo `tests/test_asset_paths_and_stomp_copy.py` kiểm tra ánh xạ đường dẫn workspace cũ, chặn path traversal, `_collect_image_assets` của `stomp_typo` và bộ lọc meta-label.
+
+#### Danh sách file đã tạo / chỉnh sửa
+- **Tạo mới:** `AI-review-BE/services/worker/src/worker/render/asset_paths.py`, `AI-review-BE/services/worker/tests/test_asset_paths_and_stomp_copy.py`.
+- **Chỉnh sửa:** `AI-review-BE/services/worker/src/worker/render/stomp_script_gen.py`, `AI-review-BE/services/worker/src/worker/render/stomp_typo.py`, `AI-review-BE/services/worker/src/worker/render/kinetic_promo.py`, `AI-review-BE/services/worker/src/worker/render/modular_saas.py`, `AI-review-BE/services/worker/src/worker/render/modular_composer.py`, `AI-review-BE/services/worker/src/worker/render/swiss_lab.py`, `AI-review-BE/services/worker/src/worker/render/ffmpeg.py`, `AI-review-BE/services/worker/src/worker/api/routes.py`, `memory.md`.
+
+#### Kết quả kiểm tra
+- `ruff check .`: **All checks passed**.
+- `ruff format --check .`: **196 files already formatted**.
+- `pyright`: **0 errors, 0 warnings, 0 informations**.
+- `pytest` (`test_asset_paths_and_stomp_copy.py`, `test_scene_renderer.py`, `test_routes.py`): **51 passed (16.68s)**.
+- Xác nhận thực tế trên Todoist (`aa087fad`): `resolve_page_asset_path` nạp đủ ảnh và `extract_brand_colors` bóc đúng màu đỏ `#E86858` / `#E84838`.
+
 ### 2026-11-30 — Chống `worker.runner` tự thoát khi Supabase chưa kịp lên (`DatabaseError` lúc poll) & khởi động lại Job Runner
 
 #### Đã làm

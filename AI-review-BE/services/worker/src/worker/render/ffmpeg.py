@@ -13,6 +13,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFilter, ImageStat
 
+from worker.render.asset_paths import resolve_page_asset_path
 from worker.render.canvas import _domain_label, _hex_rgb, build_offset_shadow_layers
 from worker.render.design import contrast_text_for, normalize_hex, relative_luminance
 from worker.render.kinetic_promo import render_kinetic_promo
@@ -23,6 +24,7 @@ from worker.render.layouts import (
 )
 from worker.render.modular_composer import render_modular_composer
 from worker.render.modular_saas import render_modular_saas
+from worker.render.music_mv import render_music_mv
 from worker.render.offset_lite_canvas import build_offset_lite_layers
 from worker.render.p1_variation import (
     P1_VARIATION_TEMPLATES,
@@ -67,6 +69,7 @@ TEMPLATE_DEFAULT_TRANSITION: dict[str, str] = {
     "stomp-typo": "none",
     "swiss-lab": "none",
     "modular-composer": "none",
+    "music-mv": "none",
 }
 VALID_CAPTION_STYLES = ("highlight-box", "karaoke-pop", "clean-minimal")
 TEMPLATE_DEFAULT_CAPTION_STYLE: dict[str, str] = {
@@ -79,6 +82,7 @@ TEMPLATE_DEFAULT_CAPTION_STYLE: dict[str, str] = {
     "stomp-typo": "clean-minimal",
     "swiss-lab": "clean-minimal",
     "modular-composer": "clean-minimal",
+    "music-mv": "karaoke-pop",
 }
 TEMPLATE_DEFAULT_BGM_PRESET: dict[str, str] = {
     "social-media": "upbeat-social",
@@ -90,6 +94,7 @@ TEMPLATE_DEFAULT_BGM_PRESET: dict[str, str] = {
     "stomp-typo": "stomp-percussion",
     "swiss-lab": "minimal-tech",
     "modular-composer": "upbeat-social",
+    "music-mv": "stomp-percussion",
 }
 
 PRO_TEMPLATES = {
@@ -103,6 +108,7 @@ PRO_TEMPLATES = {
     "stomp-typo",
     "swiss-lab",
     "modular-composer",
+    "music-mv",
     "animation",
     "reels-aurora",
     "reels-editorial",
@@ -125,6 +131,7 @@ TEMPLATE_PALETTES = {
     "stomp-typo": ("1d0e4b", "3ae873", "ffffff"),
     "swiss-lab": ("111111", "e53e22", "eae8e1"),
     "modular-composer": ("f4f6fa", "16a85c", "ffffff"),
+    "music-mv": ("141722", "e85848", "ffffff"),
     "reels-aurora": ("160d35", "ff9a3d", "30205f"),
     "reels-editorial": ("efe9df", "e6372f", "28231f"),
     "reels-neon": ("070912", "22d3ee", "171b2d"),
@@ -1223,11 +1230,8 @@ def _apply_template_media_rhythm(
     for aid, raw_path in assets.items():
         if not isinstance(aid, str) or not aid or not raw_path:
             continue
-        try:
-            resolved = Path(str(raw_path)).resolve()
-        except OSError:
-            continue
-        if not resolved.is_relative_to(asset_root) or not resolved.is_file():
+        resolved = resolve_page_asset_path(raw_path, asset_root)
+        if resolved is None:
             continue
         suf = resolved.suffix.lower()
         if suf in _VIDEO_SUFFIXES:
@@ -1375,6 +1379,14 @@ def render_video(
         except (ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             raise RenderError(str(exc)) from exc
         return RenderResult(video=mc_video, manifest=mc_manifest)
+    if req_template == "music-mv":
+        try:
+            mv_video, mv_manifest = render_music_mv(script, options, output_dir, settings)
+        except (ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            raise RenderError(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise RenderError(f"Lỗi dựng music-mv: {exc}") from exc
+        return RenderResult(video=mv_video, manifest=mv_manifest)
     scenes = script.get("scenes")
     if not isinstance(scenes, list) or not scenes:
         raise RenderError("script không có cảnh")
@@ -1521,8 +1533,7 @@ def render_video(
     for aid, raw_path in assets.items():
         if not isinstance(aid, str) or not aid:
             continue
-        cand_path = Path(str(raw_path)).resolve()
-        if cand_path.is_relative_to(asset_root) and cand_path.is_file():
+        if resolve_page_asset_path(raw_path, asset_root) is not None:
             valid_asset_ids.append(aid)
 
     product_name = str(options.get("product_name") or "").strip()
@@ -1648,15 +1659,16 @@ def render_video(
         narration = entry["narration"]
         narration_word_count += len(narration.split())
         asset_id = entry["asset_id"]
-        asset = (
-            Path(str(assets.get(str(asset_id), ""))).resolve()
-            if isinstance(asset_id, str) and asset_id in assets
-            else None
-        )
-        if asset is not None:
-            if not asset.is_relative_to(asset_root):
-                raise RenderError(f"asset {asset_id} nằm ngoài kho tư liệu của worker")
-            if not asset.is_file():
+        asset: Path | None = None
+        if isinstance(asset_id, str) and asset_id in assets:
+            raw_asset_val = assets.get(asset_id, "")
+            remapped = resolve_page_asset_path(raw_asset_val, asset_root)
+            if remapped is not None:
+                asset = remapped
+            else:
+                candidate = Path(str(raw_asset_val)).resolve()
+                if not candidate.is_relative_to(asset_root):
+                    raise RenderError(f"asset {asset_id} nằm ngoài kho tư liệu của worker")
                 raise RenderError(f"asset {asset_id} không tồn tại")
         motion_cycle = (
             p1_variation.motion_cycle()

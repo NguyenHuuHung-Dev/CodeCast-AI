@@ -68,6 +68,7 @@ export const videoTemplates = [
   { id: "stomp-typo", vi: "Stomp Typo", en: "Stomp Typo", descriptionVi: "Cắt nhanh theo nhịp trống/vỗ tay ElevenLabs: chữ đơn IN HOA, chém chéo /, 6 hàng viền rỗng & 3 khối màu phẳng.", descriptionEn: "Fast-cut stomp & clap typography opener with flat 3-color blocking, diagonal slash, echo stack & ElevenLabs SFX." },
   { id: "swiss-lab", vi: "Swiss Motion Lab", en: "Swiss Motion Lab", descriptionVi: "Showreel kỹ thuật kiểu Thụy Sĩ 9:16: khung ngắm timecode, hạt 3D, băng chuyền thẻ 3D gài ảnh web, Bento KPI & nhịp Glitch-House 120 BPM.", descriptionEn: "Swiss editorial 9:16 tech showreel: viewfinder HUD, 3D particles, 3D card carousel with screenshots, Bento KPI & 120 BPM tech beat." },
   { id: "modular-composer", vi: "Modular Composer", en: "Modular Composer", descriptionVi: "Kho 14 scene xoay vòng chống lặp (Text Punch, UI Showcase, Bento, Typing, Bar Chart, Overlay Clip WebM) + màu thương hiệu động & khóa nhịp TTS.", descriptionEn: "14-scene non-repeating modular composer with dynamic brand theme, WebM clip alpha overlay & TTS-locked pacing." },
+  { id: "music-mv", vi: "Music MV · Rap Review", en: "Music MV · Rap Review", descriptionVi: "Video bài hát rap/pop tự sáng tác bằng ElevenLabs Music (hoặc nhạc upload) + hoạt hình 2D nhép nhịp, chữ Karaoke từng từ & flashcard ảnh thật.", descriptionEn: "AI-composed rap/pop song (or uploaded track) with beat-synced 2D cartoon animation, word-level Karaoke captions & real UI flashcards." },
   { id: "short-countdown", vi: "Short đếm ngược", en: "Countdown short", descriptionVi: "Demo sản phẩm, chữ bật theo lời đọc.", descriptionEn: "Product demo with animated captions." },
   { id: "animation", vi: "Hoạt hình đồ họa", en: "Motion graphics", descriptionVi: "Đồ họa chuyển động, minh họa thông tin rõ ràng.", descriptionEn: "Animated graphics that explain information clearly." },
   { id: "cinematic", vi: "Điện ảnh tối giản", en: "Minimal cinematic", descriptionVi: "Hình ảnh tập trung vào sản phẩm, nhịp kể tinh gọn.", descriptionEn: "Product-focused visuals with restrained pacing." },
@@ -87,7 +88,7 @@ export type Draft = {
   references: ReferenceFile[];
   productReview: ProductReview | null;
   count: number; ratio: typeof aspectRatios[number]; resolution: "720p" | "1080p";
-  style: "offset-shadow" | "offset-shadow-lite" | "social-media" | "review-pro" | "kinetic-promo" | "modular-saas" | "stomp-typo" | "swiss-lab" | "modular-composer" | "short-countdown" | "cinematic" | "animation" | "vintage" | "realistic" | "minimal";
+  style: "offset-shadow" | "offset-shadow-lite" | "social-media" | "review-pro" | "kinetic-promo" | "modular-saas" | "stomp-typo" | "swiss-lab" | "modular-composer" | "music-mv" | "short-countdown" | "cinematic" | "animation" | "vintage" | "realistic" | "minimal";
   duration: number; voice: VoiceId; outputLanguage: Language; camera: "auto" | "static" | "pan";
   negativePrompt: string;
 };
@@ -122,7 +123,7 @@ export function estimateTokens(draft: Draft): number {
   const modelFactor = { veo: 1, kling: 0.8, sora: 1.2 }[draft.model];
   return Math.ceil(draft.duration * (draft.resolution === "1080p" ? 12 : 8) * (templateForStyle(draft.style).id === "cinematic" ? 1.25 : 1) * modelFactor) * draft.count;
 }
-const MOTION_TEMPLATES = new Set<string>(["swiss-lab", "kinetic-promo", "stomp-typo", "modular-saas", "modular-composer", "cinematic"]);
+const MOTION_TEMPLATES = new Set<string>(["swiss-lab", "kinetic-promo", "stomp-typo", "modular-saas", "modular-composer", "music-mv", "cinematic"]);
 export function estimateP1VideoTokens(options: { template: string; duration: number; resolution?: string; count?: number }): number {
   const seconds = Math.max(5, Number.isFinite(options.duration) ? options.duration : 15);
   const perSecond = options.resolution === "720p" ? 8 : 12;
@@ -130,7 +131,7 @@ export function estimateP1VideoTokens(options: { template: string; duration: num
   const qty = Math.max(1, Number.isFinite(options.count) ? Math.floor(options.count!) : 1);
   return Math.ceil(seconds * perSecond * templateFactor) * qty;
 }
-const VALID_STYLES = new Set<string>(["offset-shadow", "offset-shadow-lite", "social-media", "review-pro", "kinetic-promo", "modular-saas", "stomp-typo", "swiss-lab", "modular-composer", "short-countdown", "cinematic", "animation", "vintage", "realistic", "minimal"]);
+const VALID_STYLES = new Set<string>(["offset-shadow", "offset-shadow-lite", "social-media", "review-pro", "kinetic-promo", "modular-saas", "stomp-typo", "swiss-lab", "modular-composer", "music-mv", "short-countdown", "cinematic", "animation", "vintage", "realistic", "minimal"]);
 const VALID_VOICES = new Set<string>(videoVoices.map(voice => voice.id));
 
 export function validDraft(value: Draft): boolean {

@@ -49,6 +49,7 @@ from worker.api.schemas import (
     LoginOpen,
     LoginStatusOut,
     ModularScriptRequest,
+    MusicMvScriptRequest,
     PkbCreate,
     PkbResearchOut,
     PkbResearchRequest,
@@ -77,6 +78,7 @@ from worker.m1.pkb.validate import validate_pkb
 from worker.m1.research import ResearchError, research_enrich_pkb
 from worker.m1.url import InvalidUrlError, normalize_product_url
 from worker.m2.assets_match import build_asset_catalog
+from worker.render.asset_paths import resolve_page_asset_path
 from worker.settings import Settings
 
 router = APIRouter()
@@ -653,8 +655,8 @@ def get_job_asset(
     raw_path = str(asset.get("path") or "")
     if raw_path:
         root = Path(settings.page_store_dir).resolve()
-        target = Path(raw_path).resolve()
-        if target.is_relative_to(root) and target.is_file():
+        target = resolve_page_asset_path(raw_path, root)
+        if target is not None:
             media_type = media_types.get(target.suffix.lower(), "application/octet-stream")
             return FileResponse(target, media_type=media_type)
     storage_bucket = str(asset.get("storage_bucket") or "")
@@ -1007,8 +1009,8 @@ async def design_suggest(
             raw_path = asset.get("path") if isinstance(asset, dict) else None
             if not isinstance(raw_path, str) or not raw_path:
                 continue
-            resolved = Path(raw_path).resolve()
-            if resolved.is_relative_to(asset_root) and resolved.is_file():
+            resolved = resolve_page_asset_path(raw_path, asset_root)
+            if resolved is not None:
                 asset_paths.append(resolved)
 
     result = await suggest_template_design(
@@ -1160,8 +1162,8 @@ async def create_modular_script(
             raw_path = asset.get("path") if isinstance(asset, dict) else None
             if not isinstance(raw_path, str) or not raw_path:
                 continue
-            resolved = Path(raw_path).resolve()
-            if resolved.is_relative_to(asset_root) and resolved.is_file():
+            resolved = resolve_page_asset_path(raw_path, asset_root)
+            if resolved is not None:
                 asset_paths.append(resolved)
 
     from worker.render.motion_variation import (
@@ -1243,8 +1245,8 @@ async def create_kinetic_script(
             raw_path = asset.get("path") if isinstance(asset, dict) else None
             if not isinstance(raw_path, str) or not raw_path:
                 continue
-            resolved = Path(raw_path).resolve()
-            if resolved.is_relative_to(asset_root) and resolved.is_file():
+            resolved = resolve_page_asset_path(raw_path, asset_root)
+            if resolved is not None:
                 asset_paths.append(resolved)
 
     from worker.render.motion_variation import (
@@ -1330,8 +1332,8 @@ async def create_stomp_script(
             raw_path = asset.get("path") if isinstance(asset, dict) else None
             if not isinstance(raw_path, str) or not raw_path:
                 continue
-            resolved = Path(raw_path).resolve()
-            if resolved.is_relative_to(asset_root) and resolved.is_file():
+            resolved = resolve_page_asset_path(raw_path, asset_root)
+            if resolved is not None:
                 asset_paths.append(resolved)
 
     # Đọc lịch sử video Stomp Typo đã render của sản phẩm này để tránh lặp khuôn giữa các lần tạo.
@@ -1410,8 +1412,8 @@ async def create_swiss_script(
             raw_path = asset.get("path") if isinstance(asset, dict) else None
             if not isinstance(raw_path, str) or not raw_path:
                 continue
-            resolved = Path(raw_path).resolve()
-            if resolved.is_relative_to(asset_root) and resolved.is_file():
+            resolved = resolve_page_asset_path(raw_path, asset_root)
+            if resolved is not None:
                 asset_paths.append(resolved)
 
     from worker.render.motion_variation import (
@@ -1499,8 +1501,8 @@ async def create_composer_script(
             raw_path = asset.get("path") if isinstance(asset, dict) else None
             if not isinstance(raw_path, str) or not raw_path:
                 continue
-            resolved = Path(raw_path).resolve()
-            if resolved.is_relative_to(asset_root) and resolved.is_file():
+            resolved = resolve_page_asset_path(raw_path, asset_root)
+            if resolved is not None:
                 if resolved.suffix.lower() in {".webm", ".mp4", ".mov", ".mkv"}:
                     has_video_clip = True
                 else:
@@ -1542,3 +1544,127 @@ async def create_composer_script(
         previous_summary=body.previous_summary or "",
         recent_history=recent_history,
     )
+
+
+@router.post("/products/{product_id}/music-mv-script")
+async def create_music_mv_script(
+    product_id: UUID,
+    body: MusicMvScriptRequest,
+    who: AnyoneDep,
+    db: Db,
+    settings: SettingsDep,
+) -> Any:
+    """AI sinh kịch bản bài hát Music MV (ElevenLabs Music `composition_plan` + 2D Karaoke)."""
+    from worker.render.music_mv_script_gen import generate_music_mv_script
+
+    product = await run_in_threadpool(_product, db, who, product_id)
+    pkb_rows = await run_in_threadpool(
+        _read,
+        db,
+        who,
+        "product_knowledge",
+        {"product_id": f"eq.{product_id}", "version": f"eq.{body.pkb_version}"},
+    )
+    pkb_row = _one(pkb_rows, "PKB version")
+    raw_pkb_data = pkb_row.get("data")
+    pkb_data: dict[str, Any] = raw_pkb_data if isinstance(raw_pkb_data, dict) else {}
+
+    asset_paths: list[Path] = []
+    asset_root = Path(settings.page_store_dir).resolve()
+    job_filters: dict[str, str] = (
+        {"id": f"eq.{body.crawl_job_id}"}
+        if body.crawl_job_id
+        else {"product_id": f"eq.{product_id}", "job_type": "eq.crawl", "status": "eq.completed"}
+    )
+    crawl_jobs = await run_in_threadpool(_read, db, who, "generation_jobs", job_filters)
+    if crawl_jobs:
+        manifest = crawl_jobs[-1].get("result_manifest") or {}
+        for asset in manifest.get("assets") or []:
+            raw_path = asset.get("path") if isinstance(asset, dict) else None
+            if not isinstance(raw_path, str) or not raw_path:
+                continue
+            resolved = resolve_page_asset_path(raw_path, asset_root)
+            if resolved is not None:
+                asset_paths.append(resolved)
+
+    brand_color = _detect_website_brand_color(asset_paths)
+    return await generate_music_mv_script(
+        product=product,
+        pkb=pkb_data,
+        music_genre=body.music_genre,
+        custom_music_prompt=body.custom_music_prompt,
+        format_length=body.format_length,
+        language=body.language,
+        variation_seed=body.variation_seed,
+        previous_summary=body.previous_summary,
+        detected_brand_color=brand_color,
+    )
+
+
+@router.post("/products/{product_id}/music-mv-audio")
+async def upload_music_mv_audio(
+    product_id: UUID,
+    request: Request,
+    who: AnyoneDep,
+    db: Db,
+    settings: SettingsDep,
+    filename: str = Query(default="track.mp3", max_length=120),
+) -> dict[str, Any]:
+    """Tải lên file nhạc (.mp3/.wav/.m4a/.ogg) của người dùng để đồng bộ vào template `music-mv`."""
+    import json as _json
+    import subprocess
+    import uuid as _uuid
+
+    from worker.render.music_mv import MUSIC_UPLOAD_SUBDIR
+
+    await run_in_threadpool(_product, db, who, product_id)
+    allowed_exts = {".mp3", ".wav", ".m4a", ".ogg", ".webm"}
+    safe_name = Path(filename).name
+    ext = Path(safe_name).suffix.lower()
+    if ext not in allowed_exts:
+        raise ApiError(400, f"Chỉ hỗ trợ định dạng âm thanh: {', '.join(sorted(allowed_exts))}")
+
+    raw_bytes = await request.body()
+    if not raw_bytes:
+        raise ApiError(400, "File âm thanh trống")
+    max_bytes = 25 * 1024 * 1024
+    if len(raw_bytes) > max_bytes:
+        raise ApiError(413, "File âm thanh vượt quá giới hạn 25 MB")
+
+    upload_dir = Path(settings.video_output_dir).resolve() / MUSIC_UPLOAD_SUBDIR / str(product_id)
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    target = upload_dir / f"{_uuid.uuid4().hex[:12]}{ext}"
+    target.write_bytes(raw_bytes)
+
+    duration_s: float | None = None
+    try:
+        done = subprocess.run(
+            [
+                settings.ffprobe_bin,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "json",
+                str(target),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        parsed = _json.loads(done.stdout)
+        raw_dur = (parsed.get("format") or {}).get("duration")
+        if raw_dur is not None:
+            duration_s = round(float(raw_dur), 2)
+    except Exception:  # noqa: BLE001
+        target.unlink(missing_ok=True)
+        raise ApiError(400, "File không phải âm thanh hợp lệ hoặc không đọc được") from None
+
+    return {
+        "audio_path": str(target),
+        "filename": safe_name,
+        "size_bytes": len(raw_bytes),
+        "duration_s": duration_s,
+    }

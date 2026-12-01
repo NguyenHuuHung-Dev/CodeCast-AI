@@ -190,6 +190,37 @@ def _host_from_url(url: str, fallback: str) -> str:
     return fallback
 
 
+_BANNED_META_LABELS: frozenset[str] = frozenset(
+    {
+        "NHÁ ẢNH",
+        "NHA ANH",
+        "ẢNH CHỤP",
+        "ANH CHUP",
+        "ẢNH DEMO",
+        "ANH DEMO",
+        "HÌNH ẢNH",
+        "HINH ANH",
+        "MÀN HÌNH",
+        "MAN HINH",
+        "DEMO",
+        "DEMO 1",
+        "DEMO 2",
+        "BEAT DEMO",
+        "SCREENSHOT",
+        "PLACEHOLDER",
+        "IMAGE",
+        "PREVIEW",
+    }
+)
+
+
+def _sanitize_demo_label(raw: Any, fallback: str) -> str:
+    label = _stomp_word(str(raw or ""), 2, 14)
+    if not label or label in _BANNED_META_LABELS:
+        return _stomp_word(fallback, 2, 14)
+    return label
+
+
 def _stomp_word(text: str, max_words: int = 2, max_chars: int = 14) -> str:
     return enforce_text_budget(
         text,
@@ -420,11 +451,13 @@ def _assemble_stomp_scenes(
     )
     # Khung cao trào thương hiệu (`brand_climax`) luôn tôn vinh TÊN SẢN PHẨM / WEB!
     echo_word = brand
-    demo1 = _stomp_word(
-        str(fields.get("demo_label_1") or ("LIVE DEMO" if is_en else "GIAO DIỆN")), 2, 14
+    demo1 = _sanitize_demo_label(
+        fields.get("demo_label_1"),
+        "LIVE VIEW" if is_en else "TÍNH NĂNG",
     )
-    demo2 = _stomp_word(
-        str(fields.get("demo_label_2") or ("WORKSPACE" if is_en else "TRỰC QUAN")), 2, 14
+    demo2 = _sanitize_demo_label(
+        fields.get("demo_label_2"),
+        "WORKSPACE" if is_en else "TRỰC QUAN",
     )
     offer_before = _stomp_word(
         str(fields.get("offer_before") or ("FREE" if is_en else "MIỄN PHÍ")), 2, 13
@@ -659,10 +692,13 @@ async def generate_stomp_script(
             "e.g. 'CLARITY' or 'DONE FAST').\n"
             "   - micro_word: 1–2 word hero feature from PKB (shown center + 3 screen edges).\n"
             "   - echo_word: MUST be the exact product/website brand name in UPPERCASE.\n"
-            "   - demo_label_1, demo_label_2: 1–2 word English labels for screenshot beats.\n"
+            "   - demo_label_1, demo_label_2: 1–2 word specific feature/screen titles for the 2 "
+            "real product screenshots (e.g. 'CALENDAR', 'TODAY VIEW', 'PRICING'); NEVER output "
+            "meta placeholders like 'SCREENSHOT', 'IMAGE', 'DEMO', or 'PLACEHOLDER'.\n"
             "   - offer_before, offer_after: REAL pricing/offer from PKB (e.g. 'FREE $0' -> "
             "'PRO $5' or 'TRY FREE' -> 'START NOW'), never invent fake prices.\n"
-            "   - extra_word_1, extra_word_2: 2 additional punchy PKB feature words.\n"
+            "   - extra_word_1, extra_word_2: 2 high-impact verified PKB highlights or metrics "
+            "(e.g. '50M+ USERS', '50K TEAMS', 'AUTO SYNC').\n"
             "   - hashtag: 1 short uppercase hashtag (e.g. '#NOTION').\n"
             "3. If 'Previous version' is given, pick a COMPLETELY FRESH set of keywords and angle."
         )
@@ -682,18 +718,26 @@ async def generate_stomp_script(
         system_prompt = (
             "Bạn là Motion Typography Director cho video Stomp Opener tốc độ cao (giống Envato "
             "Stylish Stomp Typo Opener: cắt cực nhanh 0.8–1.8s/beat trên 3 khối màu phẳng).\n"
-            "LUẬT BẮT BUỘC — MỖI Ô CHỈ 1–2 TỪ TIẾNG VIỆT IN HOA SIÊU ĐẮT (<= 13 KÝ TỰ):\n"
-            "1. KHÔNG VIẾT CÂU DÀI. Mọi từ đều ngắn, vang, có sức nặng như poster quảng cáo:\n"
-            "   - hook_words: đúng 3 từ/cụm 1–2 từ mở đầu cực mạnh.\n"
-            "   - slash_before (nỗi đau 1–2 từ) -> slash_after (giải pháp 1–2 từ).\n"
-            "   - micro_word: 1–2 từ tính năng chính (sẽ hiện tâm + 3 góc màn hình).\n"
+            "LUẬT BẮT BUỘC — MỖI Ô CHỈ 1–2 TỪ TIẾNG VIỆT IN HOA TỰ NHIÊN, DỄ HIỂU (<= 13 KÝ TỰ):\n"
+            "1. KHÔNG VIẾT CÂU DÀI, KHÔNG TỰ CHẾ TỪ GHÉP TỐI NGHĨA (cấm 'ĐẦU NÉN', 'AI GỌN'). "
+            "Mọi cụm từ phải chuẩn tiếng Việt tự nhiên hoặc thuật ngữ/số liệu thật từ PKB:\n"
+            "   - hook_words: đúng 3 từ/cụm 1–2 từ mở đầu đánh trúng nỗi đau hoặc số liệu thật từ "
+            "PKB (VD 'QUÁ TẢI', 'NGỘP VIỆC', '50M+ DÙNG').\n"
+            "   - slash_before (nỗi đau 1–2 từ tự nhiên, VD 'QUÁ TẢI') -> slash_after (giải pháp "
+            "1–2 từ tự nhiên, VD 'GỌN GÀNG', 'NHẸ ĐẦU').\n"
+            "   - micro_word: 1–2 từ tính năng cốt lõi nhất từ PKB (VD 'LỊCH TUẦN', 'HÔM NAY', "
+            "'NHẬP NHANH') sẽ hiện tâm + 3 góc màn hình.\n"
             "   - echo_word: BẮT BUỘC là tên thương hiệu/sản phẩm IN HOA.\n"
-            "   - demo_label_1, demo_label_2: tiêu đề 1–2 từ cho 2 beat nhá ảnh sản phẩm.\n"
+            "   - demo_label_1, demo_label_2: tên 2 tính năng hoặc màn hình CỤ THỂ của sản phẩm "
+            "hiển thị kèm ảnh web thật (VD 'HÔM NAY', 'LỊCH TUẦN', 'BẢNG GIÁ', 'NHÓM CHUNG'). "
+            "TUYỆT ĐỐI KHÔNG viết chữ mô tả meta như 'NHÁ ẢNH', 'ẢNH CHỤP', 'DEMO', 'MÀN HÌNH'.\n"
             "   - offer_before, offer_after: giá/ưu đãi CÓ THẬT từ PKB (VD '0Đ FREE' -> 'PRO $5'), "
             "không bịa con số.\n"
-            "   - extra_word_1, extra_word_2: 2 từ khóa tính năng bổ sung từ PKB.\n"
+            "   - extra_word_1, extra_word_2: 2 điểm mạnh hoặc số liệu xác thực đắt giá nhất từ "
+            "PKB (`usp` hoặc `features` chính, VD '50M+ DÙNG', '50K NHÓM', 'LẶP LỊCH').\n"
             "   - hashtag: 1 hashtag ngắn gọn (VD '#TODOIST').\n"
-            "2. Nếu có 'Phiên bản trước đó', chọn bộ từ khóa & góc đánh KHÁC HẲN."
+            "2. Nếu có 'Phiên bản trước đó', chọn bộ từ khóa & góc đánh KHÁC HẲN nhưng vẫn bám sát "
+            "sản phẩm thật trong PKB."
         )
         user_prompt = (
             f"Sản phẩm: {product_name} ({website_url or host})\n"

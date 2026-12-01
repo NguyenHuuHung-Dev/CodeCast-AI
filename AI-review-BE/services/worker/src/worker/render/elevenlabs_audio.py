@@ -29,6 +29,7 @@ log = logging.getLogger("worker.render.elevenlabs_audio")
 
 ELEVENLABS_SFX_URL = "https://api.elevenlabs.io/v1/sound-generation"
 ELEVENLABS_MUSIC_URL = "https://api.elevenlabs.io/v1/music"
+ELEVENLABS_STT_URL = "https://api.elevenlabs.io/v1/speech-to-text"
 ELEVENLABS_TTS_URL = "https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
 ELEVENLABS_VOCAL_TAG_VOICE_ID = "EXAVITQu4vr4xnSDxMaL"  # Sarah — smooth airy studio voice
 CACHE_DIR = Path(__file__).resolve().parent / "assets" / "elevenlabs_cache"
@@ -487,3 +488,159 @@ def fetch_elevenlabs_vocal_tag(
     except (urllib.error.URLError, TimeoutError, OSError, subprocess.SubprocessError) as exc:
         log.warning("ElevenLabs vocal tag '%s' unavailable (%s)", cleaned, exc)
         return None
+
+
+def fetch_elevenlabs_vocal_song(
+    settings: Settings,
+    *,
+    composition_plan: dict[str, Any] | None = None,
+    prompt: str | None = None,
+    duration_ms: int = 32_000,
+    force_refresh: bool = False,
+) -> tuple[Path, Path] | None:
+    """Sinh bài hát hoàn chỉnh có vocal + lời tự viết qua ElevenLabs Music API (có cache đĩa).
+
+    Trả về `(wav_48k_path, mp3_path)` để vừa mux audio chất lượng cao vừa gửi file MP3 gọn
+    sang ElevenLabs Scribe STT lấy timestamp từng từ cho Karaoke.
+    """
+    api_key = settings.elevenlabs_api_key.get_secret_value().strip()
+    if not api_key:
+        return None
+
+    import json
+
+    body: dict[str, Any]
+    if isinstance(composition_plan, dict) and composition_plan.get("sections"):
+        body = {"composition_plan": composition_plan}
+    elif prompt and prompt.strip():
+        body = {
+            "prompt": prompt.strip(),
+            "music_length_ms": max(10_000, min(120_000, int(duration_ms))),
+            "force_instrumental": False,
+        }
+    else:
+        return None
+
+    key_hash = _hash_key("vocal_song_v1", body)
+    song_dir = CACHE_DIR / "songs"
+    song_dir.mkdir(parents=True, exist_ok=True)
+    wav_path = song_dir / f"el_song_{key_hash}.wav"
+    mp3_path = song_dir / f"el_song_{key_hash}.mp3"
+
+    if not force_refresh and wav_path.is_file() and mp3_path.is_file():
+        return wav_path, mp3_path
+
+    def _post(payload: dict[str, Any]) -> bytes | None:
+        req = urllib.request.Request(
+            ELEVENLABS_MUSIC_URL,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "xi-api-key": api_key,
+                "Content-Type": "application/json",
+                "Accept": "audio/mpeg",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=150) as resp:
+            data = resp.read()
+        return data if data and len(data) > 1024 else None
+
+    audio_bytes: bytes | None = None
+    try:
+        audio_bytes = _post(body)
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        log.warning("ElevenLabs vocal song composition_plan failed (%s)", exc)
+        if "composition_plan" in body and prompt and prompt.strip():
+            try:
+                audio_bytes = _post(
+                    {
+                        "prompt": prompt.strip(),
+                        "music_length_ms": max(10_000, min(120_000, int(duration_ms))),
+                        "force_instrumental": False,
+                    }
+                )
+            except (urllib.error.URLError, TimeoutError, OSError) as exc2:
+                log.warning("ElevenLabs vocal song prompt fallback failed (%s)", exc2)
+                return None
+
+    if not audio_bytes:
+        return None
+
+    try:
+        tmp_mp3 = song_dir / f".tmp_{uuid.uuid4().hex[:8]}.mp3"
+        tmp_mp3.write_bytes(audio_bytes)
+        tmp_mp3.replace(mp3_path)
+        _decode_to_wav(audio_bytes, wav_path, settings.ffmpeg_bin, channels=2)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("Failed to decode ElevenLabs vocal song: %s", exc)
+        return None
+    return wav_path, mp3_path
+
+
+def transcribe_audio_word_timings(
+    audio_path: Path,
+    settings: Settings,
+) -> list[dict[str, Any]]:
+    """Dùng ElevenLabs Scribe (`scribe_v1`) tách timestamp từng từ cho Karaoke (có cache đĩa)."""
+    api_key = settings.elevenlabs_api_key.get_secret_value().strip()
+    if not api_key or not audio_path.is_file():
+        return []
+
+    import json
+
+    import httpx
+
+    cache_path = audio_path.with_suffix(audio_path.suffix + ".scribe.json")
+    if cache_path.is_file():
+        try:
+            cached = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(cached, list):
+                return [item for item in cached if isinstance(item, dict)]
+        except (OSError, ValueError):
+            pass
+
+    mime = {
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".m4a": "audio/mp4",
+        ".ogg": "audio/ogg",
+        ".webm": "audio/webm",
+    }.get(audio_path.suffix.lower(), "application/octet-stream")
+
+    try:
+        with audio_path.open("rb") as fh:
+            resp = httpx.post(
+                ELEVENLABS_STT_URL,
+                headers={"xi-api-key": api_key},
+                data={"model_id": "scribe_v1", "timestamps_granularity": "word"},
+                files={"file": (audio_path.name, fh, mime)},
+                timeout=90.0,
+            )
+        if resp.status_code != 200:
+            log.warning("ElevenLabs Scribe returned %d: %s", resp.status_code, resp.text[:240])
+            return []
+        payload = resp.json()
+        raw_words = payload.get("words") if isinstance(payload, dict) else None
+        if not isinstance(raw_words, list):
+            return []
+        timings: list[dict[str, Any]] = []
+        for item in raw_words:
+            if not isinstance(item, dict) or item.get("type") != "word":
+                continue
+            text = str(item.get("text") or "").strip()
+            if not text:
+                continue
+            start = float(item.get("start") or 0.0)
+            end = max(start + 0.05, float(item.get("end") or (start + 0.2)))
+            timings.append({"text": text, "start": round(start, 3), "end": round(end, 3)})
+        if timings:
+            try:
+                cache_path.write_text(
+                    json.dumps(timings, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+            except OSError:
+                pass
+        return timings
+    except Exception as exc:  # noqa: BLE001
+        log.warning("ElevenLabs Scribe transcription failed (%s); falling back", exc)
+        return []

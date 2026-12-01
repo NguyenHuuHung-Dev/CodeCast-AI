@@ -150,6 +150,23 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
     usesSharedScript: false,
     usesSceneEditor: false,
   },
+  "music-mv": {
+    usesGenericColors: false,
+    usesRatioPicker: true,
+    defaultRatio: "9:16",
+    usesTransition: false,
+    usesCaptionStyle: false,
+    usesTtsVoice: false,
+    supportsLanguage: true,
+    audioBadge: "Bài hát AI có Vocal / Nhạc upload · Karaoke từng từ",
+    defaultDuration: 30,
+    durationOptions: [
+      { seconds: 30, labelVi: "~30s · Nhanh (~480 credits)", labelEn: "~30s · Short (~480 credits)", formatLength: "short" },
+      { seconds: 60, labelVi: "~60s · Đầy đủ (~900 credits)", labelEn: "~60s · Full (~900 credits)", formatLength: "full" },
+    ],
+    usesSharedScript: false,
+    usesSceneEditor: false,
+  },
 };
 
 export function templateCapability(templateId: string): TemplateCapability {

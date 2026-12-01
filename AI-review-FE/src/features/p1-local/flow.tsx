@@ -138,6 +138,7 @@ const TEMPLATE_DEFAULT_COLORS: Record<string, { bg: string; accent: string; card
   "stomp-typo": { bg: "#1D0E4B", accent: "#3AE873", card: "#FFFFFF" },
   "swiss-lab": { bg: "#111111", accent: "#E53E22", card: "#EAE8E1" },
   "modular-composer": { bg: "#F4F6FA", accent: "#16A85C", card: "#FFFFFF" },
+  "music-mv": { bg: "#141722", accent: "#E85848", card: "#FFFFFF" },
   "short-countdown": { bg: "#FACC15", accent: "#111827", card: "#FFFFFF" },
   "reels-aurora": { bg: "#160D35", accent: "#FF9A3D", card: "#30205F" },
   "reels-editorial": { bg: "#EFE9DF", accent: "#E6372F", card: "#FFFFFF" },
@@ -158,6 +159,7 @@ const TEMPLATE_DEFAULT_EFFECTS: Record<string, { transition: string; captionStyl
   "stomp-typo": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "stomp-percussion", sfxPreset: "dramatic" },
   "swiss-lab": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "minimal-tech", sfxPreset: "dramatic" },
   "modular-composer": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "upbeat-social", sfxPreset: "ui-minimal" },
+  "music-mv": { transition: "none", captionStyle: "karaoke-pop", bgmPreset: "stomp-percussion", sfxPreset: "dramatic" },
 };
 const DEFAULT_VIDEO_PREFS: VideoPreferences = {
   template: "offset-shadow",
@@ -182,7 +184,48 @@ const TEMPLATE_CATALOG = [
   { id: "stomp-typo", name: "Stomp Typo", use: "Cắt siêu nhanh theo nhịp trống/vỗ tay ElevenLabs: chữ đơn IN HOA, chém chéo /, 6 hàng viền rỗng & 3 khối màu phẳng", badge: "STOMP" },
   { id: "swiss-lab", name: "Swiss Motion Lab", use: "Showreel kỹ thuật kiểu Thụy Sĩ 9:16: khung ngắm timecode, hạt 3D, băng chuyền thẻ 3D ảnh web, Bento KPI & nhịp 120 BPM", badge: "SWISS" },
   { id: "modular-composer", name: "Modular Composer", use: "Kho 14 scene xoay vòng chống trùng lặp (Text Punch, UI Showcase, Bento, Typing, Bar Chart, Overlay Clip WebM) + màu thương hiệu động & khóa nhịp TTS", badge: "MODULAR" },
+  { id: "music-mv", name: "Music MV · Rap Review", use: "Bài hát rap/pop tự sáng tác bằng ElevenLabs Music (hoặc upload .mp3/.wav) + nhân vật 2D nhún nhịp, Karaoke từng từ & flashcard ảnh sản phẩm thật", badge: "MUSIC MV" },
 ] as const;
+
+const MUSIC_MV_GENRE_OPTIONS = [
+  { id: "street-pop-rap", label: "Street Pop Rap (120 BPM)" },
+  { id: "lofi-chill-rap", label: "Lo-fi Chill Rap (96 BPM)" },
+  { id: "edm-hype", label: "EDM Electro-Pop (126 BPM)" },
+  { id: "acoustic-jingle", label: "Acoustic Pop Jingle (114 BPM)" },
+  { id: "kpop-bounce", label: "K-Pop Synth Bounce (124 BPM)" },
+] as const;
+const MUSIC_MV_LANG_OPTIONS = [
+  { id: "bilingual", label: "Song ngữ Anh–Việt" },
+  { id: "en", label: "100% Tiếng Anh" },
+  { id: "vi", label: "100% Tiếng Việt" },
+] as const;
+const MUSIC_MV_LEN_OPTIONS = [
+  { id: "short", label: "Nhanh 30s (~480 credits)" },
+  { id: "full", label: "Đầy đủ 60s (~900 credits)" },
+] as const;
+
+type MusicMvSectionDraft = {
+  id: string;
+  section_name: string;
+  duration_ms: number;
+  bg_scene: string;
+  character_mode: string;
+  lines: string[];
+  flashcard: { title: string; subtitle: string; highlight: string; show_product_image?: boolean };
+  speech_bubbles: Array<{ speaker: string; text: string }>;
+};
+type MusicMvScriptDraft = {
+  song_title: string;
+  summary: string;
+  music_genre: string;
+  custom_music_prompt: string;
+  bpm: number;
+  format_length: string;
+  language: string;
+  detected_brand_color?: string;
+  sections: MusicMvSectionDraft[];
+  recap_items: Array<{ label: string; detail: string }>;
+};
 
 function buildSampleModularScriptJson(brandName: string, websiteUrl: string): string {
   const brand = (brandName || "Reviewlab").trim();
@@ -696,6 +739,20 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const [swissLoading, setSwissLoading] = useState(false);
   const [swissPreviewIdx, setSwissPreviewIdx] = useState(0);
   const swissAutoKeyRef = useRef<string>("");
+  const [musicMvSource, setMusicMvSource] = useState<"elevenlabs" | "upload">("elevenlabs");
+  const [musicMvGenre, setMusicMvGenre] = useState<string>("street-pop-rap");
+  const [musicMvCustomPrompt, setMusicMvCustomPrompt] = useState<string>("");
+  const [musicMvLanguage, setMusicMvLanguage] = useState<"bilingual" | "en" | "vi">("bilingual");
+  const [musicMvLength, setMusicMvLength] = useState<"short" | "full">("short");
+  const [musicMvSeed, setMusicMvSeed] = useState<number>(1);
+  const [musicMvScript, setMusicMvScript] = useState<MusicMvScriptDraft | null>(null);
+  const [musicMvBrandColor, setMusicMvBrandColor] = useState<string>("");
+  const [musicMvLoading, setMusicMvLoading] = useState<boolean>(false);
+  const [musicMvAudioPath, setMusicMvAudioPath] = useState<string>("");
+  const [musicMvAudioName, setMusicMvAudioName] = useState<string>("");
+  const [musicMvAudioDur, setMusicMvAudioDur] = useState<number | null>(null);
+  const [musicMvAudioUploading, setMusicMvAudioUploading] = useState<boolean>(false);
+  const [musicMvPreferAudioLyrics, setMusicMvPreferAudioLyrics] = useState<boolean>(false);
   const [videoJob, setVideoJob] = useState<Json | null>(null);
   const [stoppingRun, setStoppingRun] = useState(false);
   const activeRunAbortRef = useRef<AbortController | null>(null);
@@ -1411,6 +1468,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       let autoStompPayload: Json | undefined;
       let autoSwissPayload: Json | undefined;
       let autoComposerPayload: Json | undefined;
+      let autoMusicMvPayload: Json | undefined;
       let autoKineticTheme: KineticThemePresetId = kineticTheme;
       let autoModularPalette: ModularPalettePresetId = modularPalette;
       let autoModularTexture: ModularGridTexture = modularTexture;
@@ -1656,6 +1714,31 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         } catch {
           // Non-fatal: backend tự fallback từ PKB + xoay vòng cảnh
         }
+      } else if (tpl === "music-mv") {
+        try {
+          setStatus("Automation: Đang viết lời bài hát & storyboard Music MV từ dữ liệu sản phẩm…");
+          const mvFmt = resolvedFmtLen === "full" ? "full" : "short";
+          const res = await post<Json>(`products/${productId}/music-mv-script`, {
+            pkb_version: version,
+            music_genre: musicMvGenre,
+            custom_music_prompt: musicMvCustomPrompt.trim() || null,
+            format_length: mvFmt,
+            language: musicMvLanguage,
+            variation_seed: Math.max(1, (Date.now() % 97) + 1),
+            previous_summary: null,
+            crawl_job_id: crawlJobId,
+          });
+          if (Array.isArray(res.sections) && res.sections.length > 0) {
+            autoMusicMvPayload = res;
+            setMusicMvScript(res as unknown as MusicMvScriptDraft);
+          }
+          if (text(res.detected_brand_color)) {
+            autoBrandAccent = text(res.detected_brand_color);
+            setMusicMvBrandColor(autoBrandAccent);
+          }
+        } catch {
+          // Non-fatal: backend tự fallback từ PKB
+        }
       } else {
         try {
           setStatus("Automation: Đang tự phối màu và tối ưu tiêu đề các cảnh…");
@@ -1767,6 +1850,18 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           stomp_script: autoStompPayload,
           swiss_script: autoSwissPayload,
           composer_script: autoComposerPayload,
+          music_mv_script: autoMusicMvPayload,
+          ...(tpl === "music-mv" ? {
+            music_source: musicMvSource,
+            music_genre: musicMvGenre,
+            custom_music_prompt: musicMvCustomPrompt.trim() || undefined,
+            format_length: resolvedFmtLen === "full" ? "full" : "short",
+            language: musicMvLanguage,
+            custom_audio_path: musicMvAudioPath || undefined,
+            prefer_uploaded_lyrics_from_audio: musicMvPreferAudioLyrics,
+            use_elevenlabs_audio: musicMvSource === "elevenlabs",
+            brand_accent: autoBrandAccent || undefined,
+          } : {}),
           ...(tpl === "modular-composer" ? {
             audio_mode: resolvedAudioMode,
             format_length: resolvedFmtLen === "short" || resolvedFmtLen === "full" ? resolvedFmtLen : "standard",
@@ -2553,6 +2648,79 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     });
   }
 
+  async function generateMusicMvAiScript(opts?: {
+    genre?: string;
+    customPrompt?: string;
+    length?: "short" | "full";
+    language?: "bilingual" | "en" | "vi";
+    nextVariation?: boolean;
+  }) {
+    if (!session.productId || !session.pkbVersion) return;
+    const genre = opts?.genre ?? musicMvGenre;
+    const customPrompt = opts?.customPrompt ?? musicMvCustomPrompt;
+    const length = opts?.length ?? musicMvLength;
+    const language = opts?.language ?? musicMvLanguage;
+    const nextSeed = opts?.nextVariation ? musicMvSeed + 1 : musicMvSeed;
+    setMusicMvGenre(genre);
+    setMusicMvLength(length);
+    setMusicMvLanguage(language);
+    setMusicMvSeed(nextSeed);
+    setMusicMvLoading(true);
+    clearError();
+    try {
+      const res = await post<Json>(`products/${session.productId}/music-mv-script`, {
+        pkb_version: session.pkbVersion,
+        music_genre: genre,
+        custom_music_prompt: customPrompt.trim() || null,
+        format_length: length,
+        language,
+        variation_seed: nextSeed,
+        previous_summary: opts?.nextVariation && musicMvScript?.summary ? musicMvScript.summary : null,
+        crawl_job_id: session.crawlJobId ?? null,
+      });
+      if (Array.isArray(res.sections) && res.sections.length > 0) {
+        setMusicMvScript(res as unknown as MusicMvScriptDraft);
+      }
+      if (text(res.detected_brand_color)) {
+        setMusicMvBrandColor(text(res.detected_brand_color));
+      }
+      setStatus(`Đã viết lời bài hát Music MV #${nextSeed} (${length === "full" ? "60s" : "30s"}) từ PKB.`);
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setMusicMvLoading(false);
+    }
+  }
+
+  async function uploadMusicMvAudioFile(file: File | null) {
+    if (!file || !session.productId) return;
+    setMusicMvAudioUploading(true);
+    clearError();
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": file.type || "application/octet-stream",
+      };
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+      const res = await fetch(
+        `/api/p1/products/${session.productId}/music-mv-audio?filename=${encodeURIComponent(file.name)}`,
+        { method: "POST", headers, body: file },
+      );
+      const data = await res.json().catch(() => ({} as Json));
+      if (!res.ok) {
+        throw new Error(typeof data?.detail === "string" ? data.detail : `Upload nhạc thất bại (${res.status})`);
+      }
+      setMusicMvAudioPath(text(data.audio_path));
+      setMusicMvAudioName(text(data.filename, file.name));
+      setMusicMvAudioDur(typeof data.duration_s === "number" ? data.duration_s : null);
+      setMusicMvSource("upload");
+      setStatus(`Đã tải lên file nhạc "${file.name}"${typeof data.duration_s === "number" ? ` (${data.duration_s}s)` : ""}.`);
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setMusicMvAudioUploading(false);
+    }
+  }
+
   useEffect(() => {
     if (stage !== "production" || session.videoJobId || template !== "swiss-lab") return;
     if (!session.productId || !session.pkbVersion) return;
@@ -2662,6 +2830,18 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           modular_script: modularPayload,
           stomp_script: stompPayload,
           swiss_script: swissPayload,
+          music_mv_script: template === "music-mv" && musicMvScript ? musicMvScript : undefined,
+          ...(template === "music-mv" ? {
+            music_source: musicMvSource,
+            music_genre: musicMvGenre,
+            custom_music_prompt: musicMvCustomPrompt.trim() || undefined,
+            format_length: musicMvLength,
+            language: musicMvLanguage,
+            custom_audio_path: musicMvAudioPath || undefined,
+            prefer_uploaded_lyrics_from_audio: musicMvPreferAudioLyrics,
+            use_elevenlabs_audio: musicMvSource === "elevenlabs",
+            brand_accent: musicMvBrandColor || detectedColors[0] || undefined,
+          } : {}),
           ...(template === "swiss-lab" ? {
             palette_preset: swissPalette,
             tempo: swissTempo,
@@ -4863,6 +5043,170 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                     </p>
                   )}
                 </details>
+              </div>
+            </>
+          ) : template === "music-mv" ? (
+            <>
+              <div className="local-p1-control-block local-p1-kinetic-box">
+                <div className="local-p1-palette-head">
+                  <div>
+                    <h3 className="local-p1-section-title">2. Music MV · Rap Review (ElevenLabs Music / Nhạc upload)</h3>
+                    <p className="local-p1-help">
+                      Biến dữ liệu sản phẩm thành <strong>bài hát rap/pop có vocal</strong> (hoặc đồng bộ file nhạc của bạn), tự tách timestamp Karaoke từng từ bằng <strong>ElevenLabs Scribe</strong>, hoạt hình nhân vật 2D nhép nhịp &amp; chèn ảnh UI sản phẩm vào flashcard.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="secondary-button local-p1-icon-btn"
+                    disabled={busy || musicMvLoading}
+                    onClick={() => void generateMusicMvAiScript({ nextVariation: Boolean(musicMvScript) })}
+                  >
+                    <Sparkles size={13.5} strokeWidth={2} aria-hidden="true" />
+                    {musicMvLoading
+                      ? "AI đang sáng tác…"
+                      : musicMvScript
+                        ? `Đổi lời khác (#${musicMvSeed + 1})`
+                        : "AI viết lời bài hát"}
+                  </button>
+                </div>
+
+                <div>
+                  <span className="local-p1-help">Nguồn âm nhạc</span>
+                  <div className="local-p1-ms-pills">
+                    <button
+                      type="button"
+                      className={`local-p1-ms-pill ${musicMvSource === "elevenlabs" ? "active" : ""}`}
+                      onClick={() => setMusicMvSource("elevenlabs")}
+                    >
+                      ElevenLabs Music AI (tự hát có lời)
+                    </button>
+                    <button
+                      type="button"
+                      className={`local-p1-ms-pill ${musicMvSource === "upload" ? "active" : ""}`}
+                      onClick={() => setMusicMvSource("upload")}
+                    >
+                      Upload file nhạc của tôi (.mp3/.wav)
+                    </button>
+                  </div>
+                </div>
+
+                {musicMvSource === "upload" ? (
+                  <div className="local-p1-config">
+                    <label className="wide">
+                      Chọn file nhạc (.mp3, .wav, .m4a, .ogg · tối đa 25MB)
+                      <input
+                        type="file"
+                        accept="audio/*,.mp3,.wav,.m4a,.ogg"
+                        disabled={musicMvAudioUploading}
+                        onChange={event => void uploadMusicMvAudioFile(event.target.files?.[0] ?? null)}
+                      />
+                    </label>
+                    {musicMvAudioName && (
+                      <p className="local-p1-help wide">
+                        ✓ Đã chọn: <strong>{musicMvAudioName}</strong>{musicMvAudioDur ? ` (${musicMvAudioDur}s)` : ""}
+                      </p>
+                    )}
+                    <label className="wide" style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <input
+                        type="checkbox"
+                        checked={musicMvPreferAudioLyrics}
+                        onChange={event => setMusicMvPreferAudioLyrics(event.target.checked)}
+                      />
+                      <span>Tự lấy lời Karaoke trực tiếp từ bài hát upload (bằng Scribe STT) thay vì dùng lời viết bên dưới</span>
+                    </label>
+                  </div>
+                ) : (
+                  <div className="local-p1-config">
+                    <label>
+                      Thể loại nhạc
+                      <select value={musicMvGenre} onChange={event => setMusicMvGenre(event.target.value)}>
+                        {MUSIC_MV_GENRE_OPTIONS.map(item => (
+                          <option key={item.id} value={item.id}>{item.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Thời lượng bài hát
+                      <select
+                        value={musicMvLength}
+                        onChange={event => setMusicMvLength(event.target.value === "full" ? "full" : "short")}
+                      >
+                        {MUSIC_MV_LEN_OPTIONS.map(item => (
+                          <option key={item.id} value={item.id}>{item.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="wide">
+                      Gợi ý phong cách nhạc riêng (tùy chọn)
+                      <input
+                        type="text"
+                        value={musicMvCustomPrompt}
+                        onChange={event => setMusicMvCustomPrompt(event.target.value)}
+                        placeholder="VD: upbeat Vietnamese pop rap, bright plucked string hook, energetic female vocals"
+                      />
+                    </label>
+                  </div>
+                )}
+
+                <div className="local-p1-config">
+                  <label>
+                    Ngôn ngữ lời bài hát
+                    <select
+                      value={musicMvLanguage}
+                      onChange={event => {
+                        const v = event.target.value;
+                        setMusicMvLanguage(v === "en" || v === "vi" ? v : "bilingual");
+                      }}
+                    >
+                      {MUSIC_MV_LANG_OPTIONS.map(item => (
+                        <option key={item.id} value={item.id}>{item.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Tỷ lệ khung hình
+                    <select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}>
+                      <option>9:16</option>
+                      <option>16:9</option>
+                    </select>
+                  </label>
+                  <label>
+                    Độ phân giải
+                    <select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}>
+                      <option>720p</option>
+                      <option>1080p</option>
+                    </select>
+                  </label>
+                </div>
+
+                {musicMvScript && musicMvScript.sections.length > 0 && (
+                  <div style={{ display: "grid", gap: 10, marginTop: 8 }}>
+                    <span className="local-p1-help">
+                      <strong>Lời bài hát ({musicMvScript.song_title})</strong> — sửa trực tiếp từng dòng (1 dòng/câu):
+                    </span>
+                    {musicMvScript.sections.map((sec, sIdx) => (
+                      <label key={sec.id} style={{ display: "grid", gap: 4 }}>
+                        <span className="local-p1-help">
+                          <strong>{sec.section_name}</strong> ({Math.round(sec.duration_ms / 1000)}s · cảnh <code>{sec.bg_scene}</code>)
+                        </span>
+                        <textarea
+                          rows={Math.max(2, Math.min(4, sec.lines.length))}
+                          value={sec.lines.join("\n")}
+                          onChange={event => {
+                            const nextLines = event.target.value.split("\n");
+                            setMusicMvScript(prev => {
+                              if (!prev) return prev;
+                              const nextSecs = prev.sections.map((item, idx) =>
+                                idx === sIdx ? { ...item, lines: nextLines } : item
+                              );
+                              return { ...prev, sections: nextSecs };
+                            });
+                          }}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
               </div>
             </>
           ) : (
