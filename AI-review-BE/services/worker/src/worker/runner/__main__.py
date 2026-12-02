@@ -52,6 +52,14 @@ async def _loop(
                 e,
                 interval_s,
             )
+        except Exception as e:  # noqa: BLE001
+            if once:
+                raise
+            log.exception(
+                "Lỗi không mong muốn khi poll/xử lý hàng đợi (%s); thử lại sau %.1fs",
+                e,
+                interval_s,
+            )
         if once:
             return
         await asyncio.sleep(interval_s)

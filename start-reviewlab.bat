@@ -78,7 +78,7 @@ echo.
 
 :: 3. Backend Job Runner (crawl + extract + video)
 echo [3/4] Khoi dong Backend Job Runner (crawl, video)...
-powershell -NoProfile -Command "if (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'worker\.runner' }) { exit 0 } else { exit 1 }" >nul 2>&1
+powershell -NoProfile -Command "if (Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.CommandLine -match 'worker\.runner' }) { exit 0 } else { exit 1 }" >nul 2>&1
 if %errorlevel%==0 (
   echo       Job Runner dang chay san. Bo qua mo cua so moi.
 ) else (

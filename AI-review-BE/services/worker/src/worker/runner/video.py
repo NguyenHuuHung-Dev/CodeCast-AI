@@ -346,7 +346,8 @@ class VideoJobRunner:
                 {"id": f"eq.{job_id}"},
                 {"status": "completed", "error": None, "result_manifest": manifest},
             )
-            log.info("video job %s completed (qa=%s)", job_id, manifest["qa"]["passed"])
+            qa_passed = bool((manifest.get("qa") or {}).get("passed"))
+            log.info("video job %s completed (qa=%s)", job_id, qa_passed)
         except (RenderError, TtsError) as exc:
             self.db.update(
                 "generation_jobs",
@@ -354,4 +355,11 @@ class VideoJobRunner:
                 {"status": "failed", "error": str(exc)[:2000]},
             )
             log.error("video job %s failed: %s", job_id, exc)
+        except Exception as exc:  # noqa: BLE001
+            self.db.update(
+                "generation_jobs",
+                {"id": f"eq.{job_id}"},
+                {"status": "failed", "error": f"Lỗi dựng video: {exc}"[:2000]},
+            )
+            log.exception("video job %s crashed unexpectedly: %s", job_id, exc)
         return True
