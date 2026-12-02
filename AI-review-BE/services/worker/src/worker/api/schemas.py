@@ -249,3 +249,22 @@ class ExplainerHostScriptRequest(Strict):
     variation_seed: int = Field(default=1, ge=1, le=999)
     previous_summary: str | None = Field(default=None, max_length=600)
     crawl_job_id: UUID | None = None
+
+
+class BrandRibbonScriptRequest(Strict):
+    pkb_version: int = Field(ge=1)
+    format_length: Literal["short", "standard", "full"] = "standard"
+    aspect_ratio: Literal["16:9", "9:16"] = "16:9"
+    language: Literal["vi", "en"] = "vi"
+    palette_preset: Literal[
+        "auto",
+        "doordash-plum",
+        "studio-indigo",
+        "editorial-emerald",
+        "warm-burgundy",
+        "cobalt-pop",
+        "terracotta-noir",
+    ] = "auto"
+    variation_seed: int = Field(default=1, ge=1, le=999)
+    previous_summary: str | None = Field(default=None, max_length=600)
+    crawl_job_id: UUID | None = None

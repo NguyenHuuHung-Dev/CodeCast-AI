@@ -14,6 +14,7 @@ from typing import Any
 from PIL import Image, ImageDraw, ImageFilter, ImageStat
 
 from worker.render.asset_paths import resolve_page_asset_path
+from worker.render.brand_ribbon import render_brand_ribbon
 from worker.render.canvas import _domain_label, _hex_rgb, build_offset_shadow_layers
 from worker.render.design import contrast_text_for, normalize_hex, relative_luminance
 from worker.render.explainer_host import render_explainer_host
@@ -72,6 +73,7 @@ TEMPLATE_DEFAULT_TRANSITION: dict[str, str] = {
     "modular-composer": "none",
     "music-mv": "none",
     "explainer-host": "none",
+    "brand-ribbon": "none",
 }
 VALID_CAPTION_STYLES = ("highlight-box", "karaoke-pop", "clean-minimal")
 TEMPLATE_DEFAULT_CAPTION_STYLE: dict[str, str] = {
@@ -86,6 +88,7 @@ TEMPLATE_DEFAULT_CAPTION_STYLE: dict[str, str] = {
     "modular-composer": "clean-minimal",
     "music-mv": "karaoke-pop",
     "explainer-host": "clean-minimal",
+    "brand-ribbon": "clean-minimal",
 }
 TEMPLATE_DEFAULT_BGM_PRESET: dict[str, str] = {
     "social-media": "upbeat-social",
@@ -99,6 +102,7 @@ TEMPLATE_DEFAULT_BGM_PRESET: dict[str, str] = {
     "modular-composer": "upbeat-social",
     "music-mv": "stomp-percussion",
     "explainer-host": "upbeat-social",
+    "brand-ribbon": "kinetic-funk",
 }
 
 PRO_TEMPLATES = {
@@ -114,6 +118,7 @@ PRO_TEMPLATES = {
     "modular-composer",
     "music-mv",
     "explainer-host",
+    "brand-ribbon",
     "animation",
     "reels-aurora",
     "reels-editorial",
@@ -138,6 +143,7 @@ TEMPLATE_PALETTES = {
     "modular-composer": ("f4f6fa", "16a85c", "ffffff"),
     "music-mv": ("141722", "e85848", "ffffff"),
     "explainer-host": ("f9f7f2", "e85d2a", "ffffff"),
+    "brand-ribbon": ("f5f4f2", "ff3008", "4b0436"),
     "reels-aurora": ("160d35", "ff9a3d", "30205f"),
     "reels-editorial": ("efe9df", "e6372f", "28231f"),
     "reels-neon": ("070912", "22d3ee", "171b2d"),
@@ -1403,6 +1409,14 @@ def render_video(
         except Exception as exc:  # noqa: BLE001
             raise RenderError(f"Lỗi dựng explainer-host: {exc}") from exc
         return RenderResult(video=eh_video, manifest=eh_manifest)
+    if req_template == "brand-ribbon":
+        try:
+            br_video, br_manifest = render_brand_ribbon(script, options, output_dir, settings, tts)
+        except (ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            raise RenderError(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise RenderError(f"Lỗi dựng brand-ribbon: {exc}") from exc
+        return RenderResult(video=br_video, manifest=br_manifest)
     scenes = script.get("scenes")
     if not isinstance(scenes, list) or not scenes:
         raise RenderError("script không có cảnh")
