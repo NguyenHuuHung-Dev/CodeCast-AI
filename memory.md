@@ -75,12 +75,173 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 - **Lõi render song song (`worker/render/scene_renderer.py`):** Chạy 2–4 Playwright workers (`RENDER_SCENE_WORKERS=3`), giữ `BrowserContext` theo từng kích thước `(width, height)` (hỗ trợ an toàn batch trộn nhiều tỷ lệ & `fps`), đóng/tái tạo `page` sau mỗi scene, pipe trực tiếp vào `scene_XX.mp4` chuẩn hóa (`WxH`, `fps`, `libx264`, `yuv420p`, `video_track_timescale=30000`), tách rạch ròi nguồn sự thật codec `-vcodec png` (`omitBackground: true` cho overlay nền `.webm` hoặc alpha `.webm` `libvpx-vp9`) vs `mjpeg`, bắt gọn `BrokenPipeError` giữ trọn log `stderr` FFmpeg, Content-Addressed Scene Cache SHA-256 (`_scene_cache/`), nối bằng `concat`/`xfade` và trộn audio 48kHz liền mạch cuối cùng.
 - **Áp dụng cho cả 4 Motion template cũ + template mới `modular-composer`:** `kinetic-promo`, `modular-saas`, `stomp-typo`, `swiss-lab` đều đã chạy qua `scene_renderer.py`.
 - **Template mới `modular-composer`:** Kho **14 scene dùng chung** (`assets/modular_shell.html` + `scene_registry.py` + `composer_script_gen.py` + `modular_composer.py`), xoay vòng không hoàn lại 2 tầng, Dynamic Brand Theme (`--accent-color`), khóa thời lượng theo `WordTiming` TTS liền mạch (hoặc lưới 120 BPM), bù `xfade_pad_s` tự động chống lệch A/V khi bật chuyển cảnh `xfade`, trộn BGM tự động nén nền (`sidechaincompress`) khi có giọng đọc, và hỗ trợ `scene_overrides` tái sử dụng cache. Endpoint: `POST /products/{product_id}/composer-script`.
+- **Template mới `explainer-host` & `brand-ribbon` (02/12/2026):** Cả hai hỗ trợ đầy đủ `16:9` & `9:16`, 1 giọng đọc TTS liền mạch (`synthesize_continuous`), tự biến hóa 4 lớp thị giác (màu sắc, họa tiết nền, khung thẻ, bố cục/hướng quét) + xoay vòng kho phân cảnh (`13` micro-scene cho `explainer-host`, `12` cảnh kinetic cho `brand-ribbon`) dựa trên lịch sử DB + local, kèm `qa` manifest chuẩn cho Job Runner. Endpoints: `POST /products/{product_id}/explainer-host-script` & `POST /products/{product_id}/brand-ribbon-script`.
 - **Chống cắt chữ & lỗi PTS:** Đã thêm `assets/stage_utils.js` (`StageUtils.fitText` + `freezeCssAnimations`) vào toàn bộ stage HTML, `text_budget.py` khóa số từ/ký tự ở cả JSON Schema & prompt cho các script generator, và vá `setpts=...*(PTS-STARTPTS)` trong `ffmpeg.py`.
 - **CI Monorepo:** Đã gom CI thống nhất lên [`.github/workflows/ci.yml`](.github/workflows/ci.yml) ở root (tự phát hiện thay đổi cho `worker` và `web`, chạy `ruff` + `pyright` + `pytest` và `eslint` + `tsc` + `pnpm test`).
 
 ---
 
 ## 2. Nhật ký công việc đã làm (Session Log)
+
+### 2026-12-02 — Nâng cấp `brand-ribbon` tự biến hóa toàn diện 4 lớp & kho 12 phân cảnh kinetic xoay vòng (Commit tổng hợp lên `main`)
+
+#### Đã làm
+1. **Động cơ biến thể thị giác 4 lớp & xoay vòng 12 phân cảnh (`worker/render/brand_ribbon_script_gen.py`):**
+   - Mở rộng kho cảnh từ 8 lên **12 phân cảnh kinetic** (thêm 4 cảnh mới: `ribbon_split_kpi` chia khối màu + 3 thẻ KPI trượt nhịp, `ticker_marquee_showcase` dải chữ chạy ngược chiều kẹp ảnh sản phẩm nghiêng, `cursor_checklist_build` 2 con trỏ Figma kéo xếp 3 tính năng có đường gióng & dấu tích, `heart_ribbon_mosaic` ruy-băng đa sắc vẽ vòng tim ôm 3 ảnh chụp thật + nhãn pill).
+   - Thêm `BRAND_RIBBON_ROTATING_BLUEPRINTS` (4 tổ hợp kịch bản xoay vòng cho mỗi độ dài `short`/`standard`/`full`) + `pick_ribbon_scene_blueprint()` tránh lặp chuỗi cảnh của video liền trước.
+   - Mở rộng từ 4 lên **6 bảng màu thương hiệu** (`doordash-plum`, `studio-indigo`, `editorial-emerald`, `warm-burgundy`, thêm `cobalt-pop` và `terracotta-noir`), 4 họa tiết nền (`clean`, `dots`, `grid`, `radial-tint`), 3 phong cách khung thẻ (`pill-soft`, `brutal-ink`, `outline-accent`) và 3 hướng quét/bố cục (`sweep-ltr`, `sweep-rtl`, `diagonal-bold`).
+   - Thêm `pick_ribbon_visual_style()` & `extract_ribbon_history_from_jobs()`, nâng cấp `load_local_ribbon_history()` / `record_local_ribbon_history()` (tương thích ngược với định dạng cũ `list[str]` lẫn dict đầy đủ 4 lớp + `blueprint_key`).
+2. **Stage HTML 30fps hỗ trợ 4 lớp biến thể & 4 cảnh mới (`worker/render/assets/brand_ribbon_stage.html`):**
+   - Bổ sung CSS & logic `applyVisualStyle()` cho nền chấm bi / lưới / ánh màu góc, khung thẻ brutal-ink / outline-accent, và hướng quét `sweep-rtl` / `diagonal-bold` trên cả `16:9` lẫn `9:16`.
+   - Cài đặt đầy đủ DOM + hoạt ảnh 30fps cho `ribbon_split_kpi`, `ticker_marquee_showcase`, `cursor_checklist_build`, `heart_ribbon_mosaic`.
+3. **Đồng bộ Renderer, API, Job Runner & Frontend:**
+   - `worker/render/brand_ribbon.py`: gộp lịch sử từ DB (`recent_ribbon_history`) + local file; tự động xoay vòng `visual_style` + `palette` ngay cả khi bấm tạo lại video từ kịch bản cũ; thêm SFX cho đủ 12 cảnh; lưu `visual_style` vào payload, manifest và file lịch sử.
+   - `worker/api/schemas.py`, `worker/api/routes.py`, `worker/runner/video.py`: bổ sung `cobalt-pop` & `terracotta-noir` vào `BrandRibbonScriptRequest`, truyền lịch sử render gần nhất từ DB + local vào `/brand-ribbon-script` và Job Runner.
+   - `AI-review-FE/src/features/p1-local/flow.tsx`: cập nhật danh sách 6 bảng màu `BRAND_RIBBON_PALETTE_OPTIONS` và mô tả template `brand-ribbon`.
+   - Khởi động lại live `worker.runner` daemon để áp dụng ngay mã renderer mới.
+
+#### File tạo / sửa
+- `AI-review-BE/services/worker/src/worker/render/brand_ribbon_script_gen.py`
+- `AI-review-BE/services/worker/src/worker/render/assets/brand_ribbon_stage.html`
+- `AI-review-BE/services/worker/src/worker/render/brand_ribbon.py`
+- `AI-review-BE/services/worker/src/worker/api/schemas.py`
+- `AI-review-BE/services/worker/src/worker/api/routes.py`
+- `AI-review-BE/services/worker/src/worker/runner/video.py`
+- `AI-review-BE/services/worker/tests/test_brand_ribbon.py`
+- `AI-review-FE/src/features/p1-local/flow.tsx`
+
+#### Kết quả kiểm tra
+- Backend: `ruff check .` passed, `ruff format --check .` passed, `pyright` (0 errors), `pytest tests/test_brand_ribbon.py tests/api/test_routes.py` **44/44 passed** (đã render thật 4 cảnh mới trên cả `16:9` và `9:16` qua Playwright + FFmpeg, `qa.passed == True`).
+- Frontend: `tsc --noEmit` (0 errors), `eslint` (0 errors), `pnpm test` **41/41 passed**.
+
+---
+
+### 2026-12-02 — Nâng cấp `explainer-host` tự biến hóa toàn diện 4 tầng mỗi video (màu sắc/Dark mode, họa tiết nền, khung thẻ, bố cục khung hình & kho 13 micro-scene xoay vòng)
+
+#### Đã làm
+1. **Mở rộng kho phần tử & xoay vòng kịch bản cảnh (`worker/render/explainer_script_gen.py`):**
+   - Nâng tổng kho từ 9 lên **13 micro-scene** (bổ sung 4 thẻ UI hoàn toàn mới: `metric_cards` chỉ số lớn, `versus_compare` so sánh Cách cũ vs Sản phẩm, `steps_flow` 3 bước tuần tự, `quote_spotlight` trích dẫn USP 5 sao).
+   - Tạo `EXPLAINER_ROTATING_BLUEPRINTS` + `pick_explainer_scene_blueprint()` xoay vòng tổ hợp cảnh & phần tử UI khác nhau giữa các video liên tiếp thay vì 1 chuỗi 8 cảnh cố định.
+2. **Nâng cấp biến hóa thị giác đa tầng (`explainer_script_gen.py` & `assets/explainer_host_stage.html`):**
+   - **6 bảng màu tương phản rõ rệt:** `warm-paper`, `dark-studio` (nền tối hiện đại + halo nhân vật), `sunset-editorial` (đào ấm), `mint-grid` (xanh bạc hà), `lavender-pop` (tím oải hương), `slate-blueprint` (xanh dương phấn) kèm accent hài hòa riêng.
+   - **4 họa tiết nền:** `dots`, `grid`, `diagonal`, `clean-glow`.
+   - **3 kiểu khung thẻ UI:** `soft-float`, `neo-brutal` (viền đậm + bóng cứng lệch góc), `editorial-outline` (viền accent + glow).
+   - **2 biến thể bố cục khung hình (`layout_variant`):** `classic` vs `editorial-alt` (đảo Host Trái ↔ Phải trên `16:9`; đổi căn giữa ↔ tiêu đề căn trái có thanh dọc accent & lệch Host kiểu tạp chí trên `9:16`).
+3. **Xoay trọn gói khi dựng lại (`worker/render/explainer_host.py`):** Khi render lặp trên cùng sản phẩm, tự xoay đồng thời cả nhân vật, bảng màu, họa tiết nền, khung thẻ, bố cục và tổ hợp micro-scene (lưu `blueprint_key` & `visual_style` vào lịch sử và manifest), bổ sung SFX cho cả 4 cảnh mới.
+4. **Cập nhật test & nạp lại Job Runner:** Mở rộng `tests/test_explainer_host.py` kiểm chứng xoay vòng đủ màu/họa tiết/khung thẻ/bố cục/blueprint + Playwright E2E render các cảnh mới cho cả `9:16` và `16:9`.
+
+#### Danh sách file đã chỉnh sửa
+- `AI-review-BE/services/worker/src/worker/render/explainer_script_gen.py`
+- `AI-review-BE/services/worker/src/worker/render/assets/explainer_host_stage.html`
+- `AI-review-BE/services/worker/src/worker/render/explainer_host.py`
+- `AI-review-BE/services/worker/tests/test_explainer_host.py`
+- `memory.md`
+
+#### Kết quả kiểm tra
+- `ruff check .`: **All checks passed** · `pyright`: **0 errors, 0 warnings** · `pytest tests/test_explainer_host.py`: **6/6 passed** (gồm E2E `9:16` & `16:9`).
+
+### 2026-12-02 — Sửa 3 lỗi giao diện Studio FE (hiện "đang chạy video" lúc vừa đăng nhập, lem trạng thái khi chuyển dự án & nháy/nhảy danh sách dự án sidebar)
+
+#### Đã làm
+1. **Xóa phiên P1 cũ khi đăng nhập / đăng xuất (`AI-review-FE/src/features/auth/provider.tsx`, `entry.tsx`):**
+   - `signIn`, `signUp`, `signOut` tự xóa `P1_SESSION_KEY`, `P1_PENDING_OPEN_KEY`, `P1_INTAKE_KEY` để người dùng vừa đăng nhập luôn mở thẳng màn hình tạo dự án sạch thay vì tự tải lại phiên cũ.
+2. **Tách riêng trạng thái đang tải dự án (`resumingProject`) khỏi trạng thái đang tạo video (`showGeneratingFrame`) & cô lập hoàn toàn theo dự án (`AI-review-FE/src/features/p1-local/flow.tsx`):**
+   - `resume()` dùng `resumingProject` thay vì `setBusy(true)`, đọc thẳng video đã `completed` từ `/products/{id}/history` không gọi `waitForJob()` thừa, và chỉ hiện khung sóng "Đang tạo video…" (`showGeneratingFrame = autoRunning || hasActiveBackendJob`) khi chính dự án đang xem thật sự có job `queued`/`running`.
+   - Thêm `viewEpochRef` cho `openSavedProject()`, `resume()`, `runAutomationPipeline()` và `renderVideo()`: khi chuyển sang dự án khác giữa lúc đang tạo video, FE tự tách polling cũ (không hủy job đang dựng dưới backend), xóa sạch trạng thái giao diện cũ và chặn mọi callback/lệnh `save()` của tiến trình cũ ghi đè lên dự án mới đang xem.
+3. **Chống nháy/nhảy/biến mất tên dự án trên sidebar (`AI-review-FE/src/features/p1-local/flow.tsx`, `AI-review-FE/src/features/workspace/header.tsx`):**
+   - `save()` trong `flow.tsx` luôn đọc danh sách mới nhất từ `readP1Sessions(localStorage)` (bỏ phụ thuộc closure `savedSessions` cũ gây ghi đè mất dự án khác), cập nhật tại chỗ giữ nguyên thứ tự sidebar nếu `productId` đã tồn tại và chỉ phát `P1_SESSIONS_EVENT` khi metadata hiển thị trên sidebar thật sự thay đổi.
+   - `header.tsx` tách `syncFromCacheOnly` khỏi `refreshFromServer` (chống gọi `fetchP1ProjectsFromServer()` chồng chéo mỗi lần `save()`), bảo vệ bằng `fetchSeq`, giữ lại dự án mới tạo cục bộ chưa kịp về từ server và bỏ qua `setP1Projects` nếu chữ ký danh sách không đổi.
+
+#### Danh sách file đã chỉnh sửa
+- `AI-review-FE/src/features/auth/provider.tsx`
+- `AI-review-FE/src/features/p1-local/entry.tsx`
+- `AI-review-FE/src/features/p1-local/flow.tsx`
+- `AI-review-FE/src/features/workspace/header.tsx`
+- `memory.md`
+
+#### Kết quả kiểm tra
+- Frontend `tsc --noEmit`: **0 lỗi** · `eslint`: **0 errors** · `pnpm test`: **41/41 passed**.
+
+### 2026-12-02 — Sửa dứt điểm lỗi `KeyError: 'qa'` làm sập Job Runner sau mỗi video `explainer-host` / `brand-ribbon`, vá `start-reviewlab.bat` & xoay nhân vật tự động
+
+#### Đã làm
+1. **Tìm ra nguyên nhân gốc rễ gây sập Job Runner liên tục sau mỗi lần dựng video mới:**
+   - Dòng 328 trong `worker/runner/video.py` ghi log bằng `manifest["qa"]["passed"]` trực tiếp (không dùng `.get()`) và chỉ bắt `(RenderError, TtsError)`.
+   - Hai template mới `explainer_host.py` và `brand_ribbon.py` thiếu trường `"qa"` trong `manifest` trả về → ngay sau khi ghi `status="completed"` cho video đầu tiên (`be4e8776`, `4a7aa776`, `fb56fda6`), `video.py` lập tức ném `KeyError: 'qa'` làm chết cả tiến trình `worker.runner` → mọi video bấm tạo ngay sau đó bị kẹt mãi ở `queued`.
+2. **Sửa triệt để ở cả 3 tầng:**
+   - `worker/render/explainer_host.py` & `worker/render/brand_ribbon.py`: Bổ sung đầy đủ kiểm tra kỹ thuật `technical`, khối `"qa": {"technical_passed", "product_media_present", "passed", "warnings"}`, `"video_path"`, `"probe"`, `"render_seconds"` và ghi `result_manifest.json` đồng bộ chuẩn với `modular_composer.py`.
+   - `worker/runner/video.py`: Đổi dòng 328 sang `bool((manifest.get("qa") or {}).get("passed"))` và bổ sung `except Exception` để không bao giờ làm chết tiến trình runner; `worker/runner/__main__.py` cũng bọc thêm `except Exception` ở chế độ daemon.
+   - `start-reviewlab.bat`: Sửa bước `[3/4]` lọc đúng `$_.Name -like 'python*' -and $_.CommandLine -match 'worker\.runner'` để không bị cửa sổ `cmd /k` rỗng đánh lừa.
+3. **Vá xoay nhân vật tự động khi render lặp cùng kịch bản `explainer-host` (`worker/render/explainer_host.py`):** Nếu `explainer_script.character.fingerprint` đã xuất hiện trong lịch sử gần nhất (`combined_hist`), tự động sinh nhân vật 2D mới qua `generate_character_profile()`.
+4. **Cập nhật regression test & bật lại Job Runner:** Thêm `assert manifest["qa"]["passed"] is True` trong `tests/test_explainer_host.py` và `tests/test_brand_ribbon.py`, và khởi động lại `worker.runner --types crawl,video`.
+
+#### Danh sách file đã chỉnh sửa
+- `AI-review-BE/services/worker/src/worker/render/explainer_host.py`
+- `AI-review-BE/services/worker/src/worker/render/brand_ribbon.py`
+- `AI-review-BE/services/worker/src/worker/runner/video.py`
+- `AI-review-BE/services/worker/src/worker/runner/__main__.py`
+- `AI-review-BE/services/worker/tests/test_explainer_host.py`
+- `AI-review-BE/services/worker/tests/test_brand_ribbon.py`
+- `start-reviewlab.bat`
+- `memory.md`
+
+#### Kết quả kiểm tra
+- `ruff check .`: **All checks passed** · `pyright`: **0 errors, 0 warnings**.
+- `pytest tests/runner/ tests/test_explainer_host.py tests/test_brand_ribbon.py`: **All passed** (gồm E2E `9:16` & `16:9` kiểm tra `manifest["qa"]["passed"] is True`).
+
+### 2026-12-02 — Xây dựng hoàn chỉnh template mới `brand-ribbon` (Brand Ribbon Anthem · 16:9 & 9:16 · 1 giọng đọc TTS)
+
+#### Đã làm
+1. **Hệ phối màu đa sắc & AI Script Generator (`worker/render/brand_ribbon_script_gen.py`):**
+   - Tạo `build_ribbon_palette()` tự sinh bảng 6 màu tương phản cao (nền sáng `#F5F4F2` ↔ nền tối thương hiệu `doordash-plum` / `studio-indigo` / `editorial-emerald` / `warm-burgundy` + 4 dải ruy-băng đa sắc lấy điểm nhấn từ màu thương hiệu website).
+   - Xây dựng `generate_brand_ribbon_script()` hỗ trợ `short` (5 cảnh ~22s), `standard` (8 cảnh ~36s), `full` (8 cảnh nhịp chậm ~45s), song ngữ `vi`/`en` cho 1 giọng đọc liền mạch, kèm fallback PKB sạch.
+2. **Stage đồ họa chuyển động SVG/CSS (`worker/render/assets/brand_ribbon_stage.html`):**
+   - Hỗ trợ đầy đủ cả **`16:9` ngang** và **`9:16` dọc** trên trọn bộ **8 phân cảnh biểu tượng**: `ribbon_wipe_intro` (thanh đa sắc quét mở tiêu đề), `ribbon_nodes` (đường cong Bézier đa sắc vẽ qua 3 mốc chấm), `quad_mask_gallery` (khung ảnh cắt chéo 4 chấm góc bung 3 thẻ ảnh thật), `dark_ui_strip` (nền tối + con trỏ bay + thẻ UI sản phẩm), `pill_portal_burst` (đổi ảnh & Pill nhanh → Portal Zoom đồng tâm 5 lớp màu), `ribbon_wave_stack` (sóng ruy-băng → vòng cung mở chữ xếp tầng 9 dòng), `cursor_radius_toast` (2 con trỏ Figma kéo bo góc `px` sống động bật thẻ thông báo KPI kính mờ), và `complex_to_simple_outro` (3 con trỏ kéo đa giác 6 đỉnh rối thành hình chữ nhật gọn `Phức tạp → Đơn giản` rồi quét ruy-băng kết logo + domain CTA).
+3. **Renderer song song + 1 giọng đọc TTS & SFX (`worker/render/brand_ribbon.py`):**
+   - Tổng hợp 1 giọng đọc liên mạch qua `synthesize_continuous` (fallback per-scene), trộn BGM auto-duck (`sidechaincompress`, mặc định `kinetic-funk`) + chuỗi SFX khớp nhịp (`whip_whoosh`, `whoosh`, `pop`, `click`, `sub_drop`, `ripple_bloom`) và render song song qua `scene_renderer.py`.
+4. **Tích hợp Backend & Frontend Studio:**
+   - Đăng ký `brand-ribbon` vào `ffmpeg.py`, `schemas.py` (`BrandRibbonScriptRequest`) và `routes.py` (`POST /products/{product_id}/brand-ribbon-script`).
+   - Mở proxy `brand-ribbon-script` trong `AI-review-FE/src/app/api/p1/[...path]/route.ts`, thêm `brand-ribbon` vào `studio/model.ts`, `modular-config.ts` và bảng cấu hình + chọn bảng màu ruy-băng + sửa trực tiếp lời đọc từng cảnh trong `p1-local/flow.tsx`.
+5. **Bổ sung test (`tests/test_brand_ribbon.py`):** Kiểm tra phối màu tự động & preset, lưu lịch sử, kịch bản fallback đủ format/ngôn ngữ, SFX và **Playwright E2E render thật ra MP4 cho cả `16:9` và `9:16`**.
+
+#### Danh sách file đã tạo / chỉnh sửa
+- **Tạo mới (Backend):** `AI-review-BE/services/worker/src/worker/render/brand_ribbon_script_gen.py`, `AI-review-BE/services/worker/src/worker/render/brand_ribbon.py`, `AI-review-BE/services/worker/src/worker/render/assets/brand_ribbon_stage.html`, `AI-review-BE/services/worker/tests/test_brand_ribbon.py`.
+- **Chỉnh sửa (Backend):** `AI-review-BE/services/worker/src/worker/render/ffmpeg.py`, `AI-review-BE/services/worker/src/worker/api/schemas.py`, `AI-review-BE/services/worker/src/worker/api/routes.py`.
+- **Chỉnh sửa (Frontend):** `AI-review-FE/src/app/api/p1/[...path]/route.ts`, `AI-review-FE/src/features/studio/model.ts`, `AI-review-FE/src/features/p1-local/modular-config.ts`, `AI-review-FE/src/features/p1-local/flow.tsx`.
+- **Root:** `memory.md`.
+
+#### Kết quả kiểm tra
+- Backend `ruff check .`: **All checks passed** · `ruff format --check .`: **205 files already formatted** · `pyright`: **0 errors, 0 warnings**.
+- Backend `pytest` (`test_brand_ribbon.py`, `test_routes.py`): **43 passed (40.38s)** (gồm render E2E thật cả `16:9` & `9:16`).
+- Frontend `tsc --noEmit`: **0 lỗi** · `eslint`: **0 errors** · `pnpm test`: **41/41 passed**.
+
+### 2026-12-02 — Xây dựng hoàn chỉnh template mới `explainer-host` (Paper Explainer Host 2D · 9:16 & 16:9 · Nhân vật biến hóa độc nhất mỗi video)
+
+#### Đã làm
+1. **Bộ biến hóa nhân vật 2D SVG & AI Script Generator (`worker/render/explainer_script_gen.py`):**
+   - Tạo bộ sinh nhân vật 2D SVG tự động khác biệt mỗi video (`generate_character_profile`) với hệ lịch sử chống lặp cục bộ (`_explainer_host_history.json`) & lịch sử DB: tự động xoay vòng giới tính (`female` / `male` / `neutral`, hoặc khóa theo ý người dùng), 10 kiểu tóc (`curly_fluff`, `sleek_bob`, `high_ponytail`, `long_waves`, `space_buns`, `side_part`, `spiky_crop`, `buzz_fade`, `curtain_bangs`, `braid_side`), 6 kiểu kính, 6 phụ kiện đầu (`headphones`, `beanie`, `cap`, `earbuds`, `headband`, `none`), 5 trang phục halftone, 6 phụ kiện (`wrist_bands`, `lanyard`, `scarf`, `pin_badge`, `earrings`, `watch`), 4 tông da và 4 bảng màu nền giấy hạt.
+   - Xây dựng `generate_explainer_host_script()` hỗ trợ `short` (6 cảnh ~26s), `standard` (8 cảnh ~36s), `full` (9 cảnh ~45s), song ngữ `vi`/`en`, kèm fallback PKB sạch khi LLM không khả dụng.
+2. **Stage HTML/SVG tương tác (`worker/render/assets/explainer_host_stage.html`):**
+   - Hỗ trợ đầy đủ cả 2 bố cục: **`9:16` dọc** (nhân vật ở dưới, tiêu đề blur-in + từ khóa nhấn serif italic màu thương hiệu ở trên, thẻ UI nổi ở giữa) và **`16:9` ngang 2 cột** (nhân vật ở cột trái, tiêu đề & thẻ UI rộng ở cột phải).
+   - Xây dựng trọn bộ 9 micro-scene tương tác (`comment_pills`, `chaos_terminal`, `typing_prompt`, `checklist_preview`, `fan_deck`, `word_flip`, `chat_demo`, `platform_checks`, `cta_outro`) gài ảnh chụp UI sản phẩm thật.
+   - Đồng bộ khẩu hình 5 trạng thái theo năng lượng RMS 30fps, chớp mắt tự nhiên, nhún đầu nhẹ và nội suy tư thế tay mượt xuyên giữa các cảnh (`start_pose -> end_pose`).
+3. **Renderer song song + Audio/SFX (`worker/render/explainer_host.py`):**
+   - Tổng hợp giọng đọc liền mạch qua `synthesize_continuous` (fallback per-scene), trích RMS 30fps + `WordTiming`, sinh SFX đồng bộ từng thẻ (`pop`, `click`, `key_tick`, `whoosh`, `sub_drop`, `ripple_bloom`), trộn BGM auto-duck (`sidechaincompress`) và render song song qua `scene_renderer.py`.
+4. **Tích hợp Backend & Frontend Studio:**
+   - Đăng ký `explainer-host` trong `ffmpeg.py`, `runner/video.py` (truyền lịch sử nhân vật từ các job cũ), `schemas.py` (`ExplainerHostScriptRequest`), `routes.py` (`POST /products/{product_id}/explainer-host-script`).
+   - Mở proxy `explainer-host-script` trong `AI-review-FE/src/app/api/p1/[...path]/route.ts`, thêm `explainer-host` vào `studio/model.ts`, `modular-config.ts` và bảng cấu hình + chọn kiểu nhân vật + sửa trực tiếp tiêu đề/lời đọc từng cảnh trong `p1-local/flow.tsx`.
+5. **Bổ sung test (`tests/test_explainer_host.py`):** Kiểm tra xoay vòng nhân vật không lặp, khóa giới tính, lưu lịch sử, sinh kịch bản fallback đủ format/ngôn ngữ, RMS/SFX và **Playwright E2E render thật ra MP4 cho cả `9:16` và `16:9`**.
+
+#### Danh sách file đã tạo / chỉnh sửa
+- **Tạo mới (Backend):** `AI-review-BE/services/worker/src/worker/render/explainer_script_gen.py`, `AI-review-BE/services/worker/src/worker/render/explainer_host.py`, `AI-review-BE/services/worker/src/worker/render/assets/explainer_host_stage.html`, `AI-review-BE/services/worker/tests/test_explainer_host.py`.
+- **Chỉnh sửa (Backend):** `AI-review-BE/services/worker/src/worker/render/ffmpeg.py`, `AI-review-BE/services/worker/src/worker/runner/video.py`, `AI-review-BE/services/worker/src/worker/api/schemas.py`, `AI-review-BE/services/worker/src/worker/api/routes.py`.
+- **Chỉnh sửa (Frontend):** `AI-review-FE/src/app/api/p1/[...path]/route.ts`, `AI-review-FE/src/features/studio/model.ts`, `AI-review-FE/src/features/p1-local/modular-config.ts`, `AI-review-FE/src/features/p1-local/flow.tsx`.
+- **Root:** `memory.md`.
+
+#### Kết quả kiểm tra
+- Backend `ruff check .`: **All checks passed** · `ruff format --check .`: **All files formatted** · `pyright`: **0 errors, 0 warnings**.
+- Backend `pytest` (`test_explainer_host.py`, `test_routes.py`): **43 passed (38.65s)** (gồm render E2E thật cả `9:16` & `16:9`).
+- Frontend `tsc --noEmit`: **0 lỗi** · `eslint`: **0 errors** · `pnpm test`: **41/41 passed**.
 
 ### 2026-11-30 — Xây dựng hoàn chỉnh template mới `music-mv` (Music MV · Rap Review — ElevenLabs Music AI / Nhạc upload + Scribe Karaoke + Nhân vật 2D SVG)
 

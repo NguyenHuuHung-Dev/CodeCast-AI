@@ -167,6 +167,42 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
     usesSharedScript: false,
     usesSceneEditor: false,
   },
+  "explainer-host": {
+    usesGenericColors: false,
+    usesRatioPicker: true,
+    defaultRatio: "9:16",
+    usesTransition: false,
+    usesCaptionStyle: false,
+    usesTtsVoice: true,
+    audioModeToggle: true,
+    supportsLanguage: true,
+    defaultDuration: 36,
+    durationOptions: [
+      { seconds: 26, labelVi: "~26s · 6 cảnh", labelEn: "~26s · 6 scenes", formatLength: "short" },
+      { seconds: 36, labelVi: "~36s · 8 cảnh", labelEn: "~36s · 8 scenes", formatLength: "standard" },
+      { seconds: 45, labelVi: "~45s · 9 cảnh", labelEn: "~45s · 9 scenes", formatLength: "full" },
+    ],
+    usesSharedScript: false,
+    usesSceneEditor: false,
+  },
+  "brand-ribbon": {
+    usesGenericColors: false,
+    usesRatioPicker: true,
+    defaultRatio: "16:9",
+    usesTransition: false,
+    usesCaptionStyle: false,
+    usesTtsVoice: true,
+    audioModeToggle: true,
+    supportsLanguage: true,
+    defaultDuration: 36,
+    durationOptions: [
+      { seconds: 22, labelVi: "~22s · 5 cảnh gọn", labelEn: "~22s · 5 scenes", formatLength: "short" },
+      { seconds: 36, labelVi: "~36s · 8 cảnh chuẩn", labelEn: "~36s · 8 scenes", formatLength: "standard" },
+      { seconds: 45, labelVi: "~45s · 8 cảnh sâu", labelEn: "~45s · 8 scenes full", formatLength: "full" },
+    ],
+    usesSharedScript: false,
+    usesSceneEditor: false,
+  },
 };
 
 export function templateCapability(templateId: string): TemplateCapability {

@@ -139,6 +139,8 @@ const TEMPLATE_DEFAULT_COLORS: Record<string, { bg: string; accent: string; card
   "swiss-lab": { bg: "#111111", accent: "#E53E22", card: "#EAE8E1" },
   "modular-composer": { bg: "#F4F6FA", accent: "#16A85C", card: "#FFFFFF" },
   "music-mv": { bg: "#141722", accent: "#E85848", card: "#FFFFFF" },
+  "explainer-host": { bg: "#F9F7F2", accent: "#E85D2A", card: "#FFFFFF" },
+  "brand-ribbon": { bg: "#F5F4F2", accent: "#FF3008", card: "#4B0436" },
   "short-countdown": { bg: "#FACC15", accent: "#111827", card: "#FFFFFF" },
   "reels-aurora": { bg: "#160D35", accent: "#FF9A3D", card: "#30205F" },
   "reels-editorial": { bg: "#EFE9DF", accent: "#E6372F", card: "#FFFFFF" },
@@ -160,6 +162,8 @@ const TEMPLATE_DEFAULT_EFFECTS: Record<string, { transition: string; captionStyl
   "swiss-lab": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "minimal-tech", sfxPreset: "dramatic" },
   "modular-composer": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "upbeat-social", sfxPreset: "ui-minimal" },
   "music-mv": { transition: "none", captionStyle: "karaoke-pop", bgmPreset: "stomp-percussion", sfxPreset: "dramatic" },
+  "explainer-host": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "upbeat-social", sfxPreset: "ui-minimal" },
+  "brand-ribbon": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "kinetic-funk", sfxPreset: "dramatic" },
 };
 const DEFAULT_VIDEO_PREFS: VideoPreferences = {
   template: "offset-shadow",
@@ -185,6 +189,35 @@ const TEMPLATE_CATALOG = [
   { id: "swiss-lab", name: "Swiss Motion Lab", use: "Showreel kỹ thuật kiểu Thụy Sĩ 9:16: khung ngắm timecode, hạt 3D, băng chuyền thẻ 3D ảnh web, Bento KPI & nhịp 120 BPM", badge: "SWISS" },
   { id: "modular-composer", name: "Modular Composer", use: "Kho 14 scene xoay vòng chống trùng lặp (Text Punch, UI Showcase, Bento, Typing, Bar Chart, Overlay Clip WebM) + màu thương hiệu động & khóa nhịp TTS", badge: "MODULAR" },
   { id: "music-mv", name: "Music MV · Rap Review", use: "Bài hát rap/pop tự sáng tác bằng ElevenLabs Music (hoặc upload .mp3/.wav) + nhân vật 2D nhún nhịp, Karaoke từng từ & flashcard ảnh sản phẩm thật", badge: "MUSIC MV" },
+  { id: "explainer-host", name: "Explainer Host 2D", use: "Nhân vật Host 2D biến hóa độc nhất mỗi video (nam/nữ, tóc, kính, phụ kiện) + nền giấy hạt, chữ nhấn nghiêng & chuỗi thẻ UI nổi (9:16 & 16:9)", badge: "HOST 2D" },
+  { id: "brand-ribbon", name: "Brand Ribbon Anthem", use: "Phim thương hiệu ruy-băng đa sắc: tự đổi 6 bảng màu, họa tiết nền, khung thẻ, hướng quét & xoay 12 phân cảnh kinetic mỗi video (16:9 & 9:16)", badge: "RIBBON" },
+] as const;
+
+const BRAND_RIBBON_PALETTE_OPTIONS = [
+  { id: "auto", label: "Tự động đổi mỗi video (6 bảng màu + nền + khung)" },
+  { id: "doordash-plum", label: "Deep Plum · Tím rượu & Đỏ cam" },
+  { id: "studio-indigo", label: "Studio Indigo · Chàm sâu & Cyan" },
+  { id: "editorial-emerald", label: "Editorial Emerald · Xanh ngọc sâu" },
+  { id: "warm-burgundy", label: "Warm Burgundy · Đỏ đô ấm" },
+  { id: "cobalt-pop", label: "Cobalt Pop · Xanh dương rực & Vàng" },
+  { id: "terracotta-noir", label: "Terracotta Noir · Đen tuyền & Cam đất" },
+] as const;
+const BRAND_RIBBON_LEN_OPTIONS = [
+  { id: "short", label: "~22s · 5 cảnh gọn" },
+  { id: "standard", label: "~36s · 8 cảnh chuẩn" },
+  { id: "full", label: "~45s · 8 cảnh nhịp chậm" },
+] as const;
+
+const EXPLAINER_HOST_GENDER_OPTIONS = [
+  { id: "auto", label: "Tự động đổi mỗi video (Nam / Nữ / Trung tính)" },
+  { id: "female", label: "Host Nữ (xoay kiểu tóc, kính & phụ kiện)" },
+  { id: "male", label: "Host Nam (xoay kiểu tóc, kính & phụ kiện)" },
+  { id: "neutral", label: "Host Trung tính (xoay ngoại hình & phụ kiện)" },
+] as const;
+const EXPLAINER_HOST_LEN_OPTIONS = [
+  { id: "short", label: "~26s · 6 cảnh gọn" },
+  { id: "standard", label: "~36s · 8 cảnh chuẩn" },
+  { id: "full", label: "~45s · 9 cảnh đầy đủ" },
 ] as const;
 
 const MUSIC_MV_GENRE_OPTIONS = [
@@ -225,6 +258,50 @@ type MusicMvScriptDraft = {
   detected_brand_color?: string;
   sections: MusicMvSectionDraft[];
   recap_items: Array<{ label: string; detail: string }>;
+};
+
+type ExplainerHostSceneDraft = {
+  scene_id: string;
+  scene_type: string;
+  headline: string;
+  accent_word: string;
+  narration: string;
+  pose: string;
+  duration_s: number;
+  data: Json;
+};
+type ExplainerHostScriptDraft = {
+  template: string;
+  product_name: string;
+  domain: string;
+  language: string;
+  format_length: string;
+  aspect_ratio: string;
+  detected_brand_color?: string;
+  character?: Json;
+  character_label?: string;
+  summary: string;
+  scenes: ExplainerHostSceneDraft[];
+};
+
+type BrandRibbonSceneDraft = {
+  scene_id: string;
+  scene_type: string;
+  narration: string;
+  duration_s: number;
+  data: Json;
+};
+type BrandRibbonScriptDraft = {
+  template: string;
+  product_name: string;
+  domain: string;
+  language: string;
+  format_length: string;
+  aspect_ratio: string;
+  detected_brand_color?: string;
+  palette?: Json;
+  summary: string;
+  scenes: BrandRibbonSceneDraft[];
 };
 
 function buildSampleModularScriptJson(brandName: string, websiteUrl: string): string {
@@ -632,7 +709,6 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const autoRunStartedRef = useRef(false);
   const [session, setSession] = useState<Session>({});
   const sessionRef = useRef<Session>({});
-  const [savedSessions, setSavedSessions] = useState<Session[]>([]);
   const [url, setUrl] = useState("");
   const [ownerContext, setOwnerContext] = useState("");
   const [preferences, setPreferences] = useState("");
@@ -753,10 +829,26 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const [musicMvAudioDur, setMusicMvAudioDur] = useState<number | null>(null);
   const [musicMvAudioUploading, setMusicMvAudioUploading] = useState<boolean>(false);
   const [musicMvPreferAudioLyrics, setMusicMvPreferAudioLyrics] = useState<boolean>(false);
+  const [explainerHostGender, setExplainerHostGender] = useState<"auto" | "female" | "male" | "neutral">("auto");
+  const [explainerHostLength, setExplainerHostLength] = useState<"short" | "standard" | "full">("standard");
+  const [explainerHostLanguage, setExplainerHostLanguage] = useState<"vi" | "en">("vi");
+  const [explainerHostSeed, setExplainerHostSeed] = useState<number>(1);
+  const [explainerHostScript, setExplainerHostScript] = useState<ExplainerHostScriptDraft | null>(null);
+  const [explainerHostBrandColor, setExplainerHostBrandColor] = useState<string>("");
+  const [explainerHostLoading, setExplainerHostLoading] = useState<boolean>(false);
+  const [brandRibbonPalette, setBrandRibbonPalette] = useState<string>("auto");
+  const [brandRibbonLength, setBrandRibbonLength] = useState<"short" | "standard" | "full">("standard");
+  const [brandRibbonLanguage, setBrandRibbonLanguage] = useState<"vi" | "en">("vi");
+  const [brandRibbonSeed, setBrandRibbonSeed] = useState<number>(1);
+  const [brandRibbonScript, setBrandRibbonScript] = useState<BrandRibbonScriptDraft | null>(null);
+  const [brandRibbonBrandColor, setBrandRibbonBrandColor] = useState<string>("");
+  const [brandRibbonLoading, setBrandRibbonLoading] = useState<boolean>(false);
   const [videoJob, setVideoJob] = useState<Json | null>(null);
+  const [resumingProject, setResumingProject] = useState(false);
   const [stoppingRun, setStoppingRun] = useState(false);
   const activeRunAbortRef = useRef<AbortController | null>(null);
   const activeJobIdRef = useRef<string>("");
+  const viewEpochRef = useRef<number>(0);
 
   function beginAbortableRun(): AbortSignal {
     activeRunAbortRef.current?.abort();
@@ -845,12 +937,12 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     queueMicrotask(() => {
       try {
         const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as Session;
-        const history = JSON.parse(localStorage.getItem(SESSION_HISTORY_KEY) ?? "[]") as Session[];
-        const validHistory = Array.isArray(history) ? history.filter(item => Boolean(item.productId)) : [];
+        const history = readP1Sessions(localStorage);
         const sessions = saved.productId
-          ? [saved, ...validHistory.filter(item => item.productId !== saved.productId)]
-          : validHistory;
-        setSavedSessions(sessions);
+          ? (history.some(item => item.productId === saved.productId)
+            ? history.map(item => item.productId === saved.productId ? { ...item, ...saved } : item)
+            : [saved, ...history])
+          : history;
         if (sessions.length) localStorage.setItem(SESSION_HISTORY_KEY, JSON.stringify(sessions));
         window.dispatchEvent(new Event(P1_SESSIONS_EVENT));
         sessionRef.current = saved;
@@ -995,17 +1087,39 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const stageIndex = stages.findIndex(([key]) => key === stage);
   const assets = useMemo(() => list(record(crawlJob?.result_manifest).assets), [crawlJob]);
 
-  function save(patch: Partial<Session>) {
+  function save(patch: Partial<Session>, expectedEpoch?: number) {
+    if (expectedEpoch !== undefined && viewEpochRef.current !== expectedEpoch) return;
     const current = sessionRef.current;
     const next = { ...current, ...patch, ...(current.productId || patch.productId ? { savedAt: new Date().toISOString() } : {}) };
     sessionRef.current = next;
     setSession(next);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     if (next.productId) {
-      const history = [next, ...savedSessions.filter(item => item.productId !== next.productId)].slice(0, 50);
+      // Luôn đọc danh sách MỚI NHẤT từ localStorage để không bị closure cũ xóa mất dự án khác,
+      // và giữ nguyên vị trí trong sidebar nếu dự án đã tồn tại (tránh nhảy/nháy tên dự án).
+      const latestList = readP1Sessions(localStorage);
+      const existsIdx = latestList.findIndex(item => item.productId === next.productId);
+      const prevEntry = existsIdx >= 0 ? latestList[existsIdx] : undefined;
+      const mergedEntry: Session = {
+        ...prevEntry,
+        ...next,
+        projectName: next.projectName || prevEntry?.projectName,
+      };
+      const history = existsIdx >= 0
+        ? latestList.map((item, i) => i === existsIdx ? mergedEntry : item).slice(0, 50)
+        : [mergedEntry, ...latestList].slice(0, 50);
       localStorage.setItem(SESSION_HISTORY_KEY, JSON.stringify(history));
-      setSavedSessions(history);
-      window.dispatchEvent(new Event(P1_SESSIONS_EVENT));
+      const sidebarChanged =
+        existsIdx < 0 ||
+        prevEntry?.projectName !== mergedEntry.projectName ||
+        prevEntry?.url !== mergedEntry.url ||
+        prevEntry?.pkbVersion !== mergedEntry.pkbVersion ||
+        prevEntry?.scriptRevision !== mergedEntry.scriptRevision ||
+        prevEntry?.videoJobId !== mergedEntry.videoJobId ||
+        prevEntry?.videoCount !== mergedEntry.videoCount;
+      if (sidebarChanged) {
+        window.dispatchEvent(new Event(P1_SESSIONS_EVENT));
+      }
     }
     if ("projectName" in patch || "url" in patch || "productId" in patch) {
       window.dispatchEvent(new Event(P1_TITLE_EVENT));
@@ -1215,6 +1329,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     setAutoPhase("product");
     setAutoElapsedSec(0);
     setAutoSubmittedUrl(cleanUrl);
+    const runEpoch = viewEpochRef.current;
     const runSignal = beginAbortableRun();
     activeJobIdRef.current = "";
     setStage("crawl");
@@ -1292,6 +1407,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         // Chưa có lịch sử trên server thì chạy crawl mới bên dưới
       }
 
+      if (viewEpochRef.current !== runEpoch) return;
       if (!crawlJobId) {
         save({
           productId,
@@ -1307,7 +1423,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           scriptApproved: false,
           videoJobId: undefined,
           loginRequired: false,
-        });
+        }, runEpoch);
 
         // Automation luôn cào trực tiếp (Crawl4AI + tự động fallback Firecrawl nếu bị chặn/trắng),
         // KHÔNG tự ý nhảy sang màn hình đăng nhập thủ công.
@@ -1330,10 +1446,12 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           research_focus: researchFocus.trim() || null,
           research_urls: parseResearchUrls(researchUrlsText),
         });
+        if (viewEpochRef.current !== runEpoch) return;
         crawlJobId = text(createdCrawl.job_id);
         activeJobIdRef.current = crawlJobId;
-        save({ crawlJobId, loginRequired: false, enableResearch, researchFocus, researchUrlsText });
+        save({ crawlJobId, loginRequired: false, enableResearch, researchFocus, researchUrlsText }, runEpoch);
         const finishedCrawl = await waitForJob(crawlJobId, value => {
+          if (viewEpochRef.current !== runEpoch) return;
           setCrawlJob(value);
           setStatus(
             value.status === "running"
@@ -1343,6 +1461,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               : "Automation: Đang chờ runner local bắt đầu thu thập…",
           );
         }, runSignal);
+        if (viewEpochRef.current !== runEpoch) return;
         activeJobIdRef.current = "";
         setCrawlJob(finishedCrawl);
         const finishedResearch = record(record(finishedCrawl.result_manifest).research);
@@ -1355,7 +1474,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         if (!captured.length) {
           throw new Error("M1 chưa thu được ảnh sản phẩm hợp lệ; không thể dựng video.");
         }
-        save({ pkbVersion: version });
+        save({ pkbVersion: version }, runEpoch);
       } else {
         save({
           productId,
@@ -1367,13 +1486,15 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           pkbVersion: version,
           videoJobId: undefined,
           loginRequired: false,
-        });
+        }, runEpoch);
       }
 
+      if (viewEpochRef.current !== runEpoch) return;
       // 3. Tự động chuẩn hóa & duyệt PKB
       setAutoPhase("pkb");
       setStatus("Automation: Đang chuẩn hóa & duyệt hồ sơ sản phẩm (PKB)…");
       const currentPkb = await api<Json>(`products/${productId}/pkb/${version}`);
+      if (viewEpochRef.current !== runEpoch) return;
       setPkb(currentPkb);
       const pkbDataObj = record(currentPkb.data);
       const identity = record(pkbDataObj.identity);
@@ -1381,7 +1502,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       const verifiedDesc = factValue(identity.description);
       setName(pkbName);
       setDescription(verifiedDesc || suggestedProductDescription(pkbDataObj));
-      if (pkbName) save({ projectName: pkbName });
+      if (pkbName) save({ projectName: pkbName }, runEpoch);
 
       if (currentPkb.status === "draft") {
         await post(`products/${productId}/pkb/${version}/review`, { decision: "submit", note: null });
@@ -1392,6 +1513,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         throw new Error(`PKB đang ở trạng thái ${String(currentPkb.status)}.`);
       }
 
+      if (viewEpochRef.current !== runEpoch) return;
       // 4. Tạo kịch bản, tự động duyệt & gợi ý giao diện
       setAutoPhase("script");
       setStatus("Automation: AI đang viết kịch bản tiếng Việt từ dữ kiện sản phẩm…");
@@ -1423,10 +1545,12 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           ]) || "Tạo video giới thiệu sản phẩm trung thực, dễ hiểu.",
         },
       });
+      if (viewEpochRef.current !== runEpoch) return;
       const revision = Number(generated.revision);
-      save({ pkbVersion: version, scriptRevision: revision });
+      save({ pkbVersion: version, scriptRevision: revision }, runEpoch);
 
       const scriptVal = await api<Json>(`products/${productId}/scripts/${revision}`);
+      if (viewEpochRef.current !== runEpoch) return;
       setScript(scriptVal);
       const content = record(scriptVal.content);
       let drafts: SceneDraft[] = list(content.scenes).map((scene, index) => ({
@@ -1448,7 +1572,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       } else if (scriptVal.status !== "approved") {
         throw new Error(`Kịch bản đang ở trạng thái ${String(scriptVal.status)}.`);
       }
-      save({ scriptApproved: true });
+      if (viewEpochRef.current !== runEpoch) return;
+      save({ scriptApproved: true }, runEpoch);
 
       let finalBg = tplDefaults.bg;
       let finalAccent = tplDefaults.accent;
@@ -1469,6 +1594,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       let autoSwissPayload: Json | undefined;
       let autoComposerPayload: Json | undefined;
       let autoMusicMvPayload: Json | undefined;
+      let autoExplainerPayload: Json | undefined;
+      let autoBrandRibbonPayload: Json | undefined;
       let autoKineticTheme: KineticThemePresetId = kineticTheme;
       let autoModularPalette: ModularPalettePresetId = modularPalette;
       let autoModularTexture: ModularGridTexture = modularTexture;
@@ -1714,6 +1841,58 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         } catch {
           // Non-fatal: backend tự fallback từ PKB + xoay vòng cảnh
         }
+      } else if (tpl === "brand-ribbon") {
+        try {
+          setStatus("Automation: Đang biên đạo dải ruy-băng & kịch bản Brand Ribbon Anthem…");
+          const brFmt = resolvedFmtLen === "short" || resolvedFmtLen === "full" ? resolvedFmtLen : "standard";
+          const brLang = opts.targetScriptLanguage === "en" ? "en" : brandRibbonLanguage;
+          const res = await post<Json>(`products/${productId}/brand-ribbon-script`, {
+            pkb_version: version,
+            format_length: brFmt,
+            aspect_ratio: resolvedTargetRatio,
+            language: brLang,
+            palette_preset: brandRibbonPalette,
+            variation_seed: Math.max(1, (Date.now() % 991) + 1),
+            previous_summary: null,
+            crawl_job_id: crawlJobId,
+          });
+          if (Array.isArray(res.scenes) && res.scenes.length > 0) {
+            autoBrandRibbonPayload = res;
+            setBrandRibbonScript(res as unknown as BrandRibbonScriptDraft);
+          }
+          if (text(res.detected_brand_color)) {
+            autoBrandAccent = text(res.detected_brand_color);
+            setBrandRibbonBrandColor(autoBrandAccent);
+          }
+        } catch {
+          // Non-fatal: backend tự fallback từ PKB
+        }
+      } else if (tpl === "explainer-host") {
+        try {
+          setStatus("Automation: Đang tạo nhân vật Host 2D độc nhất & kịch bản Explainer Host…");
+          const ehFmt = resolvedFmtLen === "short" || resolvedFmtLen === "full" ? resolvedFmtLen : "standard";
+          const ehLang = opts.targetScriptLanguage === "en" ? "en" : explainerHostLanguage;
+          const res = await post<Json>(`products/${productId}/explainer-host-script`, {
+            pkb_version: version,
+            format_length: ehFmt,
+            aspect_ratio: resolvedTargetRatio,
+            language: ehLang,
+            host_gender: explainerHostGender,
+            variation_seed: Math.max(1, (Date.now() % 991) + 1),
+            previous_summary: null,
+            crawl_job_id: crawlJobId,
+          });
+          if (Array.isArray(res.scenes) && res.scenes.length > 0) {
+            autoExplainerPayload = res;
+            setExplainerHostScript(res as unknown as ExplainerHostScriptDraft);
+          }
+          if (text(res.detected_brand_color)) {
+            autoBrandAccent = text(res.detected_brand_color);
+            setExplainerHostBrandColor(autoBrandAccent);
+          }
+        } catch {
+          // Non-fatal: backend tự fallback từ PKB & tự xoay nhân vật
+        }
       } else if (tpl === "music-mv") {
         try {
           setStatus("Automation: Đang viết lời bài hát & storyboard Music MV từ dữ liệu sản phẩm…");
@@ -1820,7 +1999,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       if (tpl === "stomp-typo" && autoMedia3) setStompMediaIds(autoMedia3);
       if (tpl === "swiss-lab" && autoMedia4) setSwissMediaIds(autoMedia4);
 
-      const usesVoiceoverNow = cap.usesTtsVoice && ((tpl !== "kinetic-promo" && tpl !== "modular-composer") || resolvedAudioMode === "voiceover");
+      const usesVoiceoverNow = cap.usesTtsVoice && ((tpl !== "kinetic-promo" && tpl !== "modular-composer" && tpl !== "explainer-host" && tpl !== "brand-ribbon") || resolvedAudioMode === "voiceover");
       const createdVideo = await post<Json>(`products/${productId}/videos`, {
         pkb_version: version,
         script_revision: revision,
@@ -1851,6 +2030,22 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           swiss_script: autoSwissPayload,
           composer_script: autoComposerPayload,
           music_mv_script: autoMusicMvPayload,
+          explainer_script: autoExplainerPayload,
+          brand_ribbon_script: autoBrandRibbonPayload,
+          ...(tpl === "brand-ribbon" ? {
+            audio_mode: resolvedAudioMode,
+            format_length: resolvedFmtLen === "short" || resolvedFmtLen === "full" ? resolvedFmtLen : "standard",
+            language: opts.targetScriptLanguage === "en" ? "en" : brandRibbonLanguage,
+            palette_preset: brandRibbonPalette,
+            brand_accent: autoBrandAccent || undefined,
+          } : {}),
+          ...(tpl === "explainer-host" ? {
+            audio_mode: resolvedAudioMode,
+            format_length: resolvedFmtLen === "short" || resolvedFmtLen === "full" ? resolvedFmtLen : "standard",
+            language: opts.targetScriptLanguage === "en" ? "en" : explainerHostLanguage,
+            host_gender: explainerHostGender,
+            brand_accent: autoBrandAccent || undefined,
+          } : {}),
           ...(tpl === "music-mv" ? {
             music_source: musicMvSource,
             music_genre: musicMvGenre,
@@ -1916,9 +2111,11 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         },
       });
       const videoJobId = text(createdVideo.job_id);
+      if (viewEpochRef.current !== runEpoch) return;
       activeJobIdRef.current = videoJobId;
-      save({ videoJobId });
+      save({ videoJobId }, runEpoch);
       const finishedVideo = await waitForJob(videoJobId, value => {
+        if (viewEpochRef.current !== runEpoch) return;
         setVideoJob(value);
         setStatus(
           value.status === "running"
@@ -1928,28 +2125,34 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             : "Automation: Đang chờ runner local nhận tác vụ dựng video…",
         );
       }, runSignal);
+      if (viewEpochRef.current !== runEpoch) return;
       activeJobIdRef.current = "";
       setVideoJob(finishedVideo);
       const doneManifest = record(finishedVideo.result_manifest);
       const doneQa = record(doneManifest.qa);
       if (doneQa.passed) {
         const tplName = TEMPLATE_CATALOG.find(item => item.id === tpl)?.name ?? tpl;
-        setAutoCompletedVideos(prev => [
-          ...prev.filter(item => item.jobId !== videoJobId),
-          {
-            jobId: videoJobId,
-            templateName: tplName,
-            ratio: text(doneManifest.aspect_ratio, text(doneManifest.ratio, effectiveAutoRatio)),
-            resolution: text(doneManifest.resolution, opts.targetResolution),
-            duration: String(doneManifest.duration_s ?? opts.targetDuration),
-          },
-        ]);
+        setAutoCompletedVideos(prev => {
+          const nextList = [
+            ...prev.filter(item => item.jobId !== videoJobId),
+            {
+              jobId: videoJobId,
+              templateName: tplName,
+              ratio: text(doneManifest.aspect_ratio, text(doneManifest.ratio, effectiveAutoRatio)),
+              resolution: text(doneManifest.resolution, opts.targetResolution),
+              duration: String(doneManifest.duration_s ?? opts.targetDuration),
+            },
+          ];
+          save({ videoCount: nextList.length }, runEpoch);
+          return nextList;
+        });
       }
       setAutoPhase("done");
       setAutoRunning(false);
       setStage("done");
       setStatus("Automation hoàn tất! Video đã dựng xong và đã chạy QA.");
     } catch (cause) {
+      if (viewEpochRef.current !== runEpoch) return;
       setAutoRunning(false);
       if (cause instanceof RunCancelledError) {
         setError("");
@@ -1959,8 +2162,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         setStatus("Automation tạm dừng do lỗi. Bạn có thể chỉnh tiếp ở chế độ thủ công.");
       }
     } finally {
-      activeJobIdRef.current = "";
-      setBusy(false);
+      if (viewEpochRef.current === runEpoch) {
+        activeJobIdRef.current = "";
+        setBusy(false);
+      }
     }
   }
 
@@ -2102,7 +2307,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   }
 
   async function resume(target: Session = session) {
-    clearError(); setBusy(true);
+    const myEpoch = viewEpochRef.current;
+    const resumeSignal = beginAbortableRun();
+    clearError();
+    setResumingProject(true);
     try {
       if (target.loginRequired) {
         setStage("crawl");
@@ -2110,15 +2318,19 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         return;
       }
       let hydratedTarget: Session = target;
+      let histVideoJobs: Json[] = [];
+      let histCrawlJobs: Json[] = [];
+      let completedVideos: { jobId: string; templateName: string; ratio: string; resolution: string; duration: string }[] = [];
       if (target.productId) {
         try {
           const history = await api<Json>(`products/${target.productId}/history`);
+          if (viewEpochRef.current !== myEpoch) return;
           const histJobs = list(history.jobs);
           const histPkbs = list(history.pkb_versions);
           const histScripts = list(history.script_revisions);
-          const crawlJobs = histJobs.filter(j => text(j.job_type) === "crawl");
-          const videoJobs = histJobs.filter(j => text(j.job_type) === "video");
-          const completedVideos = videoJobs
+          histCrawlJobs = histJobs.filter(j => text(j.job_type) === "crawl");
+          histVideoJobs = histJobs.filter(j => text(j.job_type) === "video");
+          completedVideos = histVideoJobs
             .filter(j => text(j.status) === "completed" && Boolean(record(record(j.result_manifest).qa).passed))
             .reverse()
             .map(j => {
@@ -2134,8 +2346,12 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             })
             .filter(item => Boolean(item.jobId));
           setAutoCompletedVideos(completedVideos);
-          const latestCrawl = crawlJobs.find(j => text(j.status) === "completed") ?? crawlJobs[0];
-          const latestVideo = videoJobs[0];
+          const latestCrawl = histCrawlJobs.find(j => text(j.status) === "completed") ?? histCrawlJobs[0];
+          const activeVideo = histVideoJobs.find(j => {
+            const st = text(j.status);
+            return st === "queued" || st === "running";
+          });
+          const latestVideo = activeVideo ?? histVideoJobs.find(j => text(j.status) === "completed") ?? histVideoJobs[0];
           const latestPkb = histPkbs[0];
           const latestScript = histScripts[0];
           hydratedTarget = {
@@ -2144,24 +2360,61 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             pkbVersion: target.pkbVersion || (latestPkb ? Number(latestPkb.version) : undefined),
             scriptRevision: target.scriptRevision || (latestScript ? Number(latestScript.revision) : undefined),
             scriptApproved: target.scriptApproved ?? Boolean(latestScript && text(latestScript.status) === "approved"),
-            videoJobId: target.videoJobId || (completedVideos[completedVideos.length - 1]?.jobId ?? (latestVideo && text(latestVideo.status) !== "failed" ? text(latestVideo.id) : undefined)),
+            videoJobId:
+              (activeVideo ? text(activeVideo.id) : undefined)
+              || completedVideos[completedVideos.length - 1]?.jobId
+              || (latestVideo && text(latestVideo.status) !== "failed" ? text(latestVideo.id) : undefined),
+            videoCount: completedVideos.length,
           };
-          save(hydratedTarget);
+          save(hydratedTarget, myEpoch);
         } catch {
           // Tiếp tục resume theo target cục bộ nếu endpoint history chưa sẵn sàng
         }
       }
+      if (viewEpochRef.current !== myEpoch) return;
       if (hydratedTarget.crawlJobId) {
-        const sourceJob = await api<Json>(`jobs/${hydratedTarget.crawlJobId}`);
+        const cachedCrawl = histCrawlJobs.find(j => text(j.id) === hydratedTarget.crawlJobId);
+        const sourceJob = cachedCrawl ?? await api<Json>(`jobs/${hydratedTarget.crawlJobId}`);
+        if (viewEpochRef.current !== myEpoch) return;
         setCrawlJob(sourceJob);
       }
       if (hydratedTarget.videoJobId) {
-        if (hydratedTarget.scriptRevision && hydratedTarget.productId) await loadScript(hydratedTarget.productId, hydratedTarget.scriptRevision);
-        setStage("production"); setStatus("Đang kiểm tra tác vụ dựng video…");
-        const job = await waitForJob(hydratedTarget.videoJobId, setVideoJob);
-        setVideoJob(job); setStage("done"); setStatus("Video đã dựng xong và đã chạy QA.");
+        if (hydratedTarget.scriptRevision && hydratedTarget.productId) {
+          await loadScript(hydratedTarget.productId, hydratedTarget.scriptRevision);
+          if (viewEpochRef.current !== myEpoch) return;
+        }
+        const matchedVideo = histVideoJobs.find(j => text(j.id) === hydratedTarget.videoJobId)
+          ?? await api<Json>(`jobs/${hydratedTarget.videoJobId}`);
+        if (viewEpochRef.current !== myEpoch) return;
+        const vidStatus = text(matchedVideo.status);
+        if (vidStatus === "completed") {
+          setVideoJob(matchedVideo);
+          setStage("done");
+          setStatus("Video đã dựng xong và đã chạy QA.");
+        } else if (vidStatus === "queued" || vidStatus === "running") {
+          setVideoJob(matchedVideo);
+          setStage("production");
+          setStatus(vidStatus === "running" ? "Đang dựng video trên runner local…" : "Đang chờ runner local nhận tác vụ video…");
+          const job = await waitForJob(hydratedTarget.videoJobId, value => {
+            if (viewEpochRef.current !== myEpoch) return;
+            setVideoJob(value);
+          }, resumeSignal);
+          if (viewEpochRef.current !== myEpoch) return;
+          setVideoJob(job);
+          setStage("done");
+          setStatus("Video đã dựng xong và đã chạy QA.");
+        } else {
+          // Video cũ bị failed: hiển thị lại các video đã hoàn thành (nếu có) hoặc quay về production
+          save({ videoJobId: completedVideos[completedVideos.length - 1]?.jobId }, myEpoch);
+          setVideoJob(null);
+          setStage(completedVideos.length > 0 ? "done" : "production");
+          setStatus(completedVideos.length > 0 ? "Đã tải các video hoàn tất của dự án." : "Bạn có thể chọn cấu hình và dựng video mới.");
+        }
       } else if (hydratedTarget.scriptApproved) {
-        if (hydratedTarget.scriptRevision && hydratedTarget.productId) await loadScript(hydratedTarget.productId, hydratedTarget.scriptRevision);
+        if (hydratedTarget.scriptRevision && hydratedTarget.productId) {
+          await loadScript(hydratedTarget.productId, hydratedTarget.scriptRevision);
+          if (viewEpochRef.current !== myEpoch) return;
+        }
         setStage("production");
         setStatus("Kịch bản đã duyệt. Có thể tiếp tục chọn cấu hình dựng video.");
       } else if (hydratedTarget.scriptRevision && hydratedTarget.productId) {
@@ -2169,17 +2422,30 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       } else if (hydratedTarget.pkbVersion && hydratedTarget.productId) {
         await loadPkb(hydratedTarget.productId, hydratedTarget.pkbVersion);
       } else if (hydratedTarget.crawlJobId && hydratedTarget.productId) {
-        setStage("crawl"); setStatus("Đang tiếp tục theo dõi M1…");
-        const job = await waitForJob(hydratedTarget.crawlJobId, setCrawlJob);
-        const version = Number(job.pkb_version);
-        if (!Number.isInteger(version) || version < 1) throw new Error("M1 hoàn tất nhưng chưa tạo PKB.");
-        save({ pkbVersion: version });
-        await loadPkb(hydratedTarget.productId, version);
+        const cachedCrawl = histCrawlJobs.find(j => text(j.id) === hydratedTarget.crawlJobId);
+        const crawlStatus = text(cachedCrawl?.status);
+        if (crawlStatus === "queued" || crawlStatus === "running" || !cachedCrawl) {
+          setStage("crawl");
+          setStatus("Đang tiếp tục theo dõi M1…");
+          const job = await waitForJob(hydratedTarget.crawlJobId, value => {
+            if (viewEpochRef.current !== myEpoch) return;
+            setCrawlJob(value);
+          }, resumeSignal);
+          if (viewEpochRef.current !== myEpoch) return;
+          const version = Number(job.pkb_version);
+          if (!Number.isInteger(version) || version < 1) throw new Error("M1 hoàn tất nhưng chưa tạo PKB.");
+          save({ pkbVersion: version }, myEpoch);
+          await loadPkb(hydratedTarget.productId, version);
+        } else {
+          setStage("crawl");
+          setStatus("M1 chưa hoàn tất. Bạn có thể thu thập lại.");
+        }
       }
     } catch (cause) {
+      if (viewEpochRef.current !== myEpoch || cause instanceof RunCancelledError) return;
       setError(message(cause));
       if (target.videoJobId) {
-        save({ videoJobId: undefined });
+        save({ videoJobId: undefined }, myEpoch);
         setVideoJob(null); setStage("production");
         setStatus("Video job đã dừng. Bạn có thể dựng lại mà không làm lại PKB/kịch bản.");
       } else {
@@ -2187,7 +2453,11 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         setStatus("M1 chưa hoàn tất. Có thể tải lại trạng thái sau khi xử lý lỗi truy cập.");
       }
     }
-    finally { setBusy(false); }
+    finally {
+      if (viewEpochRef.current === myEpoch) {
+        setResumingProject(false);
+      }
+    }
   }
 
   async function start(event: FormEvent) {
@@ -2648,6 +2918,91 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     });
   }
 
+  async function generateBrandRibbonAiScript(opts?: {
+    palette?: string;
+    length?: "short" | "standard" | "full";
+    language?: "vi" | "en";
+    nextVariation?: boolean;
+  }) {
+    if (!session.productId || !session.pkbVersion) return;
+    const palette = opts?.palette ?? brandRibbonPalette;
+    const length = opts?.length ?? brandRibbonLength;
+    const language = opts?.language ?? brandRibbonLanguage;
+    const nextSeed = opts?.nextVariation ? brandRibbonSeed + 1 : brandRibbonSeed;
+    setBrandRibbonPalette(palette);
+    setBrandRibbonLength(length);
+    setBrandRibbonLanguage(language);
+    setBrandRibbonSeed(nextSeed);
+    setBrandRibbonLoading(true);
+    clearError();
+    try {
+      const res = await post<Json>(`products/${session.productId}/brand-ribbon-script`, {
+        pkb_version: session.pkbVersion,
+        format_length: length,
+        aspect_ratio: ratio === "9:16" ? "9:16" : "16:9",
+        language,
+        palette_preset: palette,
+        variation_seed: nextSeed,
+        previous_summary: opts?.nextVariation && brandRibbonScript?.summary ? brandRibbonScript.summary : null,
+        crawl_job_id: session.crawlJobId ?? null,
+      });
+      if (Array.isArray(res.scenes) && res.scenes.length > 0) {
+        setBrandRibbonScript(res as unknown as BrandRibbonScriptDraft);
+      }
+      if (text(res.detected_brand_color)) {
+        setBrandRibbonBrandColor(text(res.detected_brand_color));
+      }
+      setStatus(`Đã tạo kịch bản Brand Ribbon Anthem #${nextSeed} từ PKB.`);
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setBrandRibbonLoading(false);
+    }
+  }
+
+  async function generateExplainerHostAiScript(opts?: {
+    gender?: "auto" | "female" | "male" | "neutral";
+    length?: "short" | "standard" | "full";
+    language?: "vi" | "en";
+    nextVariation?: boolean;
+  }) {
+    if (!session.productId || !session.pkbVersion) return;
+    const gender = opts?.gender ?? explainerHostGender;
+    const length = opts?.length ?? explainerHostLength;
+    const language = opts?.language ?? explainerHostLanguage;
+    const nextSeed = opts?.nextVariation ? explainerHostSeed + 1 : explainerHostSeed;
+    setExplainerHostGender(gender);
+    setExplainerHostLength(length);
+    setExplainerHostLanguage(language);
+    setExplainerHostSeed(nextSeed);
+    setExplainerHostLoading(true);
+    clearError();
+    try {
+      const res = await post<Json>(`products/${session.productId}/explainer-host-script`, {
+        pkb_version: session.pkbVersion,
+        format_length: length,
+        aspect_ratio: ratio === "16:9" ? "16:9" : "9:16",
+        language,
+        host_gender: gender,
+        variation_seed: nextSeed,
+        previous_summary: opts?.nextVariation && explainerHostScript?.summary ? explainerHostScript.summary : null,
+        crawl_job_id: session.crawlJobId ?? null,
+      });
+      if (Array.isArray(res.scenes) && res.scenes.length > 0) {
+        setExplainerHostScript(res as unknown as ExplainerHostScriptDraft);
+      }
+      if (text(res.detected_brand_color)) {
+        setExplainerHostBrandColor(text(res.detected_brand_color));
+      }
+      const charLabel = text(res.character_label);
+      setStatus(`Đã tạo kịch bản Explainer Host #${nextSeed}${charLabel ? ` (${charLabel})` : ""}.`);
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setExplainerHostLoading(false);
+    }
+  }
+
   async function generateMusicMvAiScript(opts?: {
     genre?: string;
     customPrompt?: string;
@@ -2767,6 +3122,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     const manualTplLabel = TEMPLATE_CATALOG.find(item => item.id === template)?.name ?? template;
     clearError();
     if (!chargeTokens(manualCost, `Tạo video thủ công · ${manualTplLabel} (${manualDuration}s · ${resolution})`)) return;
+    const renderEpoch = viewEpochRef.current;
+    const renderSignal = beginAbortableRun();
     setBusy(true); setStage("production");
     try {
       const assetPaths = Object.fromEntries(assets.filter(asset => text(asset.asset_id) && text(asset.path)).map(asset => [text(asset.asset_id), text(asset.path)]));
@@ -2814,7 +3171,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           caption_style: cap.usesCaptionStyle ? captionStyle : "clean-minimal",
           aspect_ratio: effectiveRatio,
           resolution,
-          tts_voice: cap.usesTtsVoice && ((template !== "kinetic-promo" && template !== "modular-composer") || kineticAudioMode === "voiceover") && voice && voice !== "auto" ? voice : undefined,
+          tts_voice: cap.usesTtsVoice && ((template !== "kinetic-promo" && template !== "modular-composer" && template !== "explainer-host" && template !== "brand-ribbon") || kineticAudioMode === "voiceover") && voice && voice !== "auto" ? voice : undefined,
           sfx_preset: sfxPreset || (template === "modular-saas" ? "ui-minimal" : (template === "kinetic-promo" || template === "stomp-typo" || template === "swiss-lab") ? "dramatic" : "subtle"),
           bgm_preset: bgmPreset || "none",
           use_elevenlabs_audio: (template === "modular-saas" || template === "stomp-typo" || template === "swiss-lab" || (template === "kinetic-promo" && kineticAudioMode === "music-sfx")) ? true : undefined,
@@ -2831,6 +3188,22 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           stomp_script: stompPayload,
           swiss_script: swissPayload,
           music_mv_script: template === "music-mv" && musicMvScript ? musicMvScript : undefined,
+          explainer_script: template === "explainer-host" && explainerHostScript ? explainerHostScript : undefined,
+          brand_ribbon_script: template === "brand-ribbon" && brandRibbonScript ? brandRibbonScript : undefined,
+          ...(template === "brand-ribbon" ? {
+            audio_mode: kineticAudioMode,
+            format_length: brandRibbonLength,
+            language: brandRibbonLanguage,
+            palette_preset: brandRibbonPalette,
+            brand_accent: brandRibbonBrandColor || detectedColors[0] || undefined,
+          } : {}),
+          ...(template === "explainer-host" ? {
+            audio_mode: kineticAudioMode,
+            format_length: explainerHostLength,
+            language: explainerHostLanguage,
+            host_gender: explainerHostGender,
+            brand_accent: explainerHostBrandColor || detectedColors[0] || undefined,
+          } : {}),
           ...(template === "music-mv" ? {
             music_source: musicMvSource,
             music_genre: musicMvGenre,
@@ -2895,24 +3268,47 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         },
       });
       const videoJobId = text(created.job_id);
-      save({ videoJobId }); setStatus("Đã xếp hàng dựng. Runner dùng TTS + FFmpeg, tối đa 2 luồng CPU mỗi cảnh…");
+      if (viewEpochRef.current !== renderEpoch) return;
+      activeJobIdRef.current = videoJobId;
+      save({ videoJobId }, renderEpoch);
+      setStatus("Đã xếp hàng dựng. Runner dùng TTS + FFmpeg, tối đa 2 luồng CPU mỗi cảnh…");
       const job = await waitForJob(videoJobId, value => {
+        if (viewEpochRef.current !== renderEpoch) return;
         setVideoJob(value);
         setStatus(value.status === "running" ? "Đang tạo giọng, dựng từng cảnh và chạy ffprobe QA…" : "Đang chờ runner local nhận tác vụ video…");
-      });
+      }, renderSignal);
+      if (viewEpochRef.current !== renderEpoch) return;
+      activeJobIdRef.current = "";
       setVideoJob(job); setStage("done"); setStatus("Video đã dựng xong và đã chạy QA.");
-    } catch (cause) { setError(message(cause)); }
-    finally { setBusy(false); }
+    } catch (cause) {
+      if (viewEpochRef.current !== renderEpoch || cause instanceof RunCancelledError) return;
+      setError(message(cause));
+    }
+    finally {
+      if (viewEpochRef.current === renderEpoch) {
+        activeJobIdRef.current = "";
+        setBusy(false);
+      }
+    }
   }
 
   function openSavedProject(target: Session) {
+    viewEpochRef.current += 1;
+    // Tách polling của dự án cũ (KHÔNG hủy job đang dựng ở backend) để dự án mới không bị dính trạng thái đang tạo video
+    activeRunAbortRef.current?.abort();
+    activeRunAbortRef.current = null;
+    activeJobIdRef.current = "";
     localStorage.removeItem(P1_PENDING_OPEN_KEY);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(target));
     sessionRef.current = target;
     designSuggestedForRef.current = "";
     setAutoRunning(false);
+    setBusy(false);
+    setError("");
+    setStatus("");
+    setAutoSubmittedUrl(target.url ?? "");
+    setAutoCompletedVideos([]);
     setSession(target);
-    window.dispatchEvent(new Event(P1_SESSIONS_EVENT));
     window.dispatchEvent(new Event(P1_TITLE_EVENT));
     setUrl(target.url ?? ""); setOwnerContext(target.ownerContext ?? ""); setPreferences(target.preferences ?? "");
     setAudience(target.audience ?? ""); setVideoGoal(target.videoGoal ?? "brand");
@@ -3095,9 +3491,9 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       crawlJob?.status === "queued" || crawlJob?.status === "running" ||
       videoJob?.status === "queued" || videoJob?.status === "running";
     const showCompletedVideo = !autoRunning && stage === "done" && Boolean(videoJob) && Boolean(qa.passed) && Boolean(session.videoJobId);
-    const showAutoError = !autoRunning && (Boolean(error) || (stage === "done" && Boolean(videoJob) && !qa.passed));
-    const showGeneratingFrame = autoRunning || busy || hasActiveBackendJob;
-    const showAutoPaused = !showGeneratingFrame && !showCompletedVideo && !showAutoError && autoCompletedVideos.length === 0;
+    const showAutoError = !autoRunning && !resumingProject && (Boolean(error) || (stage === "done" && Boolean(videoJob) && !qa.passed));
+    const showGeneratingFrame = autoRunning || hasActiveBackendJob;
+    const showAutoPaused = !resumingProject && !showGeneratingFrame && !showCompletedVideo && !showAutoError && autoCompletedVideos.length === 0;
     const isActiveTileVertical = effectiveAutoUiRatio === "9:16";
 
     const galleryVideos = (() => {
@@ -5043,6 +5439,304 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                     </p>
                   )}
                 </details>
+              </div>
+            </>
+          ) : template === "brand-ribbon" ? (
+            <>
+              <div className="local-p1-control-block local-p1-kinetic-box">
+                <div className="local-p1-palette-head">
+                  <div>
+                    <h3 className="local-p1-section-title">2. Brand Ribbon Anthem (Ruy-băng đa sắc · 16:9 &amp; 9:16)</h3>
+                    <p className="local-p1-help">
+                      Phim thương hiệu nhịp nhanh với <strong>dải ruy-băng đa sắc uốn cong</strong>, con trỏ Figma kéo bo góc &amp; đa giác (<em>Phức tạp → Đơn giản</em>), thẻ UI trên nền tối, Pill Portal Zoom và <strong>1 giọng đọc TTS liền mạch</strong>.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="secondary-button local-p1-icon-btn"
+                    disabled={busy || brandRibbonLoading}
+                    onClick={() => void generateBrandRibbonAiScript({ nextVariation: Boolean(brandRibbonScript) })}
+                  >
+                    <Sparkles size={13.5} strokeWidth={2} aria-hidden="true" />
+                    {brandRibbonLoading
+                      ? "Đang biên đạo kịch bản…"
+                      : brandRibbonScript
+                        ? `Đổi kịch bản & màu (#${brandRibbonSeed + 1})`
+                        : "AI viết kịch bản Anthem"}
+                  </button>
+                </div>
+
+                <div className="local-p1-config">
+                  <label className="wide">
+                    Bảng phối màu ruy-băng
+                    <select value={brandRibbonPalette} onChange={event => setBrandRibbonPalette(event.target.value)}>
+                      {BRAND_RIBBON_PALETTE_OPTIONS.map(item => (
+                        <option key={item.id} value={item.id}>{item.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Thời lượng &amp; nhịp cảnh
+                    <select
+                      value={brandRibbonLength}
+                      onChange={event => {
+                        const v = event.target.value;
+                        setBrandRibbonLength(v === "short" || v === "full" ? v : "standard");
+                      }}
+                    >
+                      {BRAND_RIBBON_LEN_OPTIONS.map(item => (
+                        <option key={item.id} value={item.id}>{item.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Ngôn ngữ kịch bản
+                    <select
+                      value={brandRibbonLanguage}
+                      onChange={event => setBrandRibbonLanguage(event.target.value === "en" ? "en" : "vi")}
+                    >
+                      <option value="vi">Tiếng Việt</option>
+                      <option value="en">English</option>
+                    </select>
+                  </label>
+                  <label>
+                    Tỷ lệ khung hình
+                    <select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}>
+                      <option>16:9</option>
+                      <option>9:16</option>
+                    </select>
+                  </label>
+                  <label>
+                    Độ phân giải
+                    <select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}>
+                      <option>720p</option>
+                      <option>1080p</option>
+                    </select>
+                  </label>
+                  <label>
+                    Chế độ âm thanh
+                    <select
+                      value={kineticAudioMode}
+                      onChange={event => setKineticAudioMode(event.target.value === "music-sfx" ? "music-sfx" : "voiceover")}
+                    >
+                      <option value="voiceover">1 Giọng đọc TTS + Nhạc nền tự giảm âm</option>
+                      <option value="music-sfx">Chỉ nhạc nền + SFX</option>
+                    </select>
+                  </label>
+                  {kineticAudioMode === "voiceover" && (
+                    <label>
+                      Giọng đọc
+                      <select value={voice} onChange={event => changeVideoPreference({ voice: event.target.value })}>
+                        {videoVoices.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  <label>
+                    Âm thanh SFX
+                    <select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>
+                      {sfxPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                    </select>
+                  </label>
+                  <label className="wide">
+                    Nhạc nền (BGM)
+                    <select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>
+                      {bgmPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                    </select>
+                  </label>
+                </div>
+
+                {brandRibbonScript && brandRibbonScript.scenes.length > 0 && (
+                  <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
+                    <span className="local-p1-help">
+                      <strong>Kịch bản {brandRibbonScript.scenes.length} phân cảnh</strong> — chỉnh trực tiếp lời đọc từng cảnh:
+                    </span>
+                    {brandRibbonScript.scenes.map((sc, idx) => (
+                      <label key={sc.scene_id} style={{ display: "grid", gap: 4 }}>
+                        <span className="local-p1-help">
+                          <strong>#{idx + 1} · {sc.scene_type}</strong> (~{sc.duration_s}s)
+                        </span>
+                        <textarea
+                          rows={2}
+                          value={sc.narration}
+                          onChange={event => {
+                            const val = event.target.value;
+                            setBrandRibbonScript(prev => {
+                              if (!prev) return prev;
+                              return {
+                                ...prev,
+                                scenes: prev.scenes.map((item, i) => i === idx ? { ...item, narration: val } : item),
+                              };
+                            });
+                          }}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : template === "explainer-host" ? (
+            <>
+              <div className="local-p1-control-block local-p1-kinetic-box">
+                <div className="local-p1-palette-head">
+                  <div>
+                    <h3 className="local-p1-section-title">2. Explainer Host 2D (Paper Presenter · 9:16 &amp; 16:9)</h3>
+                    <p className="local-p1-help">
+                      Nhân vật Host 2D tự động biến hóa <strong>khác biệt mỗi lần tạo video</strong> (giới tính nam/nữ/trung tính, 10 kiểu tóc, kính, tai nghe/mũ, trang phục &amp; phụ kiện), nhép miệng chuẩn 30fps theo giọng đọc TTS và trình diễn 9 dạng thẻ UI tương tác kèm ảnh sản phẩm thật.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="secondary-button local-p1-icon-btn"
+                    disabled={busy || explainerHostLoading}
+                    onClick={() => void generateExplainerHostAiScript({ nextVariation: Boolean(explainerHostScript) })}
+                  >
+                    <Sparkles size={13.5} strokeWidth={2} aria-hidden="true" />
+                    {explainerHostLoading
+                      ? "Đang tạo Host & kịch bản…"
+                      : explainerHostScript
+                        ? `Đổi nhân vật & kịch bản (#${explainerHostSeed + 1})`
+                        : "AI viết kịch bản & chọn Host"}
+                  </button>
+                </div>
+
+                {explainerHostScript?.character_label && (
+                  <p className="local-p1-help" style={{ marginTop: 4 }}>
+                    <strong>Nhân vật hiện tại:</strong> {explainerHostScript.character_label}
+                  </p>
+                )}
+
+                <div className="local-p1-config">
+                  <label className="wide">
+                    Kiểu nhân vật Host 2D
+                    <select
+                      value={explainerHostGender}
+                      onChange={event => {
+                        const v = event.target.value;
+                        setExplainerHostGender(
+                          v === "female" || v === "male" || v === "neutral" ? v : "auto"
+                        );
+                      }}
+                    >
+                      {EXPLAINER_HOST_GENDER_OPTIONS.map(item => (
+                        <option key={item.id} value={item.id}>{item.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Thời lượng &amp; số cảnh
+                    <select
+                      value={explainerHostLength}
+                      onChange={event => {
+                        const v = event.target.value;
+                        setExplainerHostLength(v === "short" || v === "full" ? v : "standard");
+                      }}
+                    >
+                      {EXPLAINER_HOST_LEN_OPTIONS.map(item => (
+                        <option key={item.id} value={item.id}>{item.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Ngôn ngữ kịch bản
+                    <select
+                      value={explainerHostLanguage}
+                      onChange={event => setExplainerHostLanguage(event.target.value === "en" ? "en" : "vi")}
+                    >
+                      <option value="vi">Tiếng Việt</option>
+                      <option value="en">English</option>
+                    </select>
+                  </label>
+                  <label>
+                    Tỷ lệ khung hình
+                    <select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}>
+                      <option>9:16</option>
+                      <option>16:9</option>
+                    </select>
+                  </label>
+                  <label>
+                    Độ phân giải
+                    <select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}>
+                      <option>720p</option>
+                      <option>1080p</option>
+                    </select>
+                  </label>
+                  <label>
+                    Chế độ âm thanh
+                    <select
+                      value={kineticAudioMode}
+                      onChange={event => setKineticAudioMode(event.target.value === "music-sfx" ? "music-sfx" : "voiceover")}
+                    >
+                      <option value="voiceover">Giọng đọc TTS + Nhạc nền tự giảm âm</option>
+                      <option value="music-sfx">Chỉ nhạc nền + SFX</option>
+                    </select>
+                  </label>
+                  {kineticAudioMode === "voiceover" && (
+                    <label>
+                      Giọng đọc
+                      <select value={voice} onChange={event => changeVideoPreference({ voice: event.target.value })}>
+                        {videoVoices.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  <label>
+                    Âm thanh SFX
+                    <select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>
+                      {sfxPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                    </select>
+                  </label>
+                  <label className="wide">
+                    Nhạc nền (BGM)
+                    <select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>
+                      {bgmPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                    </select>
+                  </label>
+                </div>
+
+                {explainerHostScript && explainerHostScript.scenes.length > 0 && (
+                  <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
+                    <span className="local-p1-help">
+                      <strong>Kịch bản {explainerHostScript.scenes.length} phân cảnh</strong> — chỉnh trực tiếp tiêu đề &amp; lời đọc:
+                    </span>
+                    {explainerHostScript.scenes.map((sc, idx) => (
+                      <div key={sc.scene_id} style={{ display: "grid", gap: 6, padding: "10px 12px", borderRadius: 10, border: "1px solid var(--border)" }}>
+                        <span className="local-p1-help">
+                          <strong>#{idx + 1} · {sc.scene_type}</strong> (tư thế <code>{sc.pose}</code>)
+                        </span>
+                        <input
+                          type="text"
+                          value={sc.headline}
+                          onChange={event => {
+                            const val = event.target.value;
+                            setExplainerHostScript(prev => {
+                              if (!prev) return prev;
+                              return {
+                                ...prev,
+                                scenes: prev.scenes.map((item, i) => i === idx ? { ...item, headline: val } : item),
+                              };
+                            });
+                          }}
+                          placeholder="Tiêu đề hiển thị"
+                        />
+                        <textarea
+                          rows={2}
+                          value={sc.narration}
+                          onChange={event => {
+                            const val = event.target.value;
+                            setExplainerHostScript(prev => {
+                              if (!prev) return prev;
+                              return {
+                                ...prev,
+                                scenes: prev.scenes.map((item, i) => i === idx ? { ...item, narration: val } : item),
+                              };
+                            });
+                          }}
+                          placeholder="Lời đọc TTS"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </>
           ) : template === "music-mv" ? (

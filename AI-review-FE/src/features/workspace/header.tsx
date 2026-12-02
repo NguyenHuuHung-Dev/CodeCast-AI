@@ -65,9 +65,15 @@ export function Header() {
   }, []);
   useEffect(() => {
     let alive = true;
+    let fetchSeq = 0;
+    let lastListSig = "";
     const syncState = (list: P1Session[]) => {
       if (!alive) return;
-      setP1Projects(list);
+      const sig = list.map(i => `${i.productId}|${i.projectName ?? ""}|${i.url ?? ""}|${i.videoCount ?? ""}|${i.videoJobId ?? ""}|${i.scriptRevision ?? ""}|${i.pkbVersion ?? ""}`).join(";;");
+      if (sig !== lastListSig) {
+        lastListSig = sig;
+        setP1Projects(list);
+      }
       let currentSession: P1Session | null = null;
       try {
         currentSession = JSON.parse(localStorage.getItem(P1_SESSION_KEY) ?? "null") as P1Session | null;
@@ -86,33 +92,56 @@ export function Header() {
       }
       setActiveP1Title(nextTitle);
     };
-    const refreshP1Projects = () => {
-      const cached = readP1Sessions(localStorage);
-      syncState(cached);
+    const syncFromCacheOnly = () => {
+      syncState(readP1Sessions(localStorage));
+    };
+    const refreshFromServer = () => {
+      const seq = ++fetchSeq;
       void fetchP1ProjectsFromServer().then(remote => {
-        if (!alive || !remote) return;
-        // Ưu tiên dữ liệu thật từ Supabase/BE (kèm giữ metadata cục bộ bổ sung nếu cùng productId)
-        const cachedById = new Map(cached.map(item => [item.productId, item]));
-        const merged = remote.map(item => ({ ...cachedById.get(item.productId), ...item }));
+        if (!alive || seq !== fetchSeq || !remote) return;
+        // Đọc cache MỚI NHẤT tại thời điểm server trả về để không làm mất dự án mới tạo cục bộ
+        const latestCached = readP1Sessions(localStorage);
+        const cachedById = new Map(latestCached.map(item => [item.productId, item]));
+        const remoteIds = new Set(remote.map(item => item.productId));
+        const localOnly = latestCached.filter(item => item.productId && !remoteIds.has(item.productId));
+        const merged = [
+          ...localOnly,
+          ...remote.map(item => {
+            const c = cachedById.get(item.productId);
+            return {
+              ...c,
+              ...item,
+              projectName: item.projectName || c?.projectName,
+            };
+          }),
+        ].slice(0, 50);
         try {
           localStorage.setItem(P1_SESSION_HISTORY_KEY, JSON.stringify(merged));
         } catch { /* ignore storage quota */ }
         syncState(merged);
       });
     };
-    refreshP1Projects();
-    window.addEventListener(P1_SESSIONS_EVENT, refreshP1Projects);
-    window.addEventListener(P1_TITLE_EVENT, refreshP1Projects);
-    window.addEventListener("reviewlab:p1-new", refreshP1Projects);
-    window.addEventListener(P1_OPEN_EVENT, refreshP1Projects);
-    window.addEventListener("storage", refreshP1Projects);
+    syncFromCacheOnly();
+    refreshFromServer();
+    const handleSessionsChanged = () => {
+      syncFromCacheOnly();
+    };
+    const handleNewOrStorage = () => {
+      syncFromCacheOnly();
+      refreshFromServer();
+    };
+    window.addEventListener(P1_SESSIONS_EVENT, handleSessionsChanged);
+    window.addEventListener(P1_TITLE_EVENT, syncFromCacheOnly);
+    window.addEventListener(P1_OPEN_EVENT, syncFromCacheOnly);
+    window.addEventListener("reviewlab:p1-new", handleNewOrStorage);
+    window.addEventListener("storage", handleNewOrStorage);
     return () => {
       alive = false;
-      window.removeEventListener(P1_SESSIONS_EVENT, refreshP1Projects);
-      window.removeEventListener(P1_TITLE_EVENT, refreshP1Projects);
-      window.removeEventListener("reviewlab:p1-new", refreshP1Projects);
-      window.removeEventListener(P1_OPEN_EVENT, refreshP1Projects);
-      window.removeEventListener("storage", refreshP1Projects);
+      window.removeEventListener(P1_SESSIONS_EVENT, handleSessionsChanged);
+      window.removeEventListener(P1_TITLE_EVENT, syncFromCacheOnly);
+      window.removeEventListener(P1_OPEN_EVENT, syncFromCacheOnly);
+      window.removeEventListener("reviewlab:p1-new", handleNewOrStorage);
+      window.removeEventListener("storage", handleNewOrStorage);
     };
   }, [account?.id]);
   const navigation = [

@@ -18,8 +18,9 @@ export function LocalP1Entry() {
     queueMicrotask(() => {
       if (!alive) return;
       try {
+        const pending = localStorage.getItem(P1_PENDING_OPEN_KEY);
         const active = localStorage.getItem(P1_SESSION_KEY);
-        setFlow(Boolean(active && JSON.parse(active)?.productId));
+        setFlow(Boolean(pending || (active && JSON.parse(active)?.productId)));
       } catch {
         setFlow(false);
       }

@@ -2,7 +2,17 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { getSupabase } from "@/lib/supabase/client";
+import { P1_INTAKE_KEY, P1_PENDING_OPEN_KEY, P1_SESSION_KEY } from "@/features/p1-local/sessions";
 import { accountFromUser, normalizeEmail, validateRegistration, type Account } from "./model";
+
+function clearActiveP1Workspace() {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(P1_SESSION_KEY);
+    window.localStorage.removeItem(P1_PENDING_OPEN_KEY);
+    window.localStorage.removeItem(P1_INTAKE_KEY);
+  } catch { /* ignore storage errors */ }
+}
 
 type Auth = {
   account: Account | null; ready: boolean; error: boolean;
@@ -71,6 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   async function signIn(email: string, password: string) {
     const { data, error: failure } = await client().auth.signInWithPassword({ email: normalizeEmail(email), password });
     if (failure || !data.user) throw new Error(failure?.code === "invalid_credentials" || failure?.status === 400 ? "credentials" : "network");
+    clearActiveP1Workspace();
     const next = accountFromUser(data.user);
     setAccount(next);
     return next;
@@ -82,11 +93,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Supabase giả lập "email đã tồn tại" bằng user không có identity khi bật xác nhận email.
     if (data.user && data.user.identities?.length === 0) throw new Error("duplicate");
     if (!data.session || !data.user) throw new Error("confirm");
+    clearActiveP1Workspace();
     const next = accountFromUser(data.user);
     setAccount(next);
     return next;
   }
   async function signOut() {
+    clearActiveP1Workspace();
     // Chỉ đăng xuất phiên trên trình duyệt hiện tại (`scope: "local"`), tránh thu hồi
     // phiên đang mở ở trình duyệt/tab khác cùng tài khoản (scope mặc định là "global").
     await getSupabase()?.auth.signOut({ scope: "local" }).catch(() => undefined);
