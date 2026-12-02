@@ -42,6 +42,7 @@ from worker.api.schemas import (
     CrawlRequest,
     DesignSuggestRequest,
     DiscoveryPreflightOut,
+    ExplainerHostScriptRequest,
     JobCreated,
     JobPatch,
     KineticScriptRequest,
@@ -1542,6 +1543,89 @@ async def create_composer_script(
         has_video_clip=has_video_clip,
         has_images=bool(asset_paths),
         previous_summary=body.previous_summary or "",
+        recent_history=recent_history,
+    )
+
+
+@router.post("/products/{product_id}/explainer-host-script")
+async def create_explainer_host_script(
+    product_id: UUID,
+    body: ExplainerHostScriptRequest,
+    who: AnyoneDep,
+    db: Db,
+    settings: SettingsDep,
+) -> Any:
+    """AI sinh kịch bản + nhân vật 2D biến hóa độc nhất cho template `explainer-host`."""
+    from worker.render.explainer_script_gen import (
+        extract_explainer_history_from_jobs,
+        generate_explainer_host_script,
+        load_local_explainer_history,
+    )
+
+    product = await run_in_threadpool(_product, db, who, product_id)
+    pkb_rows = await run_in_threadpool(
+        _read,
+        db,
+        who,
+        "product_knowledge",
+        {"product_id": f"eq.{product_id}", "version": f"eq.{body.pkb_version}"},
+    )
+    pkb_row = _one(pkb_rows, "PKB version")
+    raw_pkb_data = pkb_row.get("data")
+    pkb_data: dict[str, Any] = raw_pkb_data if isinstance(raw_pkb_data, dict) else {}
+
+    asset_paths: list[Path] = []
+    asset_root = Path(settings.page_store_dir).resolve()
+    job_filters: dict[str, str] = (
+        {"id": f"eq.{body.crawl_job_id}"}
+        if body.crawl_job_id
+        else {"product_id": f"eq.{product_id}", "job_type": "eq.crawl", "status": "eq.completed"}
+    )
+    crawl_jobs = await run_in_threadpool(_read, db, who, "generation_jobs", job_filters)
+    if crawl_jobs:
+        manifest = crawl_jobs[-1].get("result_manifest") or {}
+        for asset in manifest.get("assets") or []:
+            raw_path = asset.get("path") if isinstance(asset, dict) else None
+            if not isinstance(raw_path, str) or not raw_path:
+                continue
+            resolved = resolve_page_asset_path(raw_path, asset_root)
+            if resolved is not None:
+                asset_paths.append(resolved)
+
+    recent_history: list[dict[str, Any]] = []
+    try:
+        video_jobs = await run_in_threadpool(
+            _read,
+            db,
+            who,
+            "generation_jobs",
+            {
+                "product_id": f"eq.{product_id}",
+                "job_type": "eq.video",
+                "order": "created_at.desc",
+                "limit": "20",
+            },
+        )
+        recent_history = extract_explainer_history_from_jobs(video_jobs)
+    except Exception:  # noqa: BLE001
+        recent_history = []
+    local_hist = load_local_explainer_history(
+        str(product_id).lower(), store_dir=Path(settings.video_output_dir)
+    )
+    if local_hist:
+        recent_history = [*recent_history, *local_hist]
+
+    brand_color = _detect_website_brand_color(asset_paths)
+    return await generate_explainer_host_script(
+        pkb=pkb_data,
+        product=product,
+        format_length=body.format_length,
+        aspect_ratio=body.aspect_ratio,
+        language=body.language,
+        host_gender=body.host_gender,
+        variation_seed=body.variation_seed,
+        detected_brand_color=brand_color,
+        previous_summary=body.previous_summary,
         recent_history=recent_history,
     )
 

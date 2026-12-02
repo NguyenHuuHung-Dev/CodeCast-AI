@@ -125,6 +125,27 @@ class VideoJobRunner:
                     )
                 except Exception:  # noqa: BLE001
                     options["recent_template_history"] = []
+            elif tpl_name == "explainer-host" and "recent_explainer_history" not in options:
+                try:
+                    from worker.render.explainer_script_gen import (
+                        extract_explainer_history_from_jobs,
+                    )
+
+                    past_video_jobs = self.db.select(
+                        "generation_jobs",
+                        {
+                            "product_id": f"eq.{job['product_id']}",
+                            "job_type": "eq.video",
+                            "status": "eq.completed",
+                            "order": "created_at.desc",
+                            "limit": "20",
+                        },
+                    )
+                    options["recent_explainer_history"] = extract_explainer_history_from_jobs(
+                        [row for row in past_video_jobs if str(row.get("id") or "") != job_id]
+                    )
+                except Exception:  # noqa: BLE001
+                    options["recent_explainer_history"] = []
             elif tpl_name == "modular-composer" and "recent_template_history" not in options:
                 try:
                     from worker.render.scene_registry import extract_composer_history_from_jobs
