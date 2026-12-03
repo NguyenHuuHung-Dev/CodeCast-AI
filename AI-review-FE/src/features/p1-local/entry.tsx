@@ -40,8 +40,10 @@ export function LocalP1Entry() {
       ratio: draft.ratio,
       resolution: draft.resolution,
       duration: draft.duration,
+      count: Math.max(1, Math.min(10, Math.floor(draft.count || 1))),
       voice: draft.voice,
       audioMode: extra?.audioMode,
+      sfxSource: extra?.sfxSource,
       scriptLanguage: extra?.scriptLanguage,
       autoRun: workflowMode === "automation",
     }));

@@ -20,8 +20,11 @@ import { resolveTemplateDuration, templateCapability } from "@/features/p1-local
 
 export type P1StartExtra = {
   audioMode?: "music-sfx" | "voiceover";
+  sfxSource?: "elevenlabs-fresh" | "default";
   scriptLanguage?: "en" | "vi";
 };
+
+const MAX_P1_VIDEO_COUNT = 10;
 
 export function CreatorStudio({ projectId, localP1Start }: { projectId?: string; localP1Start?: (draft: Draft, extra?: P1StartExtra) => void }) {
   const { draft, users, requests, ready, commit } = useStudio();
@@ -45,6 +48,7 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
   const [error, setError] = useState("");
   const [countInput, setCountInput] = useState<string | null>(null);
   const [p1AudioMode, setP1AudioMode] = useState<"music-sfx" | "voiceover">("music-sfx");
+  const [p1SfxSource, setP1SfxSource] = useState<"elevenlabs-fresh" | "default">("elevenlabs-fresh");
   const [p1ScriptLang, setP1ScriptLang] = useState<"en" | "vi">("en");
   const user = users.find(u => u.id === "demo")!;
   const validSource = (() => { try { normalizeSource(draft.sourceUrl); return true; } catch { return false; } })();
@@ -52,11 +56,15 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
   const p1Cap = localP1Start ? templateCapability(template.id) : null;
   const effectiveRatio = p1Cap?.lockedRatio ?? draft.ratio;
   const effectiveDuration = p1Cap ? resolveTemplateDuration(template.id, draft.duration) : draft.duration;
+  const displayedCount = localP1Start ? Math.min(MAX_P1_VIDEO_COUNT, Math.max(1, draft.count)) : draft.count;
+  const enteredCount = Number(countInput ?? displayedCount);
+  const validCountInput = localP1Start
+    ? Number.isSafeInteger(enteredCount) && enteredCount >= 1 && enteredCount <= MAX_P1_VIDEO_COUNT
+    : Number.isSafeInteger(enteredCount) && enteredCount > 0 && Number.isSafeInteger(estimateTokens({ ...draft, count: enteredCount }));
+  const effectiveP1Count = validCountInput ? enteredCount : displayedCount;
   const estimate = localP1Start
-    ? estimateP1VideoTokens({ template: template.id, duration: effectiveDuration, resolution: draft.resolution, count: 1 })
+    ? estimateP1VideoTokens({ template: template.id, duration: effectiveDuration, resolution: draft.resolution, count: effectiveP1Count })
     : estimateTokens(draft);
-  const enteredCount = Number(countInput ?? draft.count);
-  const validCountInput = Number.isSafeInteger(enteredCount) && enteredCount > 0 && Number.isSafeInteger(estimateTokens({ ...draft, count: enteredCount }));
   const activeProjectId = projectId ?? draft.projectId;
   const generations = activeProjectId ? requests.filter(r => (r.projectId ?? r.id) === activeProjectId).slice().reverse() : [];
 
@@ -145,14 +153,19 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
     if (!validSource) { setError(t("Nhập link HTTP/HTTPS hợp lệ trước khi tạo video mẫu.", "Enter a valid HTTP/HTTPS link before creating a sample video.")); return; }
     if (localP1Start) {
       if (!user.active) { setError(t("Tài khoản đang tạm dừng, không thể tạo video.", "Account is paused and cannot create videos.")); return; }
+      if (!validCountInput) {
+        setError(t(`Số lượng video xuất ra phải từ 1 đến ${MAX_P1_VIDEO_COUNT}.`, `Video count must be between 1 and ${MAX_P1_VIDEO_COUNT}.`));
+        return;
+      }
       if (workflowMode === "automation" && estimate > user.tokens) {
         setError(t(`Không đủ token (cần ${number(estimate)}, hiện còn ${number(user.tokens)} token).`, `Insufficient tokens (need ${number(estimate)}, have ${number(user.tokens)}).`));
         return;
       }
       localP1Start(
-        { ...draft, ratio: effectiveRatio, duration: effectiveDuration, sourceUrl: normalizeSource(draft.sourceUrl) },
+        { ...draft, count: effectiveP1Count, ratio: effectiveRatio, duration: effectiveDuration, sourceUrl: normalizeSource(draft.sourceUrl) },
         {
           audioMode: p1Cap?.audioModeToggle ? p1AudioMode : undefined,
+          sfxSource: (!p1Cap?.usesTtsVoice || (p1Cap?.audioModeToggle && p1AudioMode === "music-sfx")) ? p1SfxSource : undefined,
           scriptLanguage: p1Cap?.supportsLanguage ? p1ScriptLang : undefined,
         },
       );
@@ -222,18 +235,48 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
               </select>
             </label>
             {p1Cap?.audioModeToggle && (
-              <label className="composer-strip-control composer-voice-control">
+              <label className="composer-strip-control composer-voice-control" title={t("Chọn nhạc + SFX (ElevenLabs hoặc mặc định) hoặc giọng đọc + nhạc.", "Choose Music + SFX (ElevenLabs or default) or Voiceover + Music.")}>
                 <AudioLines size={13} aria-hidden="true" />
                 <span>{t("Âm thanh", "Audio")}</span>
                 <select
                   aria-label={t("Chế độ âm thanh", "Audio mode")}
-                  value={p1AudioMode}
-                  onChange={e => setP1AudioMode(e.target.value as "music-sfx" | "voiceover")}
+                  value={p1AudioMode === "voiceover" ? "voiceover" : `music-sfx:${p1SfxSource}`}
+                  onChange={e => {
+                    const val = e.target.value;
+                    if (val === "voiceover") {
+                      setP1AudioMode("voiceover");
+                    } else {
+                      setP1AudioMode("music-sfx");
+                      setP1SfxSource(val === "music-sfx:default" ? "default" : "elevenlabs-fresh");
+                    }
+                  }}
                 >
-                  <option value="music-sfx">{t("Nhạc + SFX", "Music + SFX")}</option>
+                  <option value="music-sfx:elevenlabs-fresh">{t("Nhạc + SFX · ElevenLabs", "Music + SFX · ElevenLabs")}</option>
+                  <option value="music-sfx:default">{t("Nhạc + SFX · Mặc định", "Music + SFX · Default")}</option>
                   <option value="voiceover">{t("Giọng đọc + Nhạc", "Voiceover + Music")}</option>
                 </select>
               </label>
+            )}
+            {p1Cap && !p1Cap.usesTtsVoice && (
+              template.id === "music-mv" ? (
+                <span className="composer-strip-control composer-voice-control" title={p1Cap.audioBadge}>
+                  <AudioLines size={13} aria-hidden="true" />
+                  <span>{t("Nhạc AI / Upload", "AI / Upload Music")}</span>
+                </span>
+              ) : (
+                <label className="composer-strip-control composer-voice-control" title={t("Template này dùng nhạc nền + hiệu ứng âm thanh, không dùng giọng đọc TTS.", "This template uses music and SFX without TTS voiceover.")}>
+                  <AudioLines size={13} aria-hidden="true" />
+                  <span>{t("Âm thanh", "Audio")}</span>
+                  <select
+                    aria-label={t("Nguồn âm thanh", "Audio source")}
+                    value={p1SfxSource}
+                    onChange={e => setP1SfxSource(e.target.value as "elevenlabs-fresh" | "default")}
+                  >
+                    <option value="elevenlabs-fresh">{t("Nhạc + SFX · ElevenLabs", "Music + SFX · ElevenLabs")}</option>
+                    <option value="default">{t("Nhạc + SFX · Mặc định", "Music + SFX · Default")}</option>
+                  </select>
+                </label>
+              )
             )}
             {(!p1Cap || (p1Cap.usesTtsVoice && (!p1Cap.audioModeToggle || p1AudioMode === "voiceover"))) && (
               <label className="composer-strip-control composer-voice-control">
@@ -244,12 +287,6 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
                 </select>
               </label>
             )}
-            {p1Cap && !p1Cap.usesTtsVoice && (
-              <span className="composer-strip-control" title={t("Template này dùng nhạc nền + hiệu ứng âm thanh, không dùng giọng đọc TTS.", "This template uses music and SFX without TTS voiceover.")}>
-                <AudioLines size={13} aria-hidden="true" />
-                <span>{p1Cap.audioBadge || t("Chỉ nhạc + SFX", "Music + SFX only")}</span>
-              </span>
-            )}
             {p1Cap?.supportsLanguage && (
               <label className="composer-strip-control">
                 <span>{t("Ngôn ngữ", "Language")}</span>
@@ -258,7 +295,7 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
                   value={p1ScriptLang}
                   onChange={e => setP1ScriptLang(e.target.value as "en" | "vi")}
                 >
-                  <option value="en">English ({t("chuẩn gốc", "original")})</option>
+                  <option value="en">English</option>
                   <option value="vi">Tiếng Việt</option>
                 </select>
               </label>
@@ -278,12 +315,12 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
             <div className="compact-build-controls">
               <span className="composer-auto-badge" title={t("AI sẽ tự chọn cách dựng phù hợp. Hiện đang là bản mẫu giao diện.", "AI will choose a suitable production approach. This is currently a UI demo.")}>{t("AI tự chọn", "AI auto")}</span>
               <button type="button" className="composer-mic-button" aria-label={t("Nhập bằng giọng nói", "Voice input")} title={t("Nhập bằng giọng nói", "Voice input")} aria-haspopup="dialog" onClick={openVoice}><Mic size={18} /></button>
-              <button type="submit" className="compact-send-button" aria-label={t("Tạo video", "Create video")} title={localP1Start ? (workflowMode === "automation" ? `${t("Chạy tự động ra video", "Run end-to-end automation")} · ${number(estimate)} token` : `${t("Mở quy trình 6 bước thủ công", "Open 6-step manual flow")} · ${number(estimate)} token`) : `${t("Tạo video", "Create video")} · ${number(estimate)} token`} disabled={!validSource || !user.active || (localP1Start ? (workflowMode === "automation" && estimate > user.tokens) : (!validCountInput || estimate > user.tokens))}>{localP1Start && workflowMode === "automation" ? <Zap size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" />}<span>{localP1Start && workflowMode === "automation" ? t("Tự động", "Auto run") : t("Tạo", "Create")}</span></button>
+              <button type="submit" className="compact-send-button" aria-label={t("Tạo video", "Create video")} title={localP1Start ? (workflowMode === "automation" ? `${t("Chạy tự động ra video", "Run end-to-end automation")} · ${number(estimate)} token` : `${t("Mở quy trình 6 bước thủ công", "Open 6-step manual flow")} · ${number(estimate)} token`) : `${t("Tạo video", "Create video")} · ${number(estimate)} token`} disabled={!validSource || !user.active || !validCountInput || (localP1Start ? (workflowMode === "automation" && estimate > user.tokens) : estimate > user.tokens)}>{localP1Start && workflowMode === "automation" ? <Zap size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" />}<span>{localP1Start && workflowMode === "automation" ? t("Tự động", "Auto run") : t("Tạo", "Create")}</span></button>
             </div>
           </div>
           </div>
           <div className="composer-bottom-strip">
-            <label className="composer-strip-control composer-count-control"><span>{t("Số lượng", "Count")}</span><input type="number" inputMode="numeric" min={1} step={1} required aria-label={t("Số lượng", "Video count")} value={countInput ?? draft.count} onFocus={() => setCountInput(String(draft.count))} onBlur={() => setCountInput(null)} onChange={e => { const text = e.target.value; const count = Number(text); setCountInput(text); if (Number.isSafeInteger(count) && count > 0 && Number.isSafeInteger(estimateTokens({ ...draft, count }))) update({ count }); }} /><span>video</span></label>
+            <label className="composer-strip-control composer-count-control" title={localP1Start ? t(`Số lượng biến thể video tạo lần lượt (1–${MAX_P1_VIDEO_COUNT})`, `Number of sequential video variants (1–${MAX_P1_VIDEO_COUNT})`) : undefined}><span>{t("Số lượng", "Count")}</span><input type="number" inputMode="numeric" min={1} max={localP1Start ? MAX_P1_VIDEO_COUNT : undefined} step={1} required aria-label={t("Số lượng", "Video count")} value={countInput ?? displayedCount} onFocus={() => setCountInput(String(displayedCount))} onBlur={() => setCountInput(null)} onChange={e => { const text = e.target.value; const count = Number(text); setCountInput(text); if (localP1Start) { if (Number.isSafeInteger(count) && count >= 1 && count <= MAX_P1_VIDEO_COUNT) update({ count }); } else if (Number.isSafeInteger(count) && count > 0 && Number.isSafeInteger(estimateTokens({ ...draft, count }))) update({ count }); }} /><span>video</span></label>
             <label className="composer-strip-control"><span>Template</span><select aria-label="Template" value={template.id} onChange={e => {
               const nextStyle = e.target.value as Draft["style"];
               const cap = localP1Start ? templateCapability(nextStyle) : null;
