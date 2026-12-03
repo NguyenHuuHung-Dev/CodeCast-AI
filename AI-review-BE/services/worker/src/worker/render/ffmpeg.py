@@ -24,6 +24,7 @@ from worker.render.layouts import (
     plan_scene_layouts,
     resolve_surface_palette,
 )
+from worker.render.light_grunge import render_light_grunge
 from worker.render.modular_composer import render_modular_composer
 from worker.render.modular_saas import render_modular_saas
 from worker.render.music_mv import render_music_mv
@@ -74,6 +75,7 @@ TEMPLATE_DEFAULT_TRANSITION: dict[str, str] = {
     "music-mv": "none",
     "explainer-host": "none",
     "brand-ribbon": "none",
+    "light-grunge": "none",
 }
 VALID_CAPTION_STYLES = ("highlight-box", "karaoke-pop", "clean-minimal")
 TEMPLATE_DEFAULT_CAPTION_STYLE: dict[str, str] = {
@@ -89,6 +91,7 @@ TEMPLATE_DEFAULT_CAPTION_STYLE: dict[str, str] = {
     "music-mv": "karaoke-pop",
     "explainer-host": "clean-minimal",
     "brand-ribbon": "clean-minimal",
+    "light-grunge": "clean-minimal",
 }
 TEMPLATE_DEFAULT_BGM_PRESET: dict[str, str] = {
     "social-media": "upbeat-social",
@@ -103,6 +106,7 @@ TEMPLATE_DEFAULT_BGM_PRESET: dict[str, str] = {
     "music-mv": "stomp-percussion",
     "explainer-host": "upbeat-social",
     "brand-ribbon": "kinetic-funk",
+    "light-grunge": "kinetic-funk",
 }
 
 PRO_TEMPLATES = {
@@ -119,6 +123,7 @@ PRO_TEMPLATES = {
     "music-mv",
     "explainer-host",
     "brand-ribbon",
+    "light-grunge",
     "animation",
     "reels-aurora",
     "reels-editorial",
@@ -144,6 +149,7 @@ TEMPLATE_PALETTES = {
     "music-mv": ("141722", "e85848", "ffffff"),
     "explainer-host": ("f9f7f2", "e85d2a", "ffffff"),
     "brand-ribbon": ("f5f4f2", "ff3008", "4b0436"),
+    "light-grunge": ("f6f5f1", "e03a2e", "141414"),
     "reels-aurora": ("160d35", "ff9a3d", "30205f"),
     "reels-editorial": ("efe9df", "e6372f", "28231f"),
     "reels-neon": ("070912", "22d3ee", "171b2d"),
@@ -1417,6 +1423,14 @@ def render_video(
         except Exception as exc:  # noqa: BLE001
             raise RenderError(f"Lỗi dựng brand-ribbon: {exc}") from exc
         return RenderResult(video=br_video, manifest=br_manifest)
+    if req_template == "light-grunge":
+        try:
+            lg_video, lg_manifest = render_light_grunge(script, options, output_dir, settings, tts)
+        except (ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            raise RenderError(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise RenderError(f"Lỗi dựng light-grunge: {exc}") from exc
+        return RenderResult(video=lg_video, manifest=lg_manifest)
     scenes = script.get("scenes")
     if not isinstance(scenes, list) or not scenes:
         raise RenderError("script không có cảnh")

@@ -268,3 +268,23 @@ class BrandRibbonScriptRequest(Strict):
     variation_seed: int = Field(default=1, ge=1, le=999)
     previous_summary: str | None = Field(default=None, max_length=600)
     crawl_job_id: UUID | None = None
+
+
+class LightGrungeScriptRequest(Strict):
+    pkb_version: int = Field(ge=1)
+    format_length: Literal["short", "standard", "full"] = "standard"
+    aspect_ratio: Literal["9:16", "16:9"] = "9:16"
+    language: Literal["vi", "en"] = "vi"
+    audio_mode: Literal["voiceover", "music-sfx"] = "voiceover"
+    palette_preset: Literal[
+        "auto",
+        "vermilion-paper",
+        "cream-cobalt",
+        "newsprint-emerald",
+        "sand-terracotta",
+        "blush-plum",
+        "ink-noir",
+    ] = "auto"
+    variation_seed: int = Field(default=1, ge=1, le=999)
+    previous_summary: str | None = Field(default=None, max_length=600)
+    crawl_job_id: UUID | None = None
