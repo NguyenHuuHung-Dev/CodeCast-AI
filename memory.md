@@ -76,12 +76,43 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 - **Áp dụng cho cả 4 Motion template cũ + template mới `modular-composer`:** `kinetic-promo`, `modular-saas`, `stomp-typo`, `swiss-lab` đều đã chạy qua `scene_renderer.py`.
 - **Template mới `modular-composer`:** Kho **14 scene dùng chung** (`assets/modular_shell.html` + `scene_registry.py` + `composer_script_gen.py` + `modular_composer.py`), xoay vòng không hoàn lại 2 tầng, Dynamic Brand Theme (`--accent-color`), khóa thời lượng theo `WordTiming` TTS liền mạch (hoặc lưới 120 BPM), bù `xfade_pad_s` tự động chống lệch A/V khi bật chuyển cảnh `xfade`, trộn BGM tự động nén nền (`sidechaincompress`) khi có giọng đọc, và hỗ trợ `scene_overrides` tái sử dụng cache. Endpoint: `POST /products/{product_id}/composer-script`.
 - **Template mới `explainer-host` & `brand-ribbon` (02/12/2026):** Cả hai hỗ trợ đầy đủ `16:9` & `9:16`, 1 giọng đọc TTS liền mạch (`synthesize_continuous`), tự biến hóa 4 lớp thị giác (màu sắc, họa tiết nền, khung thẻ, bố cục/hướng quét) + xoay vòng kho phân cảnh (`13` micro-scene cho `explainer-host`, `12` cảnh kinetic cho `brand-ribbon`) dựa trên lịch sử DB + local, kèm `qa` manifest chuẩn cho Job Runner. Endpoints: `POST /products/{product_id}/explainer-host-script` & `POST /products/{product_id}/brand-ribbon-script`.
+- **Template mới `light-grunge` (03/12/2026):** Phong cách tạp chí giấy grunge chuyển động stop-motion nhẹ, chữ Serif đậm nét, vệt cọ sơn thương hiệu (`feDisplacementMap`), khung `[ ]` quét cọ lộ ảnh UI, thanh highlight đổi màu chữ, lưới ảnh cắt mảnh ghép khớp, ngoặc `{ }` xếp tầng, tường chữ lặp, thẻ Polaroid dán băng keo & màn kết trái tim vẽ tay; hỗ trợ cả `9:16` & `16:9`, cả 2 chế độ âm thanh (`voiceover` 1 giọng đọc TTS liền mạch + BGM auto-duck lẫn `music-sfx` nhịp nhanh không lời đọc), 4 lớp biến thể tự xoay chống lặp (6 bảng màu gồm cả dark `ink-noir`, 4 chất liệu giấy, 3 nét cọ/khung, 3 bố cục) + kho 12 phân cảnh xoay vòng. Endpoint: `POST /products/{product_id}/light-grunge-script`.
 - **Chống cắt chữ & lỗi PTS:** Đã thêm `assets/stage_utils.js` (`StageUtils.fitText` + `freezeCssAnimations`) vào toàn bộ stage HTML, `text_budget.py` khóa số từ/ký tự ở cả JSON Schema & prompt cho các script generator, và vá `setpts=...*(PTS-STARTPTS)` trong `ffmpeg.py`.
 - **CI Monorepo:** Đã gom CI thống nhất lên [`.github/workflows/ci.yml`](.github/workflows/ci.yml) ở root (tự phát hiện thay đổi cho `worker` và `web`, chạy `ruff` + `pyright` + `pytest` và `eslint` + `tsc` + `pnpm test`).
 
 ---
 
 ## 2. Nhật ký công việc đã làm (Session Log)
+
+### 2026-12-03 — Xây dựng hoàn chỉnh template mới `light-grunge` (Light Grunge Editorial · 9:16 & 16:9 · Giọng đọc TTS + Nhạc nhịp nhanh · 4 lớp biến thể & 12 phân cảnh)
+
+#### Đã làm
+1. **Động cơ kịch bản & biến thể 4 lớp chống lặp (`worker/render/light_grunge_script_gen.py`):**
+   - Xây dựng kho **12 phân cảnh editorial** (`grunge_title_intro`, `ink_stagger_problem`, `marquee_frame_feature`, `bracket_brush_reveal`, `highlight_ribbon_quote`, `shattered_collage_ui`, `braces_stack_usp`, `typo_wall_showcase`, `dual_word_tilt_gallery`, `polaroid_tape_steps`, `zine_metric_cutout`, `heart_ink_outro`) kèm 4 blueprint xoay vòng cho mỗi độ dài (`short` 6 cảnh, `standard` 8 cảnh, `full` 10 cảnh).
+   - Hỗ trợ bảng thời lượng riêng cho **`voiceover`** (~3.4–4.6s/cảnh) và **`music-sfx`** nhịp cắt nhanh (~2.0–2.8s/cảnh), song ngữ `vi`/`en`, kèm fallback PKB sạch khi LLM không khả dụng.
+   - Thiết kế 4 lớp biến thể chống lặp dựa trên lịch sử DB + `_light_grunge_history.json`: **6 bảng màu** (`vermilion-paper`, `cream-cobalt`, `newsprint-emerald`, `sand-terracotta`, `blush-plum`, `ink-noir`), **4 họa tiết giấy** (`fine-dust`, `heavy-grain`, `halftone-speck`, `folded-paper`), **3 kiểu cọ/khung** (`rough-brush`, `marker-slash`, `ink-frame`), **3 bố cục** (`editorial-ltr`, `editorial-rtl`, `tilted-zine`).
+2. **Stage HTML/SVG/Canvas 30fps deterministic (`worker/render/assets/light_grunge_stage.html`):**
+   - Vẽ nền giấy grunge stop-motion 8fps trên `<canvas>` bằng PRNG có seed theo `tGlobal` (không dùng `Math.random()` hay CSS infinite để đồng bộ tuyệt đối giữa worker/cache), kết hợp SVG `feTurbulence` + `feDisplacementMap` cho nét cọ xước.
+   - Tối ưu bố cục riêng cho cả `9:16` dọc lẫn `16:9` ngang và giữ ảnh chụp UI sản phẩm hiển thị đủ màu sắc nét trong các cảnh showcase.
+3. **Renderer song song 2 chế độ âm thanh (`worker/render/light_grunge.py`):**
+   - Hỗ trợ cả **`voiceover`** (1 giọng đọc TTS liền mạch qua `synthesize_continuous` + BGM auto-duck `sidechaincompress` + SFX) lẫn **`music-sfx`** (bỏ qua TTS, nhịp cắt nhanh, BGM `-7.5dB` + SFX dày nhịp `-4.5dB`), xuất đầy đủ `qa` manifest chuẩn cho Job Runner.
+4. **Tích hợp Backend, API, Job Runner & Frontend Studio:**
+   - Backend: đăng ký `light-grunge` vào `ffmpeg.py`, thêm `LightGrungeScriptRequest` (`schemas.py`), endpoint `POST /products/{product_id}/light-grunge-script` (`routes.py`) và tải `recent_grunge_history` từ DB trong `runner/video.py`.
+   - Frontend: mở proxy `light-grunge-script` (`AI-review-FE/src/app/api/p1/[...path]/route.ts`), thêm `light-grunge` vào `studio/model.ts`, `modular-config.ts` và giao diện cấu hình đầy đủ bảng màu, độ dài, ngôn ngữ, tỷ lệ, chế độ âm thanh (`voiceover` / `music-sfx`), nút đổi biến thể & trình sửa kịch bản theo cảnh trong `p1-local/flow.tsx`.
+5. **Bổ sung test (`tests/test_light_grunge.py`):** Kiểm tra 6 bảng màu & `auto`, xoay vòng 4 lớp + blueprint không lặp liên tiếp, lưu/đọc lịch sử DB & local, kịch bản fallback đủ mode, SFX 12 cảnh và **2 bài test Playwright E2E render thật ra MP4** cho cả `9:16` (`music-sfx`) lẫn `16:9` (`voiceover` + `ink-noir`) phủ trọn toàn bộ 12 cảnh.
+
+#### File tạo / sửa
+- **Tạo mới (Backend):** `AI-review-BE/services/worker/src/worker/render/light_grunge_script_gen.py`, `AI-review-BE/services/worker/src/worker/render/light_grunge.py`, `AI-review-BE/services/worker/src/worker/render/assets/light_grunge_stage.html`, `AI-review-BE/services/worker/tests/test_light_grunge.py`.
+- **Chỉnh sửa (Backend):** `AI-review-BE/services/worker/src/worker/render/ffmpeg.py`, `AI-review-BE/services/worker/src/worker/api/schemas.py`, `AI-review-BE/services/worker/src/worker/api/routes.py`, `AI-review-BE/services/worker/src/worker/runner/video.py`.
+- **Chỉnh sửa (Frontend):** `AI-review-FE/src/app/api/p1/[...path]/route.ts`, `AI-review-FE/src/features/studio/model.ts`, `AI-review-FE/src/features/p1-local/modular-config.ts`, `AI-review-FE/src/features/p1-local/flow.tsx`.
+- **Root:** `memory.md`.
+
+#### Kết quả kiểm tra
+- Backend: `ruff check .` passed, `ruff format --check .` (208 files already formatted), `pyright` (0 errors, 0 warnings, 0 informations), `pytest tests/test_light_grunge.py tests/api/test_routes.py tests/runner/` **103 passed** (gồm E2E thật `9:16 music-sfx` & `16:9 voiceover`, `qa.passed == True`).
+- Frontend: `tsc --noEmit` (0 errors), `pnpm.cmd lint` (0 errors, 2 warnings có sẵn trước đó ở `flow.tsx`), `pnpm.cmd test` **41/41 passed**.
+- Tiến trình daemon: Đã kiểm tra không có tiến trình `worker.runner` / `worker.api` nào đang chạy ngầm.
+
+---
 
 ### 2026-12-02 — Nâng cấp `brand-ribbon` tự biến hóa toàn diện 4 lớp & kho 12 phân cảnh kinetic xoay vòng (Commit tổng hợp lên `main`)
 
