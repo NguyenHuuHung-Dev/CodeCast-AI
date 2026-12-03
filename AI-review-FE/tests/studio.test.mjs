@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyDraft, initialStudio, parseStudio, estimateTokens, productIsConfirmed, approveRequirements, requirementsAreConfirmed, prepareAutomaticDraft } from '../src/features/studio/model.ts';
+import { emptyDraft, initialStudio, parseStudio, estimateTokens, estimateP1VideoTokens, productIsConfirmed, approveRequirements, requirementsAreConfirmed, prepareAutomaticDraft } from '../src/features/studio/model.ts';
 
 test('existing history migrates into individual projects without losing settings or balances', () => {
   const state = structuredClone(initialStudio);
@@ -95,4 +95,12 @@ test('user preferences remain separate from confirmed product facts in the local
   assert.equal(prepared.productReview.features, draft.productReview.features);
   assert.ok(prepared.prompt.includes('nguyên văn người dùng, không phải thông tin sản phẩm đã xác minh'));
   assert.ok(prepared.prompt.includes('cần đối chiếu với PKB'));
+});
+
+test('estimateP1VideoTokens scales linearly with output count and clamps invalid counts to 1', () => {
+  const single = estimateP1VideoTokens({ template: 'explainer-host', duration: 36, resolution: '1080p', count: 1 });
+  assert.equal(estimateP1VideoTokens({ template: 'explainer-host', duration: 36, resolution: '1080p', count: 3 }), single * 3);
+  assert.equal(estimateP1VideoTokens({ template: 'explainer-host', duration: 36, resolution: '1080p', count: 0 }), single);
+  assert.equal(estimateP1VideoTokens({ template: 'explainer-host', duration: 36, resolution: '1080p', count: -2 }), single);
+  assert.equal(estimateP1VideoTokens({ template: 'explainer-host', duration: 36, resolution: '1080p', count: Number.NaN }), single);
 });
