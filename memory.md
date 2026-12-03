@@ -84,6 +84,73 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-03 — Viết tài liệu Kiến trúc Hệ thống & Công cụ sử dụng (`SYSTEM-ARCHITECTURE.md`)
+
+#### Đã làm
+1. **Tạo tài liệu `SYSTEM-ARCHITECTURE.md` tại thư mục gốc workspace:**
+   - Tổng hợp kiến trúc monorepo (`AI-review-BE` + `AI-review-FE`), mô hình 4 tiến trình chạy độc lập (Supabase, FastAPI Worker API, Job Runner daemon, Next.js Frontend + Proxy), kèm 3 sơ đồ Mermaid (`flowchart TB` tổng thể, `sequenceDiagram` luồng tạo video tuần tự 1..10 biến thể, `erDiagram` cơ sở dữ liệu Postgres).
+   - Liệt kê đầy đủ công nghệ, phiên bản và vai trò từng công cụ đang dùng (Next.js 16.3.8, React 19.2.8, Tailwind 4, shadcn/ui + Base UI, FastAPI, Pydantic v2, Crawl4AI 0.9.4, Playwright Chromium, Firecrawl v2 fallback 3 tầng, Tavily + DDG, LLM đa vai trò DeepSeek / Gemini / PGS Grove, ElevenLabs TTS/SFX/Music/Scribe, Edge TTS, FFmpeg/FFprobe, Ruff, Pyright, Pytest, ESLint, GitHub Actions).
+   - Mô tả chi tiết các phân hệ M1/M2/Runner/Render Engine (`scene_renderer.py`, 13 template chính + legacy, SHA-256 scene cache), bảng biến môi trường an toàn (không chứa raw key) và bề mặt REST API.
+
+#### File tạo / sửa
+- **Tạo mới:** `SYSTEM-ARCHITECTURE.md`
+- **Cập nhật:** `memory.md`
+
+#### Kết quả kiểm tra
+- Đã kiểm tra file tồn tại, đúng cấu trúc Markdown + Mermaid hợp lệ, không chứa raw API key/secret.
+
+---
+
+### 2026-12-03 — Gộp dropdown Âm thanh + Nguồn SFX trên thanh chat & thu gọn dải cấu hình dưới ôm sát nội dung
+
+#### Đã làm
+1. **Gộp `Âm thanh` và `Nguồn SFX` thành 1 dropdown `Âm thanh` duy nhất (`AI-review-FE/src/features/p1-local/flow.tsx`, `creator.tsx`, `entry.tsx`):**
+   - Với các template có cả chế độ nhạc và giọng đọc (`audioModeToggle`), gộp 2 select cũ thành 1 select `Âm thanh` gồm 3 lựa chọn: `Nhạc + SFX · ElevenLabs`, `Nhạc + SFX · Mặc định`, `Giọng đọc + Nhạc` (chỉ hiện thêm select `Giọng đọc` khi chọn `Giọng đọc + Nhạc`).
+   - Với template chỉ có nhạc + SFX (`!usesTtsVoice`): hiển thị 1 select `Âm thanh` (`Nhạc + SFX · ElevenLabs` / `Nhạc + SFX · Mặc định`), riêng `music-mv` hiển thị nhãn gọn `Nhạc AI / Upload`.
+   - Đồng bộ `sfxSource` từ `CreatorStudio` qua `P1_INTAKE_KEY` (`entry.tsx`) vào `LocalP1Flow` (`flow.tsx`) và rút gọn nhãn `"English (chuẩn gốc)"` thành `"English"`.
+2. **Sửa lỗi cắt chữ dải trên & thu gọn dải dưới ôm sát nội dung (`AI-review-FE/src/app/studio.css`):**
+   - Đặt `flex:none` cho mục đầu (`Khung hình`) và nới `max-width` select trên dải trên lên `195px` để `16:9`/`9:16` không bị co thành `1...` và `"Nhạc + SFX · ElevenLabs"` hiển thị trọn vẹn; đổi bộ chọn đường chia sang `> .composer-strip-control + .composer-strip-control`.
+   - Đổi `.studio-app .composer-bottom-strip` trên desktop sang `width:fit-content; max-width:calc(100% - 28px); margin:-5px 14px 0;` để thanh dưới ôm vừa khít các mục thay vì kéo dài bằng phần nhập liệu (giữ nguyên tràn rộng theo lưới 2×2 trên mobile `<= 640px`).
+
+#### File sửa
+- `AI-review-FE/src/app/studio.css`
+- `AI-review-FE/src/features/studio/creator.tsx`
+- `AI-review-FE/src/features/p1-local/entry.tsx`
+- `AI-review-FE/src/features/p1-local/flow.tsx`
+- `memory.md`
+
+#### Kết quả kiểm tra
+- Frontend: `tsc.cmd --noEmit` (0 errors), `pnpm.cmd test` **42/42 passed**, `eslint.cmd` trên 3 file TSX đã sửa (`creator.tsx`, `entry.tsx`, `flow.tsx`) chạy với `NODE_OPTIONS=--max-old-space-size=6144` cho `flow.tsx`: **0 errors** (chỉ còn 2 cảnh báo `react-hooks/exhaustive-deps` có sẵn từ trước ở `flow.tsx`; lưu ý rule `react-hooks/static-components` của `eslint-plugin-react-hooks` tốn ~101s và >4GB heap trên file `flow.tsx` 7.000 dòng).
+
+---
+
+### 2026-12-03 — Khôi phục ô chọn số lượng video xuất ra trên thanh chat & chạy tạo biến thể tuần tự (Automation)
+
+#### Đã làm
+1. **Hiển thị lại ô chọn số lượng (`1–10 video`) trên cả 2 thanh chat (`AI-review-FE/src/app/studio.css`, `creator.tsx`, `entry.tsx`, `flow.tsx`):**
+   - Gỡ quy tắc ẩn `.local-p1-quick-intake .composer-count-control` trong `studio.css` và chỉnh lưới 2×2 gọn gàng trên mobile cho `.local-p1-auto-workspace .composer-bottom-strip`.
+   - `CreatorStudio` (`creator.tsx`): khôi phục kiểm soát `1–10` biến thể cho luồng P1, nhân chi phí token dự kiến theo số lượng, chặn submit khi ngoài khoảng `1–10` và truyền `count` vào `P1_INTAKE_KEY` qua `entry.tsx`.
+   - `LocalP1Flow` (`flow.tsx`): bổ sung ô nhập `Số lượng` (`1–10 video`) vào thanh chat Automation, cập nhật `autoTokenCost` theo số lượng và hiển thị tiến độ `Đang tạo X/N…` + chip `{N} video`.
+2. **Chạy tạo nhiều biến thể tuần tự trong `runAutomationPipeline()` (`flow.tsx`):**
+   - Crawl website và chuẩn hóa/duyệt PKB chỉ chạy **1 lần** duy nhất; với các template chuyên biệt, kịch bản M2 nền cũng chỉ tạo 1 lần trước vòng lặp.
+   - Lặp tuần tự từng biến thể `1..N`: trừ token từng video ngay trước khi dựng, gọi `*-script` với `variation_seed` tăng dần + `previous_summary` + `exclude_fingerprints` (hoặc sinh kịch bản M2 + xoay bảng màu `design-suggest` cho các template cổ điển), chờ video hiện tại hoàn tất + qua QA để DB/lịch sử tự xoay biến thể cho lần kế tiếp rồi đưa ngay vào lưới kết quả.
+   - Kiểm tra `AbortSignal` / `viewEpochRef` ở từng bước và dừng sạch phần còn lại nếu người dùng bấm "Dừng", đổi dự án, hết token hoặc gặp lỗi QA.
+3. **Bổ sung unit test (`AI-review-FE/tests/studio.test.mjs`):** Kiểm chứng `estimateP1VideoTokens` nhân tuyến tính theo `count` và clamp về `1` với giá trị không hợp lệ.
+
+#### File sửa
+- `AI-review-FE/src/app/studio.css`
+- `AI-review-FE/src/features/studio/creator.tsx`
+- `AI-review-FE/src/features/p1-local/entry.tsx`
+- `AI-review-FE/src/features/p1-local/flow.tsx`
+- `AI-review-FE/tests/studio.test.mjs`
+- `memory.md`
+
+#### Kết quả kiểm tra
+- Frontend: `tsc.cmd --noEmit` (0 errors), `pnpm.cmd lint` với `NODE_OPTIONS=--max-old-space-size=4096` (0 errors, 2 warnings có sẵn trước đó ở `flow.tsx`), `pnpm.cmd test` **42/42 passed**.
+- Lưu ý: Chưa chạy lại `eslint` bằng heap mặc định 2GB vì file `flow.tsx` (~7.000 dòng) khiến `eslint` vượt ngưỡng heap 2GB mặc định; chưa chạy test browser E2E trong phiên này.
+
+---
+
 ### 2026-12-03 — Tinh chỉnh hiệu ứng chờ tạo video: lưới 3D gợn chéo tông hổ phách/san hô ấm, dịu nét & căn giữa chữ (`Wave3DCanvas`)
 
 #### Đã làm
