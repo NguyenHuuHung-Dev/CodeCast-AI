@@ -3766,7 +3766,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                       type="button"
                       className="local-p1-auto-motion-btn"
                       onClick={() => setAutoMotionPaused(prev => !prev)}
-                      aria-label={autoMotionPaused ? "Phát hiệu ứng sóng" : "Tạm dừng hiệu ứng sóng"}
+                      aria-label={autoMotionPaused ? "Phát hiệu ứng lưới sóng" : "Tạm dừng hiệu ứng lưới sóng"}
                       title={autoMotionPaused ? "Phát hiệu ứng" : "Tạm dừng hiệu ứng"}
                     >
                       {autoMotionPaused ? <Play size={11} aria-hidden="true" /> : <Pause size={11} aria-hidden="true" />}

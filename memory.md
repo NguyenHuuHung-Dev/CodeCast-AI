@@ -84,6 +84,27 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-03 — Tinh chỉnh hiệu ứng chờ tạo video: lưới 3D gợn chéo tông hổ phách/san hô ấm, dịu nét & căn giữa chữ (`Wave3DCanvas`)
+
+#### Đã làm
+1. **Lưới đường mảnh 3D gợn sóng chéo tông ấm (`AI-review-FE/src/features/p1-local/wave-3d.tsx`):**
+   - Chuyển sang bảng màu **hổ phách – san hô – hồng mận ấm** (thay hoàn toàn tông xanh dương), làm mờ dịu nét kẻ lưới (`0.75px`) và thu gọn tối đa điểm lấp lánh (chỉ 2–4 điểm nháy cực nhẹ dọc đỉnh sóng).
+   - Chỉnh hướng sóng gợn chéo **từ trên-trái xuống dưới-phải** kết hợp chiếu phối cảnh 3D + lớp lưới bóng chìm phía dưới, đặt vùng chuyển mờ êm tại tâm khung làm nổi bật chữ ở giữa.
+   - Đáp ứng `prefers-reduced-motion: reduce` (đứng yên ở khung sóng tĩnh đẹp và tự cập nhật khi bật/tắt tùy chọn hệ điều hành) và tự tạm dừng `requestAnimationFrame` khi tab bị ẩn (`visibilitychange`).
+2. **Căn giữa `"Đang tạo…"` + `"XX%"` & đồng bộ CSS (`AI-review-FE/src/features/p1-local/flow.tsx`, `local-p1.css`):**
+   - Đặt `"Đang tạo…"` và phần trăm lớn `22px` căn giữa chính tâm khung hiển thị, chuyển thanh tiến độ sang dải màu ấm (`#f59e0b -> #fb7185 -> #c084fc`), và cập nhật `aria-label` nút Play/Pause thành `"Phát hiệu ứng lưới sóng"` / `"Tạm dừng hiệu ứng lưới sóng"`.
+
+#### File sửa
+- `AI-review-FE/src/features/p1-local/wave-3d.tsx`
+- `AI-review-FE/src/features/p1-local/flow.tsx`
+- `AI-review-FE/src/features/p1-local/local-p1.css`
+- `memory.md`
+
+#### Kết quả kiểm tra
+- Frontend: `tsc --noEmit` (0 errors), `pnpm.cmd lint` (0 errors, 2 warnings có sẵn trước đó ở `flow.tsx`), `pnpm.cmd test` **41/41 passed**.
+
+---
+
 ### 2026-12-03 — Xây dựng hoàn chỉnh template mới `light-grunge` (Light Grunge Editorial · 9:16 & 16:9 · Giọng đọc TTS + Nhạc nhịp nhanh · 4 lớp biến thể & 12 phân cảnh)
 
 #### Đã làm
