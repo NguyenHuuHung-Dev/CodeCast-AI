@@ -71,6 +71,7 @@ export const videoTemplates = [
   { id: "music-mv", vi: "Music MV · Rap Review", en: "Music MV · Rap Review", descriptionVi: "Video bài hát rap/pop tự sáng tác bằng ElevenLabs Music (hoặc nhạc upload) + hoạt hình 2D nhép nhịp, chữ Karaoke từng từ & flashcard ảnh thật.", descriptionEn: "AI-composed rap/pop song (or uploaded track) with beat-synced 2D cartoon animation, word-level Karaoke captions & real UI flashcards." },
   { id: "explainer-host", vi: "Explainer Host 2D", en: "Explainer Host 2D", descriptionVi: "Nhân vật Host 2D biến hóa độc nhất mỗi video (nam/nữ, tóc, kính, phụ kiện) + nền giấy hạt, chữ nhấn nghiêng & thẻ UI tương tác (9:16 & 16:9).", descriptionEn: "Paper-editorial 2D animated presenter that varies every video (gender, hair, glasses, outfit, accessories) with floating interactive UI cards (9:16 & 16:9)." },
   { id: "brand-ribbon", vi: "Brand Ribbon Anthem", en: "Brand Ribbon Anthem", descriptionVi: "Phim thương hiệu ruy-băng đa sắc, con trỏ Figma kéo bo góc & đa giác (Phức tạp → Đơn giản), Pill Portal Zoom & 1 giọng đọc liền mạch (16:9 & 9:16).", descriptionEn: "Kinetic brand anthem with multi-color Bezier ribbons, Figma cursor corner-radius & polygon morph, Pill Portal zoom & single voiceover (16:9 & 9:16)." },
+  { id: "light-grunge", vi: "Light Grunge Editorial", en: "Light Grunge Editorial", descriptionVi: "Tạp chí giấy grunge chuyển động nhẹ, chữ Serif đậm nét, vệt cọ sơn thương hiệu, khung [ ] quét cọ & ảnh cắt mảnh (9:16 & 16:9 · Giọng đọc hoặc Nhạc nhịp nhanh).", descriptionEn: "Editorial paper-grunge motion style with bold Serif typography, dry-brush strokes, [ ] brush reveals & shattered UI collage (9:16 & 16:9 · Voiceover or Fast Beat)." },
   { id: "short-countdown", vi: "Short đếm ngược", en: "Countdown short", descriptionVi: "Demo sản phẩm, chữ bật theo lời đọc.", descriptionEn: "Product demo with animated captions." },
   { id: "animation", vi: "Hoạt hình đồ họa", en: "Motion graphics", descriptionVi: "Đồ họa chuyển động, minh họa thông tin rõ ràng.", descriptionEn: "Animated graphics that explain information clearly." },
   { id: "cinematic", vi: "Điện ảnh tối giản", en: "Minimal cinematic", descriptionVi: "Hình ảnh tập trung vào sản phẩm, nhịp kể tinh gọn.", descriptionEn: "Product-focused visuals with restrained pacing." },
@@ -90,7 +91,7 @@ export type Draft = {
   references: ReferenceFile[];
   productReview: ProductReview | null;
   count: number; ratio: typeof aspectRatios[number]; resolution: "720p" | "1080p";
-  style: "offset-shadow" | "offset-shadow-lite" | "social-media" | "review-pro" | "kinetic-promo" | "modular-saas" | "stomp-typo" | "swiss-lab" | "modular-composer" | "music-mv" | "explainer-host" | "brand-ribbon" | "short-countdown" | "cinematic" | "animation" | "vintage" | "realistic" | "minimal";
+  style: "offset-shadow" | "offset-shadow-lite" | "social-media" | "review-pro" | "kinetic-promo" | "modular-saas" | "stomp-typo" | "swiss-lab" | "modular-composer" | "music-mv" | "explainer-host" | "brand-ribbon" | "light-grunge" | "short-countdown" | "cinematic" | "animation" | "vintage" | "realistic" | "minimal";
   duration: number; voice: VoiceId; outputLanguage: Language; camera: "auto" | "static" | "pan";
   negativePrompt: string;
 };
@@ -125,7 +126,7 @@ export function estimateTokens(draft: Draft): number {
   const modelFactor = { veo: 1, kling: 0.8, sora: 1.2 }[draft.model];
   return Math.ceil(draft.duration * (draft.resolution === "1080p" ? 12 : 8) * (templateForStyle(draft.style).id === "cinematic" ? 1.25 : 1) * modelFactor) * draft.count;
 }
-const MOTION_TEMPLATES = new Set<string>(["swiss-lab", "kinetic-promo", "stomp-typo", "modular-saas", "modular-composer", "music-mv", "explainer-host", "brand-ribbon", "cinematic"]);
+const MOTION_TEMPLATES = new Set<string>(["swiss-lab", "kinetic-promo", "stomp-typo", "modular-saas", "modular-composer", "music-mv", "explainer-host", "brand-ribbon", "light-grunge", "cinematic"]);
 export function estimateP1VideoTokens(options: { template: string; duration: number; resolution?: string; count?: number }): number {
   const seconds = Math.max(5, Number.isFinite(options.duration) ? options.duration : 15);
   const perSecond = options.resolution === "720p" ? 8 : 12;
@@ -133,7 +134,7 @@ export function estimateP1VideoTokens(options: { template: string; duration: num
   const qty = Math.max(1, Number.isFinite(options.count) ? Math.floor(options.count!) : 1);
   return Math.ceil(seconds * perSecond * templateFactor) * qty;
 }
-const VALID_STYLES = new Set<string>(["offset-shadow", "offset-shadow-lite", "social-media", "review-pro", "kinetic-promo", "modular-saas", "stomp-typo", "swiss-lab", "modular-composer", "music-mv", "explainer-host", "brand-ribbon", "short-countdown", "cinematic", "animation", "vintage", "realistic", "minimal"]);
+const VALID_STYLES = new Set<string>(["offset-shadow", "offset-shadow-lite", "social-media", "review-pro", "kinetic-promo", "modular-saas", "stomp-typo", "swiss-lab", "modular-composer", "music-mv", "explainer-host", "brand-ribbon", "light-grunge", "short-countdown", "cinematic", "animation", "vintage", "realistic", "minimal"]);
 const VALID_VOICES = new Set<string>(videoVoices.map(voice => voice.id));
 
 export function validDraft(value: Draft): boolean {

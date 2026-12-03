@@ -203,6 +203,24 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
     usesSharedScript: false,
     usesSceneEditor: false,
   },
+  "light-grunge": {
+    usesGenericColors: false,
+    usesRatioPicker: true,
+    defaultRatio: "9:16",
+    usesTransition: false,
+    usesCaptionStyle: false,
+    usesTtsVoice: true,
+    audioModeToggle: true,
+    supportsLanguage: true,
+    defaultDuration: 36,
+    durationOptions: [
+      { seconds: 22, labelVi: "~22s · 6 cảnh gọn", labelEn: "~22s · 6 scenes", formatLength: "short" },
+      { seconds: 36, labelVi: "~36s · 8 cảnh chuẩn", labelEn: "~36s · 8 scenes", formatLength: "standard" },
+      { seconds: 45, labelVi: "~45s · 10 cảnh đầy đủ", labelEn: "~45s · 10 scenes", formatLength: "full" },
+    ],
+    usesSharedScript: false,
+    usesSceneEditor: false,
+  },
 };
 
 export function templateCapability(templateId: string): TemplateCapability {

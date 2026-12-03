@@ -141,6 +141,7 @@ const TEMPLATE_DEFAULT_COLORS: Record<string, { bg: string; accent: string; card
   "music-mv": { bg: "#141722", accent: "#E85848", card: "#FFFFFF" },
   "explainer-host": { bg: "#F9F7F2", accent: "#E85D2A", card: "#FFFFFF" },
   "brand-ribbon": { bg: "#F5F4F2", accent: "#FF3008", card: "#4B0436" },
+  "light-grunge": { bg: "#F6F5F1", accent: "#E03A2E", card: "#141414" },
   "short-countdown": { bg: "#FACC15", accent: "#111827", card: "#FFFFFF" },
   "reels-aurora": { bg: "#160D35", accent: "#FF9A3D", card: "#30205F" },
   "reels-editorial": { bg: "#EFE9DF", accent: "#E6372F", card: "#FFFFFF" },
@@ -164,6 +165,7 @@ const TEMPLATE_DEFAULT_EFFECTS: Record<string, { transition: string; captionStyl
   "music-mv": { transition: "none", captionStyle: "karaoke-pop", bgmPreset: "stomp-percussion", sfxPreset: "dramatic" },
   "explainer-host": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "upbeat-social", sfxPreset: "ui-minimal" },
   "brand-ribbon": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "kinetic-funk", sfxPreset: "dramatic" },
+  "light-grunge": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "kinetic-funk", sfxPreset: "dramatic" },
 };
 const DEFAULT_VIDEO_PREFS: VideoPreferences = {
   template: "offset-shadow",
@@ -191,6 +193,22 @@ const TEMPLATE_CATALOG = [
   { id: "music-mv", name: "Music MV · Rap Review", use: "Bài hát rap/pop tự sáng tác bằng ElevenLabs Music (hoặc upload .mp3/.wav) + nhân vật 2D nhún nhịp, Karaoke từng từ & flashcard ảnh sản phẩm thật", badge: "MUSIC MV" },
   { id: "explainer-host", name: "Explainer Host 2D", use: "Nhân vật Host 2D biến hóa độc nhất mỗi video (nam/nữ, tóc, kính, phụ kiện) + nền giấy hạt, chữ nhấn nghiêng & chuỗi thẻ UI nổi (9:16 & 16:9)", badge: "HOST 2D" },
   { id: "brand-ribbon", name: "Brand Ribbon Anthem", use: "Phim thương hiệu ruy-băng đa sắc: tự đổi 6 bảng màu, họa tiết nền, khung thẻ, hướng quét & xoay 12 phân cảnh kinetic mỗi video (16:9 & 9:16)", badge: "RIBBON" },
+  { id: "light-grunge", name: "Light Grunge Editorial", use: "Giấy grunge stop-motion, chữ Serif báo chí, nét cọ sơn, khung [ ] quét cọ & ảnh cắt mảnh — hỗ trợ 1 giọng đọc TTS hoặc nhạc nhịp nhanh (9:16 & 16:9)", badge: "GRUNGE" },
+] as const;
+
+const LIGHT_GRUNGE_PALETTE_OPTIONS = [
+  { id: "auto", label: "Tự động xoay vòng (6 bảng màu + giấy grunge + nét cọ + bố cục)" },
+  { id: "vermilion-paper", label: "Vermilion Paper · Giấy sáng & Đỏ chu sa" },
+  { id: "cream-cobalt", label: "Cream Cobalt · Giấy kem & Xanh cobalt" },
+  { id: "newsprint-emerald", label: "Newsprint Emerald · Giấy báo & Xanh ngọc" },
+  { id: "sand-terracotta", label: "Sand Terracotta · Giấy cát & Cam đất" },
+  { id: "blush-plum", label: "Blush Plum · Giấy phấn & Hồng mận" },
+  { id: "ink-noir", label: "Ink Noir · Đen mực & Đỏ rực" },
+] as const;
+const LIGHT_GRUNGE_LEN_OPTIONS = [
+  { id: "short", label: "~14–22s · 6 cảnh gọn" },
+  { id: "standard", label: "~22–36s · 8 cảnh chuẩn" },
+  { id: "full", label: "~28–45s · 10 cảnh đầy đủ" },
 ] as const;
 
 const BRAND_RIBBON_PALETTE_OPTIONS = [
@@ -303,6 +321,56 @@ type BrandRibbonScriptDraft = {
   summary: string;
   scenes: BrandRibbonSceneDraft[];
 };
+
+type LightGrungeSceneDraft = {
+  scene_id: string;
+  scene_type: string;
+  narration: string;
+  duration_s: number;
+  data: Json;
+};
+type LightGrungeScriptDraft = {
+  template: string;
+  product_name: string;
+  domain: string;
+  language: string;
+  format_length: string;
+  aspect_ratio: string;
+  audio_mode?: string;
+  detected_brand_color?: string;
+  palette?: Json;
+  visual_style?: Json;
+  summary: string;
+  scenes: LightGrungeSceneDraft[];
+};
+
+function summarizeGrungeSceneVisual(data: Json): string {
+  if (!data || typeof data !== "object") return "";
+  const parts: string[] = [];
+  for (const key of [
+    "title_main",
+    "title_accent",
+    "marquee_text",
+    "keyword",
+    "lead_text",
+    "accent_text",
+    "stack_word",
+    "wall_word",
+    "top_word",
+    "bottom_word",
+    "headline",
+    "closing_line",
+    "brand_name",
+  ]) {
+    const val = data[key];
+    if (typeof val === "string" && val.trim()) parts.push(val.trim());
+  }
+  if (!parts.length && Array.isArray(data.words)) {
+    const words = data.words.map(item => String(item ?? "").trim()).filter(Boolean);
+    if (words.length) parts.push(words.join(" "));
+  }
+  return parts.join(" · ");
+}
 
 function buildSampleModularScriptJson(brandName: string, websiteUrl: string): string {
   const brand = (brandName || "Reviewlab").trim();
@@ -843,6 +911,13 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const [brandRibbonScript, setBrandRibbonScript] = useState<BrandRibbonScriptDraft | null>(null);
   const [brandRibbonBrandColor, setBrandRibbonBrandColor] = useState<string>("");
   const [brandRibbonLoading, setBrandRibbonLoading] = useState<boolean>(false);
+  const [lightGrungePalette, setLightGrungePalette] = useState<string>("auto");
+  const [lightGrungeLength, setLightGrungeLength] = useState<"short" | "standard" | "full">("standard");
+  const [lightGrungeLanguage, setLightGrungeLanguage] = useState<"vi" | "en">("vi");
+  const [lightGrungeSeed, setLightGrungeSeed] = useState<number>(1);
+  const [lightGrungeScript, setLightGrungeScript] = useState<LightGrungeScriptDraft | null>(null);
+  const [lightGrungeBrandColor, setLightGrungeBrandColor] = useState<string>("");
+  const [lightGrungeLoading, setLightGrungeLoading] = useState<boolean>(false);
   const [videoJob, setVideoJob] = useState<Json | null>(null);
   const [resumingProject, setResumingProject] = useState(false);
   const [stoppingRun, setStoppingRun] = useState(false);
@@ -973,6 +1048,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             if (intake.scriptLanguage) {
               if (resolvedTpl === "swiss-lab") setSwissLanguage(intake.scriptLanguage);
               else if (resolvedTpl === "stomp-typo") setStompLanguage(intake.scriptLanguage);
+              else if (resolvedTpl === "light-grunge") setLightGrungeLanguage(intake.scriptLanguage);
             }
             localStorage.setItem(VIDEO_PREFS_KEY, JSON.stringify({ template: resolvedTpl, ratio: resolvedRatio, resolution: resolvedRes, transition: DEFAULT_VIDEO_PREFS.transition, voice: resolvedVoice }));
             if (intake.autoRun && !autoRunStartedRef.current) {
@@ -1347,6 +1423,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     if (opts.targetScriptLanguage) {
       if (tpl === "swiss-lab") setSwissLanguage(opts.targetScriptLanguage);
       else if (tpl === "stomp-typo") setStompLanguage(opts.targetScriptLanguage);
+      else if (tpl === "light-grunge") setLightGrungeLanguage(opts.targetScriptLanguage);
     }
     setBgColor(tplDefaults.bg);
     setAccentColor(tplDefaults.accent);
@@ -1596,6 +1673,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       let autoMusicMvPayload: Json | undefined;
       let autoExplainerPayload: Json | undefined;
       let autoBrandRibbonPayload: Json | undefined;
+      let autoLightGrungePayload: Json | undefined;
       let autoKineticTheme: KineticThemePresetId = kineticTheme;
       let autoModularPalette: ModularPalettePresetId = modularPalette;
       let autoModularTexture: ModularGridTexture = modularTexture;
@@ -1867,6 +1945,33 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         } catch {
           // Non-fatal: backend tự fallback từ PKB
         }
+      } else if (tpl === "light-grunge") {
+        try {
+          setStatus("Automation: Đang biên đạo kịch bản tạp chí giấy Light Grunge Editorial…");
+          const lgFmt = resolvedFmtLen === "short" || resolvedFmtLen === "full" ? resolvedFmtLen : "standard";
+          const lgLang = opts.targetScriptLanguage === "en" ? "en" : lightGrungeLanguage;
+          const res = await post<Json>(`products/${productId}/light-grunge-script`, {
+            pkb_version: version,
+            format_length: lgFmt,
+            aspect_ratio: resolvedTargetRatio,
+            language: lgLang,
+            audio_mode: resolvedAudioMode,
+            palette_preset: lightGrungePalette,
+            variation_seed: Math.max(1, (Date.now() % 991) + 1),
+            previous_summary: null,
+            crawl_job_id: crawlJobId,
+          });
+          if (Array.isArray(res.scenes) && res.scenes.length > 0) {
+            autoLightGrungePayload = res;
+            setLightGrungeScript(res as unknown as LightGrungeScriptDraft);
+          }
+          if (text(res.detected_brand_color)) {
+            autoBrandAccent = text(res.detected_brand_color);
+            setLightGrungeBrandColor(autoBrandAccent);
+          }
+        } catch {
+          // Non-fatal: backend tự fallback từ PKB
+        }
       } else if (tpl === "explainer-host") {
         try {
           setStatus("Automation: Đang tạo nhân vật Host 2D độc nhất & kịch bản Explainer Host…");
@@ -1999,7 +2104,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       if (tpl === "stomp-typo" && autoMedia3) setStompMediaIds(autoMedia3);
       if (tpl === "swiss-lab" && autoMedia4) setSwissMediaIds(autoMedia4);
 
-      const usesVoiceoverNow = cap.usesTtsVoice && ((tpl !== "kinetic-promo" && tpl !== "modular-composer" && tpl !== "explainer-host" && tpl !== "brand-ribbon") || resolvedAudioMode === "voiceover");
+      const usesVoiceoverNow = cap.usesTtsVoice && ((tpl !== "kinetic-promo" && tpl !== "modular-composer" && tpl !== "explainer-host" && tpl !== "brand-ribbon" && tpl !== "light-grunge") || resolvedAudioMode === "voiceover");
       const createdVideo = await post<Json>(`products/${productId}/videos`, {
         pkb_version: version,
         script_revision: revision,
@@ -2032,6 +2137,14 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           music_mv_script: autoMusicMvPayload,
           explainer_script: autoExplainerPayload,
           brand_ribbon_script: autoBrandRibbonPayload,
+          light_grunge_script: autoLightGrungePayload,
+          ...(tpl === "light-grunge" ? {
+            audio_mode: resolvedAudioMode,
+            format_length: resolvedFmtLen === "short" || resolvedFmtLen === "full" ? resolvedFmtLen : "standard",
+            language: opts.targetScriptLanguage === "en" ? "en" : lightGrungeLanguage,
+            palette_preset: lightGrungePalette,
+            brand_accent: autoBrandAccent || undefined,
+          } : {}),
           ...(tpl === "brand-ribbon" ? {
             audio_mode: resolvedAudioMode,
             format_length: resolvedFmtLen === "short" || resolvedFmtLen === "full" ? resolvedFmtLen : "standard",
@@ -2960,6 +3073,51 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     }
   }
 
+  async function generateLightGrungeAiScript(opts?: {
+    palette?: string;
+    length?: "short" | "standard" | "full";
+    language?: "vi" | "en";
+    audioMode?: KineticAudioMode;
+    nextVariation?: boolean;
+  }) {
+    if (!session.productId || !session.pkbVersion) return;
+    const palette = opts?.palette ?? lightGrungePalette;
+    const length = opts?.length ?? lightGrungeLength;
+    const language = opts?.language ?? lightGrungeLanguage;
+    const audioMode = opts?.audioMode ?? kineticAudioMode;
+    const nextSeed = opts?.nextVariation ? lightGrungeSeed + 1 : lightGrungeSeed;
+    setLightGrungePalette(palette);
+    setLightGrungeLength(length);
+    setLightGrungeLanguage(language);
+    setLightGrungeSeed(nextSeed);
+    setLightGrungeLoading(true);
+    clearError();
+    try {
+      const res = await post<Json>(`products/${session.productId}/light-grunge-script`, {
+        pkb_version: session.pkbVersion,
+        format_length: length,
+        aspect_ratio: ratio === "16:9" ? "16:9" : "9:16",
+        language,
+        audio_mode: audioMode,
+        palette_preset: palette,
+        variation_seed: nextSeed,
+        previous_summary: opts?.nextVariation && lightGrungeScript?.summary ? lightGrungeScript.summary : null,
+        crawl_job_id: session.crawlJobId ?? null,
+      });
+      if (Array.isArray(res.scenes) && res.scenes.length > 0) {
+        setLightGrungeScript(res as unknown as LightGrungeScriptDraft);
+      }
+      if (text(res.detected_brand_color)) {
+        setLightGrungeBrandColor(text(res.detected_brand_color));
+      }
+      setStatus(`Đã tạo kịch bản Light Grunge Editorial #${nextSeed} từ PKB.`);
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setLightGrungeLoading(false);
+    }
+  }
+
   async function generateExplainerHostAiScript(opts?: {
     gender?: "auto" | "female" | "male" | "neutral";
     length?: "short" | "standard" | "full";
@@ -3171,7 +3329,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           caption_style: cap.usesCaptionStyle ? captionStyle : "clean-minimal",
           aspect_ratio: effectiveRatio,
           resolution,
-          tts_voice: cap.usesTtsVoice && ((template !== "kinetic-promo" && template !== "modular-composer" && template !== "explainer-host" && template !== "brand-ribbon") || kineticAudioMode === "voiceover") && voice && voice !== "auto" ? voice : undefined,
+          tts_voice: cap.usesTtsVoice && ((template !== "kinetic-promo" && template !== "modular-composer" && template !== "explainer-host" && template !== "brand-ribbon" && template !== "light-grunge") || kineticAudioMode === "voiceover") && voice && voice !== "auto" ? voice : undefined,
           sfx_preset: sfxPreset || (template === "modular-saas" ? "ui-minimal" : (template === "kinetic-promo" || template === "stomp-typo" || template === "swiss-lab") ? "dramatic" : "subtle"),
           bgm_preset: bgmPreset || "none",
           use_elevenlabs_audio: (template === "modular-saas" || template === "stomp-typo" || template === "swiss-lab" || (template === "kinetic-promo" && kineticAudioMode === "music-sfx")) ? true : undefined,
@@ -3190,6 +3348,14 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           music_mv_script: template === "music-mv" && musicMvScript ? musicMvScript : undefined,
           explainer_script: template === "explainer-host" && explainerHostScript ? explainerHostScript : undefined,
           brand_ribbon_script: template === "brand-ribbon" && brandRibbonScript ? brandRibbonScript : undefined,
+          light_grunge_script: template === "light-grunge" && lightGrungeScript ? lightGrungeScript : undefined,
+          ...(template === "light-grunge" ? {
+            audio_mode: kineticAudioMode,
+            format_length: lightGrungeLength,
+            language: lightGrungeLanguage,
+            palette_preset: lightGrungePalette,
+            brand_accent: lightGrungeBrandColor || detectedColors[0] || undefined,
+          } : {}),
           ...(template === "brand-ribbon" ? {
             audio_mode: kineticAudioMode,
             format_length: brandRibbonLength,
@@ -5571,6 +5737,149 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                         />
                       </label>
                     ))}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : template === "light-grunge" ? (
+            <>
+              <div className="local-p1-control-block local-p1-kinetic-box">
+                <div className="local-p1-palette-head">
+                  <div>
+                    <h3 className="local-p1-section-title">2. Light Grunge Editorial (Giấy Grunge &amp; Cọ Mực · 9:16 &amp; 16:9)</h3>
+                    <p className="local-p1-help">
+                      Phong cách tạp chí nghệ thuật với <strong>giấy grunge stop-motion</strong>, chữ Serif đậm nét, vệt cọ sơn thương hiệu, khung <code>[ ]</code> quét cọ &amp; lưới ảnh cắt mảnh. Hỗ trợ <strong>1 giọng đọc TTS liền mạch</strong> hoặc <strong>nhạc nhịp nhanh không lời đọc</strong>.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="secondary-button local-p1-icon-btn"
+                    disabled={busy || lightGrungeLoading}
+                    onClick={() => void generateLightGrungeAiScript({ nextVariation: Boolean(lightGrungeScript) })}
+                  >
+                    <Sparkles size={13.5} strokeWidth={2} aria-hidden="true" />
+                    {lightGrungeLoading
+                      ? "Đang biên đạo kịch bản…"
+                      : lightGrungeScript
+                        ? `Đổi kịch bản & biến thể (#${lightGrungeSeed + 1})`
+                        : "AI viết kịch bản Light Grunge"}
+                  </button>
+                </div>
+
+                <div className="local-p1-config">
+                  <label className="wide">
+                    Bảng phối màu &amp; giấy grunge
+                    <select value={lightGrungePalette} onChange={event => setLightGrungePalette(event.target.value)}>
+                      {LIGHT_GRUNGE_PALETTE_OPTIONS.map(item => (
+                        <option key={item.id} value={item.id}>{item.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Thời lượng &amp; nhịp cảnh
+                    <select
+                      value={lightGrungeLength}
+                      onChange={event => {
+                        const v = event.target.value;
+                        setLightGrungeLength(v === "short" || v === "full" ? v : "standard");
+                      }}
+                    >
+                      {LIGHT_GRUNGE_LEN_OPTIONS.map(item => (
+                        <option key={item.id} value={item.id}>{item.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Ngôn ngữ kịch bản
+                    <select
+                      value={lightGrungeLanguage}
+                      onChange={event => setLightGrungeLanguage(event.target.value === "en" ? "en" : "vi")}
+                    >
+                      <option value="vi">Tiếng Việt</option>
+                      <option value="en">English</option>
+                    </select>
+                  </label>
+                  <label>
+                    Tỷ lệ khung hình
+                    <select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}>
+                      <option>9:16</option>
+                      <option>16:9</option>
+                    </select>
+                  </label>
+                  <label>
+                    Độ phân giải
+                    <select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}>
+                      <option>720p</option>
+                      <option>1080p</option>
+                    </select>
+                  </label>
+                  <label>
+                    Chế độ âm thanh
+                    <select
+                      value={kineticAudioMode}
+                      onChange={event => setKineticAudioMode(event.target.value === "music-sfx" ? "music-sfx" : "voiceover")}
+                    >
+                      <option value="voiceover">1 Giọng đọc TTS + Nhạc nền tự giảm âm</option>
+                      <option value="music-sfx">Nhạc nhịp nhanh + SFX (không lời đọc)</option>
+                    </select>
+                  </label>
+                  {kineticAudioMode === "voiceover" && (
+                    <label>
+                      Giọng đọc
+                      <select value={voice} onChange={event => changeVideoPreference({ voice: event.target.value })}>
+                        {videoVoices.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  <label>
+                    Âm thanh SFX
+                    <select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>
+                      {sfxPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                    </select>
+                  </label>
+                  <label className="wide">
+                    Nhạc nền (BGM)
+                    <select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>
+                      {bgmPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                    </select>
+                  </label>
+                </div>
+
+                {lightGrungeScript && lightGrungeScript.scenes.length > 0 && (
+                  <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
+                    <span className="local-p1-help">
+                      <strong>Kịch bản {lightGrungeScript.scenes.length} phân cảnh</strong>{" "}
+                      {kineticAudioMode === "voiceover"
+                        ? "— chỉnh trực tiếp lời đọc từng cảnh:"
+                        : "— tóm tắt chữ hiển thị & nhịp chuyển cảnh (không lời đọc):"}
+                    </span>
+                    {lightGrungeScript.scenes.map((sc, idx) => {
+                      const visualSummary = summarizeGrungeSceneVisual(sc.data);
+                      return (
+                        <div key={sc.scene_id} style={{ display: "grid", gap: 4 }}>
+                          <span className="local-p1-help">
+                            <strong>#{idx + 1} · {sc.scene_type}</strong> (~{sc.duration_s}s)
+                            {visualSummary ? ` · Chữ trên khung hình: "${visualSummary}"` : ""}
+                          </span>
+                          {kineticAudioMode === "voiceover" && (
+                            <textarea
+                              rows={2}
+                              value={sc.narration}
+                              onChange={event => {
+                                const val = event.target.value;
+                                setLightGrungeScript(prev => {
+                                  if (!prev) return prev;
+                                  return {
+                                    ...prev,
+                                    scenes: prev.scenes.map((item, i) => i === idx ? { ...item, narration: val } : item),
+                                  };
+                                });
+                              }}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
