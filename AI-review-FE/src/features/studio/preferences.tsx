@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Language, Theme } from "./model";
 export type VideoView = "grid" | "list";
 export type WorkflowMode = "manual" | "automation";
@@ -48,4 +48,15 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     date: value => new Date(value).toLocaleString(locale, { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "short", timeStyle: "short" }),
   }}>{children}</Context.Provider>;
 }
+// Dùng cho màn hình lỗi nằm ngoài PreferencesProvider (ErrorBoundary, global-error): đọc ngôn ngữ đã lưu, mặc định "vi".
+function subscribeLanguage(callback: () => void) { window.addEventListener("storage", callback); return () => window.removeEventListener("storage", callback); }
+function storedLanguage(): Language { try { return localStorage.getItem("reviewlab.language") === "en" ? "en" : "vi"; } catch { return "vi"; } }
+export function useSafeTranslate(): { language: Language; t: (vi: string, en: string) => string } {
+  const context = useContext(Context);
+  const stored = useSyncExternalStore(subscribeLanguage, storedLanguage, () => "vi" as Language);
+  const language = context?.language ?? stored;
+  return { language, t: (vi, en) => language === "vi" ? vi : en };
+}
+// Dùng ngoài component/hook (hàm module, lỗi ném ra): đọc ngôn ngữ đã lưu tại thời điểm gọi, mặc định "vi".
+export function translateNow(vi: string, en: string): string { return typeof window !== "undefined" && storedLanguage() === "en" ? en : vi; }
 export function usePreferences() { const value = useContext(Context); if (!value) throw new Error("PreferencesProvider required"); return value; }

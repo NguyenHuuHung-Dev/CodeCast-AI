@@ -1,3 +1,5 @@
+import { translateNow as tNow } from "@/features/studio/preferences";
+
 export type SwissStoryAngle =
   | "product-showreel"
   | "tech-deepdive"
@@ -23,28 +25,29 @@ export type SwissSceneItem = {
   enabled?: boolean;
 };
 
-export const SWISS_LANGUAGES: ReadonlyArray<{ id: SwissLanguage; label: string; desc: string }> = [
-  { id: "en", label: "English (Chuẩn Showreel)", desc: "Tối giản sắc nét kiểu Swiss Editorial gốc" },
-  { id: "vi", label: "Tiếng Việt", desc: "Dịch nhãn ngắn gọn sang tiếng Việt từ PKB" },
+export const SWISS_LANGUAGES: ReadonlyArray<{ id: SwissLanguage; label: string; labelEn?: string; desc: string; descEn?: string }> = [
+  { id: "en", label: "English (Chuẩn Showreel)", labelEn: "English (Showreel standard)", desc: "Tối giản sắc nét kiểu Swiss Editorial gốc", descEn: "Sharp minimalism in the original Swiss Editorial style" },
+  { id: "vi", label: "Tiếng Việt", labelEn: "Vietnamese", desc: "Dịch nhãn ngắn gọn sang tiếng Việt từ PKB", descEn: "Short labels translated into Vietnamese from the PKB" },
 ];
 
-export const SWISS_STORY_ANGLES: ReadonlyArray<{ id: SwissStoryAngle; label: string; desc: string }> = [
-  { id: "product-showreel", label: "Product Showreel", desc: "Đủ 9 cảnh chuẩn: Radar → 4 Verbs → 3D Cards → Bento → Outro" },
-  { id: "tech-deepdive", label: "Tech Deep-Dive", desc: "Xoáy sâu kiến trúc, tính năng, tốc độ & đồng bộ hệ thống" },
-  { id: "problem-system", label: "Problem → System", desc: "Cắt bỏ thao tác rối sang luồng vận hành mượt mà" },
-  { id: "launch-metrics", label: "Launch & Metrics", desc: "Đẩy mạnh chỉ số, giá gói thật & điểm chuyển đổi" },
+export const SWISS_STORY_ANGLES: ReadonlyArray<{ id: SwissStoryAngle; label: string; labelEn?: string; desc: string; descEn?: string }> = [
+  { id: "product-showreel", label: "Product Showreel", desc: "Đủ 9 cảnh chuẩn: Radar → 4 Verbs → 3D Cards → Bento → Outro", descEn: "All 9 standard scenes: Radar → 4 Verbs → 3D Cards → Bento → Outro" },
+  { id: "tech-deepdive", label: "Tech Deep-Dive", desc: "Xoáy sâu kiến trúc, tính năng, tốc độ & đồng bộ hệ thống", descEn: "Dive into architecture, features, speed & system sync" },
+  { id: "problem-system", label: "Problem → System", desc: "Cắt bỏ thao tác rối sang luồng vận hành mượt mà", descEn: "Cut tangled steps for a smooth workflow" },
+  { id: "launch-metrics", label: "Launch & Metrics", desc: "Đẩy mạnh chỉ số, giá gói thật & điểm chuyển đổi", descEn: "Push metrics, real plan pricing & conversion points" },
 ];
 
-export const SWISS_FORMAT_LENGTHS: ReadonlyArray<{ id: SwissFormatLength; label: string; desc: string }> = [
-  { id: "fast", label: "Nhanh · 6 cảnh", desc: "~10.5 giây · cực gọn cho Reels" },
-  { id: "standard", label: "Chuẩn · 9 cảnh", desc: "15.0 giây · đúng nhịp 120 BPM gốc" },
-  { id: "full", label: "Đầy đủ · 10 cảnh", desc: "~19.0 giây · thêm nhịp trình diễn" },
+export const SWISS_FORMAT_LENGTHS: ReadonlyArray<{ id: SwissFormatLength; label: string; labelEn?: string; desc: string; descEn?: string }> = [
+  { id: "fast", label: "Nhanh · 6 cảnh", labelEn: "Fast · 6 scenes", desc: "~10.5 giây · cực gọn cho Reels", descEn: "~10.5 seconds · very compact for Reels" },
+  { id: "standard", label: "Chuẩn · 9 cảnh", labelEn: "Standard · 9 scenes", desc: "15.0 giây · đúng nhịp 120 BPM gốc", descEn: "15.0 seconds · on the original 120 BPM beat" },
+  { id: "full", label: "Đầy đủ · 10 cảnh", labelEn: "Full · 10 scenes", desc: "~19.0 giây · thêm nhịp trình diễn", descEn: "~19.0 seconds · extra showcase beat" },
 ];
 
 export const SWISS_PALETTE_PRESETS: ReadonlyArray<{
   id: SwissPalettePresetId;
   name: string;
   desc: string;
+  descEn?: string;
   dark: string;
   accent: string;
   paper: string;
@@ -56,7 +59,7 @@ export const SWISS_PALETTE_PRESETS: ReadonlyArray<{
   {
     id: "vermilion-carbon",
     name: "Vermilion Carbon",
-    desc: "Đen carbon · Đỏ cam · Giấy kem (Chuẩn video gốc)",
+    desc: "Đen carbon · Đỏ cam · Giấy kem (Chuẩn video gốc)", descEn: "Carbon black · Red-orange · Cream paper (original video standard)",
     dark: "#111111",
     accent: "#E53E22",
     paper: "#EAE8E1",
@@ -68,7 +71,7 @@ export const SWISS_PALETTE_PRESETS: ReadonlyArray<{
   {
     id: "cobalt-paper",
     name: "Cobalt Paper",
-    desc: "Xanh đêm · Xanh Cobalt · Giấy sáng (Tech SaaS)",
+    desc: "Xanh đêm · Xanh Cobalt · Giấy sáng (Tech SaaS)", descEn: "Night blue · Cobalt blue · Light paper (Tech SaaS)",
     dark: "#0E1320",
     accent: "#2563EB",
     paper: "#EFEFE9",
@@ -80,7 +83,7 @@ export const SWISS_PALETTE_PRESETS: ReadonlyArray<{
   {
     id: "emerald-noir",
     name: "Emerald Noir",
-    desc: "Đen lục · Ngọc bích · Giấy xám (AI / Devtool)",
+    desc: "Đen lục · Ngọc bích · Giấy xám (AI / Devtool)", descEn: "Green black · Jade · Grey paper (AI / Devtool)",
     dark: "#0C110E",
     accent: "#10B981",
     paper: "#EAECE7",
@@ -92,7 +95,7 @@ export const SWISS_PALETTE_PRESETS: ReadonlyArray<{
   {
     id: "amber-studio",
     name: "Amber Studio",
-    desc: "Đen ấm · Hổ phách · Giấy kem (Design Studio)",
+    desc: "Đen ấm · Hổ phách · Giấy kem (Design Studio)", descEn: "Warm black · Amber · Cream paper (Design Studio)",
     dark: "#12100E",
     accent: "#F59E0B",
     paper: "#F0ECE3",
@@ -104,7 +107,7 @@ export const SWISS_PALETTE_PRESETS: ReadonlyArray<{
   {
     id: "magenta-slate",
     name: "Magenta Slate",
-    desc: "Đen mận · Hồng đỏ · Giấy sáng (Creative Agency)",
+    desc: "Đen mận · Hồng đỏ · Giấy sáng (Creative Agency)", descEn: "Plum black · Rose red · Light paper (Creative Agency)",
     dark: "#120C14",
     accent: "#E11D84",
     paper: "#F3EDF1",
@@ -116,7 +119,7 @@ export const SWISS_PALETTE_PRESETS: ReadonlyArray<{
   {
     id: "acid-graphite",
     name: "Acid Graphite",
-    desc: "Than chì · Xanh chanh · Giấy xám (Tech Launch)",
+    desc: "Than chì · Xanh chanh · Giấy xám (Tech Launch)", descEn: "Graphite · Lime green · Grey paper (Tech Launch)",
     dark: "#0E110C",
     accent: "#84CC16",
     paper: "#EEF1E8",
@@ -128,7 +131,7 @@ export const SWISS_PALETTE_PRESETS: ReadonlyArray<{
   {
     id: "brand-lab",
     name: "Brand Lab",
-    desc: "Tự lấy màu thương hiệu web + Đen + Giấy kem",
+    desc: "Tự lấy màu thương hiệu web + Đen + Giấy kem", descEn: "Auto-picks the website brand colour + Black + Cream paper",
     dark: "#111111",
     accent: "#E53E22",
     paper: "#EAE8E1",
@@ -139,10 +142,10 @@ export const SWISS_PALETTE_PRESETS: ReadonlyArray<{
   },
 ];
 
-export const SWISS_TEMPOS: ReadonlyArray<{ id: SwissTempo; label: string }> = [
-  { id: 116, label: "116 BPM · Đĩnh đạc" },
-  { id: 120, label: "120 BPM · Chuẩn Showreel gốc" },
-  { id: 128, label: "128 BPM · Tăng tốc" },
+export const SWISS_TEMPOS: ReadonlyArray<{ id: SwissTempo; label: string; labelEn?: string }> = [
+  { id: 116, label: "116 BPM · Đĩnh đạc", labelEn: "116 BPM · Steady" },
+  { id: 120, label: "120 BPM · Chuẩn Showreel gốc", labelEn: "120 BPM · Original Showreel standard" },
+  { id: 128, label: "128 BPM · Tăng tốc", labelEn: "128 BPM · Speeding up" },
 ];
 
 export const SWISS_SCENE_LABELS: Record<string, string> = {
@@ -155,6 +158,18 @@ export const SWISS_SCENE_LABELS: Record<string, string> = {
   fluid_metaball: "06 · Giọt Lỏng Gooey",
   rhythm_marquee: "07 · 7 Dải Chữ Ngược Chiều",
   editorial_outro: "Outro · Thương Hiệu & CTA",
+};
+
+export const SWISS_SCENE_LABELS_EN: Record<string, string> = {
+  init_radar: "00 · Startup Radar",
+  type_verbs: "01 · 4 Verbs (Cap/Baseline)",
+  form_geometry: "02 · Bauhaus Geometry",
+  particle_system: "03 · 3D Particle Sphere",
+  depth_carousel: "04 · 3D Card Carousel (Web Images)",
+  bento_interface: "05 · Bento KPI Dashboard",
+  fluid_metaball: "06 · Gooey Liquid Drops",
+  rhythm_marquee: "07 · 7 Counter-Direction Text Bands",
+  editorial_outro: "Outro · Brand & CTA",
 };
 
 export function readSwissSceneSummary(scene: SwissSceneItem): { primary: string; secondary: string } {
@@ -172,13 +187,13 @@ export function readSwissSceneSummary(scene: SwissSceneItem): { primary: string;
     case "particle_system":
       return { primary: String(d.word ?? ""), secondary: "3D Fibonacci Particle Sphere" };
     case "depth_carousel":
-      return { primary: String(d.marquee ?? ""), secondary: "Băng chuyền 8 thẻ xoay 3D" };
+      return { primary: String(d.marquee ?? ""), secondary: tNow("Băng chuyền 8 thẻ xoay 3D", "8-card 3D rotating carousel") };
     case "bento_interface":
       return { primary: `${String(d.big_value ?? "")} · ${String(d.big_label ?? "")}`, secondary: String(d.status_pill ?? "") };
     case "fluid_metaball":
       return { primary: String(d.word ?? ""), secondary: "Gooey Metaball SVG Filter" };
     case "rhythm_marquee":
-      return { primary: `${String(d.word ?? "")} / ${String(d.word_alt ?? "")}`, secondary: "7 dải chữ chạy ngược chiều" };
+      return { primary: `${String(d.word ?? "")} / ${String(d.word_alt ?? "")}`, secondary: tNow("7 dải chữ chạy ngược chiều", "7 text bands running in opposite directions") };
     case "editorial_outro":
       return { primary: String(d.brand ?? ""), secondary: String(d.subtitle ?? "") };
     default:
