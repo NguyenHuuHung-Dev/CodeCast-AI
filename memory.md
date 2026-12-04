@@ -80,6 +80,9 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 - **Chống cắt chữ & lỗi PTS:** Đã thêm `assets/stage_utils.js` (`StageUtils.fitText` + `freezeCssAnimations`) vào toàn bộ stage HTML, `text_budget.py` khóa số từ/ký tự ở cả JSON Schema & prompt cho các script generator, và vá `setpts=...*(PTS-STARTPTS)` trong `ffmpeg.py`.
 - **CI Monorepo:** Đã gom CI thống nhất lên [`.github/workflows/ci.yml`](.github/workflows/ci.yml) ở root (tự phát hiện thay đổi cho `worker` và `web`, chạy `ruff` + `pyright` + `pytest` và `eslint` + `tsc` + `pnpm test`).
 
+### G. Song ngữ giao diện VI/EN (04/12/2026)
+- UI dùng `usePreferences().t(vi, en)` (mặc định `vi`, khoá `reviewlab.language`). Ngoài component: `translateNow(vi, en)` (import `tNow`); màn lỗi ngoài provider: `useSafeTranslate()`. Mảng tuỳ chọn cấp module dùng quy ước trường anh em `label`/`labelEn`, `desc`/`descEn`, `audioBadge`/`audioBadgeEn`, `*_SCENE_LABELS_EN`. Ngôn ngữ kịch bản/video đầu ra là cài đặt riêng theo template, không gắn với ngôn ngữ UI. Không dịch prompt LLM, `note:` gửi backend, lý do ghi sổ token.
+
 ---
 
 ## 2. Nhật ký công việc đã làm (Session Log)
