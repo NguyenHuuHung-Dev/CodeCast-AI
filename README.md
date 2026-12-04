@@ -110,6 +110,11 @@ flowchart LR
 | **Editorial / 2D** | `explainer-host` | `9:16` & `16:9` | Parallel Playwright → FFmpeg | Nhân vật Host 2D SVG biến hóa 4 lớp (giới tính, 10 kiểu tóc, 6 kính, phụ kiện, bảng màu/nền/khung thẻ/bố cục), nhép khẩu hình RMS & **13 micro-scene** |
 | **Editorial / Kinetic** | `brand-ribbon` | `16:9` & `9:16` | Parallel Playwright → FFmpeg | Đường cong Bézier ruy-băng đa sắc, con trỏ Figma kéo bo góc & đa giác, Pill Portal Zoom, biến thể 4 lớp & **12 phân cảnh** |
 | **Editorial / Grunge** | `light-grunge` | `9:16` & `16:9` | Parallel Playwright → FFmpeg | Tạp chí giấy grunge stop-motion 8fps PRNG, chữ Serif đậm, cọ sơn SVG `feDisplacementMap`, 6 bảng màu (gồm `ink-noir`), biến thể 4 lớp & **12 phân cảnh** (Voiceover hoặc `music-sfx` nhanh) |
+| **Library** | `dem-nguoc` | `16:9` & `9:16` | Playwright → FFmpeg (`template_library.py`) | Top 3→1 kiểu brutal-pop: nền màu phẳng mỗi cảnh, thẻ viền đen, chữ Anton, tiếng pop, chuyển cảnh `skew` |
+| **Library** | `ban-tin` | `16:9` & `9:16` | Playwright → FFmpeg (`template_library.py`) | Kiểu thời sự: nền navy, khối đỏ chéo, nhãn TIN NHANH, từ khoá tô vàng, camera đẩy chậm |
+| **Library** | `neon` | `16:9` & `9:16` | Playwright → FFmpeg (`template_library.py`) | Synthwave: sàn lưới hồng–lục lam, mặt trời vạch ngang, viền neon, chuyển cảnh `glitch` |
+| **Library** | `pixel` | `16:9` & `9:16` | Playwright → FFmpeg (`template_library.py`) | Game 8-bit: font VT323, vạch quét CRT, hộp thoại góc khía, chuyển cảnh pixel |
+| **Library** | `chia-doi` | `9:16` & `16:9` | Playwright → FFmpeg (`template_library.py`) | Split screen: nửa trên là clip thao tác thật, nửa dưới là tiêu đề + phụ đề + thanh giọng đọc |
 | **Music MV** | `music-mv` | `9:16` & `16:9` | Parallel Playwright → FFmpeg | Sáng tác bài hát rap/pop có vocal bằng ElevenLabs Music AI (hoặc upload `.mp3`/`.wav`), Scribe STT căn Karaoke từng từ, hoạt hình 2D nhún BPM/RMS |
 
 > **4 preset cổ điển (Legacy):** `short-countdown`, `animation`, `cinematic`, `vintage` vẫn được duy trì tương thích ngược trong hệ thống.
