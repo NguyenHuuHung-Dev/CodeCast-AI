@@ -1,3 +1,5 @@
+import { translateNow as tNow } from "@/features/studio/preferences";
+
 export type TemplateDurationOption = {
   seconds: number;
   labelVi: string;
@@ -16,6 +18,7 @@ export type TemplateCapability = {
   audioModeToggle?: boolean;
   supportsLanguage?: boolean;
   audioBadge?: string;
+  audioBadgeEn?: string;
   defaultDuration: number;
   durationOptions: readonly TemplateDurationOption[];
   usesSharedScript: boolean;
@@ -86,7 +89,7 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
     usesTransition: false,
     usesCaptionStyle: false,
     usesTtsVoice: false,
-    audioBadge: "Chỉ nhạc + SFX",
+    audioBadge: "Chỉ nhạc + SFX", audioBadgeEn: "Music + SFX only",
     defaultDuration: 36,
     durationOptions: [
       { seconds: 26, labelVi: "~26s · 6 cảnh", labelEn: "~26s · 6 scenes", formatLength: "short" },
@@ -104,7 +107,7 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
     usesCaptionStyle: false,
     usesTtsVoice: false,
     supportsLanguage: true,
-    audioBadge: "Beat 128 BPM · Không giọng đọc",
+    audioBadge: "Beat 128 BPM · Không giọng đọc", audioBadgeEn: "128 BPM beat · No narration",
     defaultDuration: 16,
     durationOptions: [
       { seconds: 11, labelVi: "~11s · 7 beat", labelEn: "~11s · 7 beats", formatLength: "teaser" },
@@ -123,7 +126,7 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
     usesCaptionStyle: false,
     usesTtsVoice: false,
     supportsLanguage: true,
-    audioBadge: "Beat 120 BPM · Không giọng đọc",
+    audioBadge: "Beat 120 BPM · Không giọng đọc", audioBadgeEn: "120 BPM beat · No narration",
     defaultDuration: 15,
     durationOptions: [
       { seconds: 11, labelVi: "~11s · 6 cảnh", labelEn: "~11s · 6 scenes", formatLength: "fast" },
@@ -158,7 +161,7 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
     usesCaptionStyle: false,
     usesTtsVoice: false,
     supportsLanguage: true,
-    audioBadge: "Bài hát AI có Vocal / Nhạc upload · Karaoke từng từ",
+    audioBadge: "Bài hát AI có Vocal / Nhạc upload · Karaoke từng từ", audioBadgeEn: "AI song with vocals / Uploaded music · Word-by-word karaoke",
     defaultDuration: 30,
     durationOptions: [
       { seconds: 30, labelVi: "~30s · Nhanh (~480 credits)", labelEn: "~30s · Short (~480 credits)", formatLength: "short" },
@@ -264,23 +267,24 @@ export type ModularSceneItem = {
   enabled?: boolean;
 };
 
-export const MODULAR_STORY_ANGLES: ReadonlyArray<{ id: ModularStoryAngle; label: string; desc: string }> = [
-  { id: "launch", label: "Ra mắt tổng quan", desc: "Giới thiệu thương hiệu → bộ tính năng → CTA" },
-  { id: "pain-solution", label: "Nỗi đau → Giải pháp", desc: "Đánh thẳng điểm nghẽn rồi bật cách giải quyết" },
-  { id: "feature-deepdive", label: "Xoáy sâu tính năng", desc: "Tập trung 3–4 tính năng đinh + ảnh giao diện" },
-  { id: "proof-pricing", label: "Bằng chứng & Bảng giá", desc: "Đẩy mạnh số liệu, gói miễn phí & chuyển đổi" },
+export const MODULAR_STORY_ANGLES: ReadonlyArray<{ id: ModularStoryAngle; label: string; labelEn?: string; desc: string; descEn?: string }> = [
+  { id: "launch", label: "Ra mắt tổng quan", labelEn: "Overview launch", desc: "Giới thiệu thương hiệu → bộ tính năng → CTA", descEn: "Brand intro → feature set → CTA" },
+  { id: "pain-solution", label: "Nỗi đau → Giải pháp", labelEn: "Pain point → Solution", desc: "Đánh thẳng điểm nghẽn rồi bật cách giải quyết", descEn: "Hit the bottleneck head-on, then reveal the fix" },
+  { id: "feature-deepdive", label: "Xoáy sâu tính năng", labelEn: "Deep dive into features", desc: "Tập trung 3–4 tính năng đinh + ảnh giao diện", descEn: "Focus on 3–4 key features + UI screenshots" },
+  { id: "proof-pricing", label: "Bằng chứng & Bảng giá", labelEn: "Proof & Pricing", desc: "Đẩy mạnh số liệu, gói miễn phí & chuyển đổi", descEn: "Push figures, the free plan & conversion" },
 ];
 
-export const MODULAR_FORMAT_LENGTHS: ReadonlyArray<{ id: ModularFormatLength; label: string; desc: string }> = [
-  { id: "short", label: "Nhanh · 6 cảnh", desc: "~26 giây · hợp ads / social" },
-  { id: "standard", label: "Tiêu chuẩn · 8 cảnh", desc: "~36 giây · cân bằng nội dung" },
-  { id: "full", label: "Đầy đủ · 11 cảnh", desc: "~48 giây · full launch film" },
+export const MODULAR_FORMAT_LENGTHS: ReadonlyArray<{ id: ModularFormatLength; label: string; labelEn?: string; desc: string; descEn?: string }> = [
+  { id: "short", label: "Nhanh · 6 cảnh", labelEn: "Fast · 6 scenes", desc: "~26 giây · hợp ads / social", descEn: "~26 seconds · suits ads / social" },
+  { id: "standard", label: "Tiêu chuẩn · 8 cảnh", labelEn: "Standard · 8 scenes", desc: "~36 giây · cân bằng nội dung", descEn: "~36 seconds · balanced content" },
+  { id: "full", label: "Đầy đủ · 11 cảnh", labelEn: "Full · 11 scenes", desc: "~48 giây · full launch film", descEn: "~48 seconds · full launch film" },
 ];
 
 export const MODULAR_PALETTE_PRESETS: ReadonlyArray<{
   id: ModularPalettePresetId;
   name: string;
   desc: string;
+  descEn?: string;
   dark: boolean;
   paper: string;
   ink: string;
@@ -290,7 +294,7 @@ export const MODULAR_PALETTE_PRESETS: ReadonlyArray<{
   {
     id: "swiss-classic",
     name: "Swiss Classic",
-    desc: "Giấy sáng Bauhaus · xanh rừng, hồng, vàng, cyan",
+    desc: "Giấy sáng Bauhaus · xanh rừng, hồng, vàng, cyan", descEn: "Light Bauhaus paper · forest green, pink, yellow, cyan",
     dark: false,
     paper: "#F3F4F4",
     ink: "#111315",
@@ -300,7 +304,7 @@ export const MODULAR_PALETTE_PRESETS: ReadonlyArray<{
   {
     id: "brand-adaptive",
     name: "Brand Adaptive",
-    desc: "Tự lấy màu thương hiệu web & phối hòa sắc",
+    desc: "Tự lấy màu thương hiệu web & phối hòa sắc", descEn: "Auto-picks the website brand colour & blends a harmonious palette",
     dark: false,
     paper: "#F5F5F4",
     ink: "#111315",
@@ -310,7 +314,7 @@ export const MODULAR_PALETTE_PRESETS: ReadonlyArray<{
   {
     id: "midnight-neon",
     name: "Midnight Neon",
-    desc: "Nền tối sâu · tím điện, xanh neon, cyan",
+    desc: "Nền tối sâu · tím điện, xanh neon, cyan", descEn: "Deep dark background · electric purple, neon blue, cyan",
     dark: true,
     paper: "#0C1017",
     ink: "#F8FAFC",
@@ -320,7 +324,7 @@ export const MODULAR_PALETTE_PRESETS: ReadonlyArray<{
   {
     id: "warm-editorial",
     name: "Warm Editorial",
-    desc: "Giấy kem ấm · xanh navy, cam đất, đỏ gạch",
+    desc: "Giấy kem ấm · xanh navy, cam đất, đỏ gạch", descEn: "Warm cream paper · navy blue, earthy orange, brick red",
     dark: false,
     paper: "#F7F1E5",
     ink: "#1C1917",
@@ -330,7 +334,7 @@ export const MODULAR_PALETTE_PRESETS: ReadonlyArray<{
   {
     id: "minimal-mono",
     name: "Minimal Mono",
-    desc: "Đen trắng tối giản + 1 màu nhấn thương hiệu",
+    desc: "Đen trắng tối giản + 1 màu nhấn thương hiệu", descEn: "Minimal black & white + 1 brand accent colour",
     dark: false,
     paper: "#FAFAFA",
     ink: "#09090B",
@@ -340,7 +344,7 @@ export const MODULAR_PALETTE_PRESETS: ReadonlyArray<{
   {
     id: "nordic-cobalt",
     name: "Nordic Cobalt",
-    desc: "Giấy xanh lạnh Bắc Âu · cobalt, cyan, tím chàm",
+    desc: "Giấy xanh lạnh Bắc Âu · cobalt, cyan, tím chàm", descEn: "Cool Nordic blue paper · cobalt, cyan, indigo",
     dark: false,
     paper: "#EEF3FB",
     ink: "#0F172A",
@@ -350,7 +354,7 @@ export const MODULAR_PALETTE_PRESETS: ReadonlyArray<{
   {
     id: "terracotta-studio",
     name: "Terracotta Studio",
-    desc: "Giấy ấm đất nung · cam gạch, ngọc lục, san hô",
+    desc: "Giấy ấm đất nung · cam gạch, ngọc lục, san hô", descEn: "Warm terracotta paper · brick orange, emerald, coral",
     dark: false,
     paper: "#FBF3EC",
     ink: "#1F1612",
@@ -359,28 +363,28 @@ export const MODULAR_PALETTE_PRESETS: ReadonlyArray<{
   },
 ];
 
-export const MODULAR_TEXTURES: ReadonlyArray<{ id: ModularGridTexture; label: string }> = [
-  { id: "grid", label: "Lưới kiến trúc" },
-  { id: "dots", label: "Chấm bi (Dots)" },
-  { id: "blueprint", label: "Lưới Blueprint kép" },
-  { id: "clean", label: "Phẳng tối giản" },
+export const MODULAR_TEXTURES: ReadonlyArray<{ id: ModularGridTexture; label: string; labelEn?: string }> = [
+  { id: "grid", label: "Lưới kiến trúc", labelEn: "Architectural grid" },
+  { id: "dots", label: "Chấm bi (Dots)", labelEn: "Polka dots" },
+  { id: "blueprint", label: "Lưới Blueprint kép", labelEn: "Double blueprint grid" },
+  { id: "clean", label: "Phẳng tối giản", labelEn: "Flat minimal" },
 ];
 
-export const MODULAR_INTRO_STYLES: ReadonlyArray<{ id: ModularIntroStyle; label: string }> = [
-  { id: "tunnel", label: "12-Tier Tunnel (Zoom sâu)" },
-  { id: "mosaic-split", label: "Mosaic Split (Tách cửa)" },
-  { id: "kinetic-stamp", label: "Kinetic Stamp (Dập chữ)" },
+export const MODULAR_INTRO_STYLES: ReadonlyArray<{ id: ModularIntroStyle; label: string; labelEn?: string }> = [
+  { id: "tunnel", label: "12-Tier Tunnel (Zoom sâu)", labelEn: "12-Tier Tunnel (Deep zoom)" },
+  { id: "mosaic-split", label: "Mosaic Split (Tách cửa)", labelEn: "Mosaic Split (Door split)" },
+  { id: "kinetic-stamp", label: "Kinetic Stamp (Dập chữ)", labelEn: "Kinetic Stamp (Text stamp)" },
 ];
 
-export const MODULAR_OUTRO_STYLES: ReadonlyArray<{ id: ModularOutroStyle; label: string }> = [
-  { id: "skyline", label: "Bauhaus Skyline (Sóng cột)" },
-  { id: "logo-card", label: "Clean Logo Card (Thẻ tối giản)" },
+export const MODULAR_OUTRO_STYLES: ReadonlyArray<{ id: ModularOutroStyle; label: string; labelEn?: string }> = [
+  { id: "skyline", label: "Bauhaus Skyline (Sóng cột)", labelEn: "Bauhaus Skyline (Column wave)" },
+  { id: "logo-card", label: "Clean Logo Card (Thẻ tối giản)", labelEn: "Clean Logo Card (Minimal card)" },
 ];
 
-export const MODULAR_TEMPOS: ReadonlyArray<{ id: ModularTempo; label: string }> = [
-  { id: 105, label: "105 BPM · Chậm sang trọng" },
-  { id: 120, label: "120 BPM · Chuẩn Studio" },
-  { id: 128, label: "128 BPM · Nhanh sôi động" },
+export const MODULAR_TEMPOS: ReadonlyArray<{ id: ModularTempo; label: string; labelEn?: string }> = [
+  { id: 105, label: "105 BPM · Chậm sang trọng", labelEn: "105 BPM · Slow & elegant" },
+  { id: 120, label: "120 BPM · Chuẩn Studio", labelEn: "120 BPM · Studio standard" },
+  { id: 128, label: "128 BPM · Nhanh sôi động", labelEn: "128 BPM · Fast & lively" },
 ];
 
 export const MODULAR_SCENE_LABELS: Record<string, string> = {
@@ -395,6 +399,20 @@ export const MODULAR_SCENE_LABELS: Record<string, string> = {
   bauhaus_trio: "3 từ khóa nhấn mạnh",
   persona_roller: "Đối tượng phù hợp",
   skyline_outro: "Kết thương hiệu & CTA",
+};
+
+export const MODULAR_SCENE_LABELS_EN: Record<string, string> = {
+  minimal_story: "3-line opener",
+  brand_intro: "Brand intro",
+  hero_modal: "Key message",
+  bento_showcase: "Bento Grid & Web images",
+  ai_prompt_modal: "Visual feature box",
+  venn_chart_split: "Figures & Charts",
+  ai_tree_builder: "3-highlight tree",
+  one_click_ripple: "1-Click activation button",
+  bauhaus_trio: "3 emphasised keywords",
+  persona_roller: "Suitable audiences",
+  skyline_outro: "Brand outro & CTA",
 };
 
 export function readModularSceneSummary(scene: ModularSceneItem): { primary: string; secondary: string } {
@@ -423,7 +441,7 @@ export function readModularSceneSummary(scene: ModularSceneItem): { primary: str
       return { primary: String(d.pre ?? ""), secondary: `[${String(d.button ?? "click")}]` };
     case "bauhaus_trio": {
       const words = Array.isArray(d.words) ? d.words.map(String) : [];
-      return { primary: words.join(" "), secondary: "3 màn Bauhaus liên hoàn" };
+      return { primary: words.join(" "), secondary: tNow("3 màn Bauhaus liên hoàn", "3 linked Bauhaus screens") };
     }
     case "persona_roller": {
       const list = Array.isArray(d.personas) ? d.personas.map(String) : [];
