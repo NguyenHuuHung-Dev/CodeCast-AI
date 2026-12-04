@@ -84,6 +84,34 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-04 — Hoàn thiện song ngữ Việt/Anh cho giao diện (nhánh `feat/i18n-vi-en`)
+
+#### Phạm vi
+- **Giao diện (UI):** dùng lại cơ chế có sẵn `usePreferences().t(vi, en)` (mặc định `vi`, lưu ở `localStorage` khoá `reviewlab.language`), **không thêm thư viện mới**. Dịch phần còn thiếu của `flow.tsx` (~660 chuỗi), `pipeline.tsx`, các màn lỗi và 4 file cấu hình template.
+- **Ngôn ngữ kịch bản/video đầu ra:** pipeline đã hỗ trợ sẵn theo từng template (`Draft.outputLanguage`, `*Language`, `targetScriptLanguage`) và **độc lập** với ngôn ngữ UI → giữ nguyên, không đổi.
+- **Không dịch (cố ý):** prompt gửi LLM, kịch bản mẫu, trường `note:` gửi backend, lý do ghi sổ token, nội dung fallback của kịch bản, chuỗi dùng để so khớp thông báo backend, lỗi ném ra trong `lib/api`, metadata tĩnh, các màn hình chết (`product-detail`, `video-qa`, `portals`, `reviews`).
+- **Chưa đụng (tránh xung đột PR #1 `feat/template-library-presets`):** bảng màu/hiệu ứng và `TEMPLATE_CATALOG` trong `flow.tsx` (~dòng 140–215), `changeTemplate`, `studio/model.ts` (`videoTemplates`, `MOTION_TEMPLATES`, `VALID_STYLES`). Mô tả `use:` của catalog sẽ dịch sau khi PR #1 merge.
+
+#### Quyết định kỹ thuật
+1. `preferences.tsx` thêm `useSafeTranslate()` (đọc ngôn ngữ đã lưu bằng `useSyncExternalStore`, dùng cho màn lỗi nằm ngoài `PreferencesProvider`) và `translateNow(vi, en)` (cho code ở cấp module / lỗi ném ra, đọc ngôn ngữ tại thời điểm gọi).
+2. Mảng tuỳ chọn cấp module dùng cặp `label`/`labelEn`, `desc`/`descEn`, `audioBadge`/`audioBadgeEn`; bản ghi nhãn cảnh có thêm `*_SCENE_LABELS_EN`. Chuỗi VI gốc giữ **nguyên byte**.
+3. `messageOf(error, t)` trong `pipeline.tsx` nhận hàm dịch; ngôn ngữ ngày giờ/số theo `vi-VN` hoặc `en-US`.
+
+#### File sửa
+- `AI-review-FE/src/features/studio/preferences.tsx`
+- `AI-review-FE/src/features/p1-local/flow.tsx`, `stomp-config.ts`, `kinetic-config.ts`, `swiss-config.ts`, `modular-config.ts`
+- `AI-review-FE/src/features/pipeline/pipeline.tsx`, `model.ts`
+- `AI-review-FE/src/features/workspace/error-boundary.tsx`, `AI-review-FE/src/app/global-error.tsx`, `AI-review-FE/src/app/not-found.tsx`
+- `memory.md`
+
+#### Kiểm tra
+- `tsc --noEmit` sạch; `eslint src` 0 lỗi (còn 2 cảnh báo `exhaustive-deps` có sẵn ở `flow.tsx`); `npm test` 42/42 đạt; `next build` thành công.
+
+#### Còn mở
+- Dịch mô tả `use:` của `TEMPLATE_CATALOG` sau khi PR #1 merge. PR #1 đang để chữ tiếng Việt trong trường `en`/`descriptionEn` của 5 template mới — nên sửa ngay trên nhánh đó.
+- Có thể xung đột nhỏ ở `memory.md` với PR #1 (chỉ cần giữ cả hai mục nhật ký).
+- Chưa kiểm tra bằng mắt trên trình duyệt cả hai ngôn ngữ cho toàn bộ luồng (đã qua tsc/build).
+
 ### 2026-12-04 — Đồng bộ `README.md` & `README.en.md` theo đúng hiện trạng hệ thống và đẩy lên `origin/main`
 
 #### Đã làm

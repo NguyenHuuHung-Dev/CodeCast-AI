@@ -63,3 +63,5 @@ export function renderProfile(mode: "preview" | "final", ratios: string[]): stri
 
 export const jobLabels: Record<string, string> = { queued: "Đang chờ", running: "Đang chạy", completed: "Hoàn tất", failed: "Lỗi" };
 export const reviewLabels: Record<string, string> = { draft: "Bản nháp", in_review: "Chờ duyệt", approved: "Đã duyệt", rejected: "Bị từ chối" };
+export const jobLabelsEn: Record<string, string> = { queued: "Queued", running: "Running", completed: "Completed", failed: "Failed" };
+export const reviewLabelsEn: Record<string, string> = { draft: "Draft", in_review: "In review", approved: "Approved", rejected: "Rejected" };
