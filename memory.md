@@ -84,6 +84,17 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-04 — Thêm `CLAUDE.md` gốc cho monorepo (nhánh `feat/template-library-presets`)
+
+#### Đã làm
+1. Viết `CLAUDE.md` ở thư mục gốc: stack, cấu trúc, lệnh chạy/kiểm tra (worker + web, giống CI), luồng dữ liệu, cách một template render hoạt động và checklist các chỗ phải đăng ký khi thêm template ID mới (ffmpeg.py, FE `model.ts`/`flow.tsx`, route proxy, docs). Ghi rõ hai CLAUDE.md con còn mô tả thời repo tách đôi (`dev → staging → main`) và đã lỗi thời.
+
+#### File tạo
+- `CLAUDE.md`
+
+#### Việc còn mở
+- Port thư viện template preset (dem-nguoc, ban-tin, neon, pixel, chia-doi) từ monorepo cá nhân của Hoang: đang làm trên cùng nhánh.
+
 ### 2026-12-04 — Đồng bộ `README.md` & `README.en.md` theo đúng hiện trạng hệ thống và đẩy lên `origin/main`
 
 #### Đã làm
