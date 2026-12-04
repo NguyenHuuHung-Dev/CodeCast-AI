@@ -84,6 +84,29 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-04 — Port thư viện template preset (5 template) vào đường render chính
+
+#### Đã làm
+1. Thêm engine `render/template_library.py` + gói asset `render/assets/template_library/` (base.css, motion.css, runtime.js, `stage.js`, presets, 15 layout, icon, font, `templates.json`). Một template = preset màu/font + bảng đổi layout + chuyển cảnh + cờ words/camera/sfx. Nguồn: thư viện template trong spike `p1-render-v2` của Hoang (viết cho HyperFrames), chuyển sang giao ước `initScript`/`setTime` của `scene_renderer.py`.
+2. Đăng ký 5 template mới: `dem-nguoc`, `ban-tin`, `neon`, `pixel`, `chia-doi` (nhánh dispatch trong `render_video`, các bảng transition/caption/BGM/`PRO_TEMPLATES`/`TEMPLATE_PALETTES` trong `ffmpeg.py`; FE: `studio/model.ts`, `p1-local/flow.tsx`, `modular-config.ts`).
+3. Chuyển kịch bản M2 chuẩn thành props layout (`hook`, `stat`, `feature_clip`, `claim`, `cta`); thiếu dữ liệu thì rơi về `claim`, không bịa nội dung. Clip thao tác tách sẵn thành khung JPEG 30fps (ảnh chụp tĩnh thành clip 1 khung) để Playwright tua theo `setTime(t)`; phụ đề vẽ trong trang, khớp `WordTiming` khi có. Bản 720p dùng CSS `zoom` trên khung thiết kế 1920x1080 / 1080x1920.
+4. Cập nhật `README.md`, `README.en.md`, `SYSTEM-ARCHITECTURE.md` §5.4.B (thêm nhóm Library).
+5. Bỏ qua `hoat-hinh`, `kinh-mo`, `nhip-nhanh`, `toi-gian`: trùng ý với template CodeCast sẵn có (kinetic-promo, explainer-host, review-pro...) hoặc tương phản hình ảnh yếu hơn.
+
+#### File tạo/sửa
+- Tạo: `AI-review-BE/services/worker/src/worker/render/template_library.py`, `.../render/assets/template_library/**`, `AI-review-BE/services/worker/tests/test_template_library.py`
+- Sửa: `render/ffmpeg.py`, `AI-review-FE/src/features/p1-local/{flow.tsx,modular-config.ts}`, `AI-review-FE/src/features/studio/model.ts`, `README.md`, `README.en.md`, `SYSTEM-ARCHITECTURE.md`
+
+#### Kết quả kiểm tra
+- Worker: ruff check/format, pyright sạch; pytest 1539 pass, 10 skip (19 test mới, gồm render E2E `dem-nguoc` 16:9 và `chia-doi` 9:16). `tests/m1/test_throttle.py` đôi khi lệch 3ms trên timer Windows khi chạy `-x`, không liên quan.
+- FE: `pnpm lint` 0 lỗi (2 cảnh báo react-hooks có sẵn), `tsc --noEmit` sạch, `pnpm test` 42 pass.
+- Render thử bằng Edge TTS, `qa.passed = true`: ban-tin 16:9, dem-nguoc 16:9 + 9:16, neon 16:9 + 9:16, pixel 9:16, chia-doi 9:16.
+
+#### Việc còn mở
+- Chưa hỗ trợ `clip_focus` zoom, đổi màu theo brand (màu preset cố định), `scene_overrides`/`scene_order`.
+- Chưa có endpoint kịch bản riêng cho nhóm Library (dùng kịch bản M2 chuẩn).
+- Chưa render thử trên Supabase/FE thật, mới qua test và smoke render.
+
 ### 2026-12-04 — Thêm `CLAUDE.md` gốc cho monorepo (nhánh `feat/template-library-presets`)
 
 #### Đã làm

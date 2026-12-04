@@ -48,6 +48,7 @@ from worker.render.sfx import (
 from worker.render.social_canvas import build_social_media_layers
 from worker.render.stomp_typo import render_stomp_typo
 from worker.render.swiss_lab import render_swiss_lab
+from worker.render.template_library import LIBRARY_TEMPLATE_IDS, render_template_library
 from worker.render.tts import ContinuousAudio, FallbackTts, Synthesizer, TtsError, WordTiming
 from worker.settings import Settings
 
@@ -76,6 +77,11 @@ TEMPLATE_DEFAULT_TRANSITION: dict[str, str] = {
     "explainer-host": "none",
     "brand-ribbon": "none",
     "light-grunge": "none",
+    "dem-nguoc": "none",
+    "ban-tin": "none",
+    "neon": "none",
+    "pixel": "none",
+    "chia-doi": "none",
 }
 VALID_CAPTION_STYLES = ("highlight-box", "karaoke-pop", "clean-minimal")
 TEMPLATE_DEFAULT_CAPTION_STYLE: dict[str, str] = {
@@ -92,6 +98,11 @@ TEMPLATE_DEFAULT_CAPTION_STYLE: dict[str, str] = {
     "explainer-host": "clean-minimal",
     "brand-ribbon": "clean-minimal",
     "light-grunge": "clean-minimal",
+    "dem-nguoc": "clean-minimal",
+    "ban-tin": "clean-minimal",
+    "neon": "clean-minimal",
+    "pixel": "clean-minimal",
+    "chia-doi": "clean-minimal",
 }
 TEMPLATE_DEFAULT_BGM_PRESET: dict[str, str] = {
     "social-media": "upbeat-social",
@@ -107,6 +118,11 @@ TEMPLATE_DEFAULT_BGM_PRESET: dict[str, str] = {
     "explainer-host": "upbeat-social",
     "brand-ribbon": "kinetic-funk",
     "light-grunge": "kinetic-funk",
+    "dem-nguoc": "kinetic-funk",
+    "ban-tin": "corporate-clean",
+    "neon": "minimal-tech",
+    "pixel": "upbeat-social",
+    "chia-doi": "lofi-tech",
 }
 
 PRO_TEMPLATES = {
@@ -124,6 +140,7 @@ PRO_TEMPLATES = {
     "explainer-host",
     "brand-ribbon",
     "light-grunge",
+    *LIBRARY_TEMPLATE_IDS,
     "animation",
     "reels-aurora",
     "reels-editorial",
@@ -150,6 +167,11 @@ TEMPLATE_PALETTES = {
     "explainer-host": ("f9f7f2", "e85d2a", "ffffff"),
     "brand-ribbon": ("f5f4f2", "ff3008", "4b0436"),
     "light-grunge": ("f6f5f1", "e03a2e", "141414"),
+    "dem-nguoc": ("1f3a93", "ffd60a", "ffffff"),
+    "ban-tin": ("0a1530", "ff4b55", "0a1530"),
+    "neon": ("07040f", "ff2bd6", "100628"),
+    "pixel": ("14142b", "ffcc00", "1d1d3f"),
+    "chia-doi": ("0e1116", "b8f13a", "1b212c"),
     "reels-aurora": ("160d35", "ff9a3d", "30205f"),
     "reels-editorial": ("efe9df", "e6372f", "28231f"),
     "reels-neon": ("070912", "22d3ee", "171b2d"),
@@ -1431,6 +1453,16 @@ def render_video(
         except Exception as exc:  # noqa: BLE001
             raise RenderError(f"Lỗi dựng light-grunge: {exc}") from exc
         return RenderResult(video=lg_video, manifest=lg_manifest)
+    if req_template in LIBRARY_TEMPLATE_IDS:
+        try:
+            tl_video, tl_manifest = render_template_library(
+                script, options, output_dir, settings, tts
+            )
+        except (ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            raise RenderError(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise RenderError(f"Lỗi dựng {req_template}: {exc}") from exc
+        return RenderResult(video=tl_video, manifest=tl_manifest)
     scenes = script.get("scenes")
     if not isinstance(scenes, list) or not scenes:
         raise RenderError("script không có cảnh")

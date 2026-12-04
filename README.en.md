@@ -110,6 +110,11 @@ flowchart LR
 | **Editorial / 2D** | `explainer-host` | `9:16` & `16:9` | Parallel Playwright → FFmpeg | 2D SVG host with 4-layer uniqueness (gender, 10 hairstyles, 6 glasses, accessories, palette/bg/card/layout), RMS lip-sync & **13 micro-scenes** |
 | **Editorial / Kinetic** | `brand-ribbon` | `16:9` & `9:16` | Parallel Playwright → FFmpeg | Multi-color Bezier ribbons, Figma cursor corner-radius & polygon morph, Pill Portal Zoom, 4-layer variants & **12 scenes** |
 | **Editorial / Grunge** | `light-grunge` | `9:16` & `16:9` | Parallel Playwright → FFmpeg | 8fps PRNG stop-motion paper grunge, bold Serif type, SVG `feDisplacementMap` brush strokes, 6 palettes (incl. `ink-noir`), 4-layer variants & **12 scenes** (Voiceover or fast `music-sfx`) |
+| **Library** | `dem-nguoc` | `16:9` & `9:16` | Playwright → FFmpeg (`template_library.py`) | Top 3→1 countdown in brutal-pop style: flat colour per scene, black-outlined cards, Anton type, pop SFX, `skew` transitions |
+| **Library** | `ban-tin` | `16:9` & `9:16` | Playwright → FFmpeg (`template_library.py`) | TV-news look: navy background, diagonal red block, BREAKING-style tag, highlighted keywords, slow push-in camera |
+| **Library** | `neon` | `16:9` & `9:16` | Playwright → FFmpeg (`template_library.py`) | Synthwave: pink/teal grid floor, striped sun, glowing neon outlines, `glitch` transitions |
+| **Library** | `pixel` | `16:9` & `9:16` | Playwright → FFmpeg (`template_library.py`) | 8-bit game look: VT323 font, CRT scanlines, notched dialog boxes, pixel transitions |
+| **Library** | `chia-doi` | `9:16` & `16:9` | Playwright → FFmpeg (`template_library.py`) | Split screen: real product clip on top; title, captions and voice bar below |
 | **Music MV** | `music-mv` | `9:16` & `16:9` | Parallel Playwright → FFmpeg | Vocal rap/pop track via ElevenLabs Music AI (or `.mp3`/`.wav` upload), Scribe STT word-level Karaoke & BPM/RMS-reactive 2D animation |
 
 > **4 Legacy Presets:** `short-countdown`, `animation`, `cinematic`, and `vintage` remain supported for backward compatibility.
