@@ -2,7 +2,7 @@
 
 # CodeCast AI
 
-**Automatically turn any product URL (SaaS / Web App / AI Tool) into fact-checked `9:16` & `16:9` (`720p` / `1080p`) review and promo videos.**
+**Automatically turn any product URL (SaaS / Web App / AI Tool) into fact-checked `9:16` & `16:9` (`720p` / `1080p`) review, promo, brand anthem, and music MV videos.**
 
 [Tiếng Việt](./README.md) · **English**
 
@@ -52,15 +52,19 @@
   - **Pass 1 (Local Direct Crawl Priority):** Crawl4AI + Playwright respects `robots.txt` and `sitemap.xml`, captures real UI sections (Hero, Features, Pricing — automatically blurring sensitive fields), and records guided `.webm` walkthrough clips with a simulated cursor; backed by a **3-tier Firecrawl `/v2/scrape` fallback** for WAF-blocked, failed, or blank pages.
   - **Pass 2 (AI Research Enrichment):** Uses **Tavily `/search` & `/extract`** (with automatic DuckDuckGo + `httpx` fallback) to fill missing gaps and merges results via `merge_direct_priority` — preserving 100% of verified Pass 1 data.
   - **Product Knowledge Base (PKB v0.3):** Structured product facts backed by verbatim `evidence` checks against crawled sources and automated pricing conflict detection (`conflicts`).
-- **Role-Based Dual-LLM Architecture:** Separate providers, models, and API keys for **M1 Extraction & Research** (`role="extract"`) vs **M2 Scriptwriting / Design / Motion** (`role=None`) — supporting **Gemini** (`google-genai`), **DeepSeek**, any **OpenAI-compatible** endpoint, and offline `fixture` mode for testing.
-- **9 Video Templates + Parallel Scene-Based Renderer:**
-  - **4 Canvas Templates** (Pillow + FFmpeg, CPU-friendly, optimized for voiceover product reviews).
-  - **4 Motion Graphics Templates** + **1 `modular-composer` template (14 shared reusable scenes)** powered by `scene_renderer.py`: 2–4 parallel Playwright workers, per-worker shared font cache, memoized `StageUtils.fitText()` + `text_budget.py` overflow caps, Alpha Compositing over real `.webm` clips, SHA-256 Content-Addressed Scene Cache, and FFmpeg `-preset fast` stitching.
-- **Anti-Repetition Engine:** Inspects the last 20 completed video jobs per product; the first video extracts **real brand colors** from website screenshots, while subsequent renders automatically rotate curated palettes, scene layouts, story angles, backgrounds, and drum patterns.
-- **TTS, Word-Level Captions & BPM-Synced Audio:** Supports **Edge TTS** (continuous synthesis + `WordBoundary` + `gTTS` fallback), **ElevenLabs** (`with-timestamps` + parallel SFX/Music/Vocal Tags aligned to BPM grids), **Gemini TTS**, 6 royalty-free local BGM tracks with FFmpeg auto-ducking, and word-by-word `.ass` subtitles.
+- **Role-Based Dual-LLM Architecture:** Separate providers, models, base URLs, and API keys for **M1 Extraction & Research** (`role="extract"`, via `LLM_EXTRACT_*`) vs **M2 Scriptwriting / Design / Motion** (`role=None`, via `LLM_*`) — supporting **DeepSeek**, **Gemini** (`google-genai`), any **OpenAI-compatible** endpoint (such as PGS Grove), and offline `fixture` mode for testing.
+- **13 Core Video Templates (+ 4 Legacy Presets) & Parallel Scene-Based Renderer:**
+  - **4 P1 Canvas Templates** (`offset-shadow`, `offset-shadow-lite`, `social-media`, `review-pro` — Pillow + FFmpeg, CPU-friendly).
+  - **4 Motion Graphics Templates** (`kinetic-promo`, `modular-saas`, `stomp-typo`, `swiss-lab`).
+  - **1 Modular Composer** (`modular-composer`): **14 shared reusable scenes**, 2-tier non-repeating rotation, transparent `.webm` alpha overlay, and TTS `WordTiming` pacing lock.
+  - **3 Next-Gen Editorial / Character / Brand Templates:** `explainer-host` (2D SVG character with 4-layer variation + 13 micro-scenes), `brand-ribbon` (Bezier ribbons + Figma cursors + 12 scenes), and `light-grunge` (8fps PRNG stop-motion paper zine + 12 scenes, supporting both Voiceover and fast-cut `music-sfx`).
+  - **1 Music MV Template** (`music-mv`): AI-composed vocal rap/pop songs via **ElevenLabs Music AI** (or custom `.mp3`/`.wav` upload), word-level Karaoke alignment via **ElevenLabs Scribe STT**, and BPM/RMS-synced 2D character animation.
+  - All modern HTML/SVG/Canvas templates run on `scene_renderer.py`: 2–4 parallel Playwright workers (`RENDER_SCENE_WORKERS=3`), deterministic 30fps clock via `stage_utils.js`, text-overflow caps via `text_budget.py`, SHA-256 Content-Addressed Scene Cache (`_scene_cache/`), FFmpeg `concat`/`xfade` with automatic `xfade_pad_s` A/V compensation, `sidechaincompress` auto-ducking, and `ffprobe` QA.
+- **Anti-Repetition & Sequential Multi-Variant Generation (`1–10 videos`):** Inspects the last 20 completed videos per product plus local history; rotates **4 visual layers** (palette / dark mode, background texture, card / brush frame, layout / 2D character). In Automation mode, crawl and PKB run **once**, tokens are deducted per variant right before rendering, and each completed video updates history so subsequent variants rotate cleanly without repeating.
+- **Audio, TTS, Scribe Karaoke & BPM-Synced Music:** Supports **ElevenLabs** (TTS `with-timestamps` + 9 studio voices, Sound Effects, Music AI, **Scribe STT** word-level Karaoke alignment, tiered disk cache `elevenlabs_cache/`), **Edge TTS** (2 free Vietnamese voices + `WordBoundary` + `gTTS` fallback), **Gemini TTS**, 6 local 48kHz BGM presets with auto-ducking, continuous TTS synthesis (`synthesize_continuous`), and word-by-word `.ass` captions.
 - **Dual-Mode Creator Studio + Admin Console:**
-  - **1-Click Automation:** Paste a URL → crawl, extract PKB, generate script & brand palette, and render MP4 end-to-end (with live **Stop/Cancel** job support).
-  - **6-Step Manual Studio:** Fine-grained control over captured assets, PKB revisions, scripts, template customization with Live Preview, and local browser login support for authenticated websites.
+  - **1-Click Automation (`1–10 videos`):** Compact chat composer with **Output Count (`1–10`)**, unified **Audio** dropdown combining mode + SFX source (`Music + SFX · ElevenLabs` / `Music + SFX · Default` / `Voiceover + Music`), warm 3D wireframe loader (`Wave3DCanvas`), live **Stop/Cancel** control, and per-project UI isolation (`viewEpochRef` + `AbortController` — switching projects never cancels running background jobs or leaks UI state).
+  - **6-Step Manual Studio:** Edit PKB or run additional AI Research directly at Step 3, customize scripts per scene, upload `.mp3`/`.wav` tracks for `music-mv`, preview live, and open the local login browser **only when choosing Manual + Requires Login**.
 
 ---
 
@@ -72,8 +76,8 @@ flowchart LR
     U --> P2["Pass 2: AI Research (Tavily / DuckDuckGo)"]
     P1 --> PKB["PKB v0.3 (Direct-Priority Merge + Anti-Hallucination)"]
     P2 --> PKB
-    PKB --> M2["M2 / Motion Script Gen + Brand Color + Anti-Repetition"]
-    M2 --> AU["Audio (Edge / ElevenLabs / Gemini TTS + BGM/SFX)"]
+    PKB --> M2["M2 / 9 Specialized Script Generators + Brand Color + Anti-Repetition"]
+    M2 --> AU["Audio: ElevenLabs (TTS/SFX/Music/Scribe) · Edge · Gemini TTS + BGM/SFX"]
     M2 --> RN["Render Engine (Pillow+FFmpeg / Parallel Playwright Scenes)"]
     AU --> RN
     RN --> QA["FFprobe QA & Storage (MP4 9:16 / 16:9)"]
@@ -84,34 +88,41 @@ flowchart LR
 | Service | Stack | Default Port | Responsibility |
 |---|---|---|---|
 | **Frontend Web App** | Next.js 16 (App Router) | `3000` | Bilingual VI/EN & Light/Dark Landing, Creator Studio, Admin Console & Server Proxy `/api/p1/*` |
-| **Worker API** | FastAPI + Uvicorn | `8000` | REST API for products, PKB, script generation, design suggestions, and MP4/asset streaming |
+| **Worker API** | FastAPI + Uvicorn | `8000` | REST API for products, PKB, script generation, design suggestions, and MP4/asset streaming (`Range`) |
 | **Job Runner** | Python Worker (`worker.runner`) | *(background)* | Polls `generation_jobs` queue to execute heavy crawl, screen-capture, PKB extraction, and MP4 rendering jobs |
 | **Supabase Local** | Docker (Postgres, Auth, Storage) | `54321` / Studio `54323` | Postgres with RLS & RPCs, JWT Auth, and storage buckets (`crawl-assets`, `rendered-videos`) |
 
 ---
 
-## 9 Video Templates
+## 13 Core Video Templates (+ 4 Legacy Presets)
 
-| Group | Template ID | Render Engine | Highlights |
-|---|---|---|---|
-| **P1 Canvas** | `offset-shadow` | Pillow + FFmpeg | Neo-brutalist bold borders, hard drop shadows, subtle paper grain, 4× supersampled Ken Burns |
-| **P1 Canvas** | `offset-shadow-lite` | Pillow + FFmpeg | Airy minimal layout with large outlined index numbers (`01`, `02`...) and a focused white card |
-| **P1 Canvas** | `social-media` | Pillow + FFmpeg | Instagram Story poster style, floating `@brand ✓` card, segmented progress bar, `karaoke-pop` captions |
-| **P1 Canvas** | `review-pro` | Pillow + FFmpeg | Dark minimal macOS browser frame maximizing real product screenshots and recorded demo clips |
-| **Motion** | `kinetic-promo` | Parallel Playwright → FFmpeg | 12 agency-style kinetic scene types supporting both Voiceover and `music-sfx` modes |
-| **Motion** | `modular-saas` | Parallel Playwright → FFmpeg | 11 SaaS launch scene types + 12-tier geometric zoom tunnel and Bauhaus shapes (120 BPM) |
-| **Motion** | `stomp-typo` | Parallel Playwright → FFmpeg | High-impact 1–2 UPPERCASE words per beat on 3-Color Flat Blocking synced to percussion (116/128/138 BPM) |
-| **Motion** | `swiss-lab` | Parallel Playwright → FFmpeg | Swiss Editorial showreel: radar, particle systems, 3D depth carousel embedding real website screenshots (120 BPM) |
-| **Modular** | `modular-composer` | Parallel Playwright → FFmpeg | **14 shared reusable scenes**, 2-tier non-repeating rotation, Dynamic Brand Theme, TTS `WordTiming` lock & `.webm` alpha overlay |
+| Group | Template ID | Aspect Ratios | Render Engine | Highlights |
+|---|---|---|---|---|
+| **P1 Canvas** | `offset-shadow` | `16:9` & `9:16` | Pillow + FFmpeg | Neo-brutalist bold borders, hard drop shadows, subtle paper grain, 4× supersampled Ken Burns |
+| **P1 Canvas** | `offset-shadow-lite` | `16:9` & `9:16` | Pillow + FFmpeg | Airy minimal layout with large outlined index numbers (`01`, `02`...) and a focused white card |
+| **P1 Canvas** | `social-media` | `16:9` & `9:16` | Pillow + FFmpeg | Instagram Story poster style, floating `@brand ✓` card, segmented progress bar, `karaoke-pop` captions |
+| **P1 Canvas** | `review-pro` | `16:9` & `9:16` | Pillow + FFmpeg | Dark minimal macOS browser frame maximizing real product screenshots and recorded demo clips |
+| **Motion** | `kinetic-promo` | `16:9` & `9:16` | Parallel Playwright → FFmpeg | 12 agency-style kinetic scene types supporting both Voiceover and `music-sfx` modes |
+| **Motion** | `modular-saas` | `16:9` (fixed) | Parallel Playwright → FFmpeg | 11 SaaS launch scene types + 12-tier geometric zoom tunnel and Bauhaus shapes, music + SFX (120 BPM) |
+| **Motion** | `stomp-typo` | `16:9` & `9:16` | Parallel Playwright → FFmpeg | High-impact 1–2 UPPERCASE words per beat on 3-Color Flat Blocking synced to percussion (116/128/138 BPM) |
+| **Motion** | `swiss-lab` | `9:16` (fixed) | Parallel Playwright → FFmpeg | Swiss Editorial showreel: viewfinder HUD, 3D particles, 3D depth carousel embedding real screenshots (120 BPM) |
+| **Modular** | `modular-composer` | `16:9` & `9:16` | Parallel Playwright → FFmpeg | **14 shared reusable scenes**, 2-tier non-repeating rotation, Dynamic Brand Theme, TTS `WordTiming` lock & `.webm` alpha overlay |
+| **Editorial / 2D** | `explainer-host` | `9:16` & `16:9` | Parallel Playwright → FFmpeg | 2D SVG host with 4-layer uniqueness (gender, 10 hairstyles, 6 glasses, accessories, palette/bg/card/layout), RMS lip-sync & **13 micro-scenes** |
+| **Editorial / Kinetic** | `brand-ribbon` | `16:9` & `9:16` | Parallel Playwright → FFmpeg | Multi-color Bezier ribbons, Figma cursor corner-radius & polygon morph, Pill Portal Zoom, 4-layer variants & **12 scenes** |
+| **Editorial / Grunge** | `light-grunge` | `9:16` & `16:9` | Parallel Playwright → FFmpeg | 8fps PRNG stop-motion paper grunge, bold Serif type, SVG `feDisplacementMap` brush strokes, 6 palettes (incl. `ink-noir`), 4-layer variants & **12 scenes** (Voiceover or fast `music-sfx`) |
+| **Music MV** | `music-mv` | `9:16` & `16:9` | Parallel Playwright → FFmpeg | Vocal rap/pop track via ElevenLabs Music AI (or `.mp3`/`.wav` upload), Scribe STT word-level Karaoke & BPM/RMS-reactive 2D animation |
+
+> **4 Legacy Presets:** `short-countdown`, `animation`, `cinematic`, and `vintage` remain supported for backward compatibility.
 
 ---
 
 ## Tech Stack
 
-- **Frontend (`AI-review-FE`):** Next.js `16.3.8`, React `19.2.8`, TypeScript `5`, Tailwind CSS `4`, shadcn/ui, Lucide React, `@supabase/supabase-js`.
+- **Frontend (`AI-review-FE`):** Next.js `16.3.8`, React `19.2.8`, TypeScript `5`, Tailwind CSS `4`, shadcn/ui + `@base-ui/react`, Lucide React, `@supabase/supabase-js`.
 - **Backend & AI (`AI-review-BE`):** Python `3.12` (`uv`), FastAPI, Uvicorn, Pydantic v2, `crawl4ai==0.9.4`, Playwright Chromium, `google-genai`, `httpx`, `jsonschema`.
-- **Media & Audio:** FFmpeg / FFprobe, Pillow, `edge-tts`, `gtts`, ElevenLabs API (TTS + Timestamps + SFX + Music).
+- **Media & Audio:** FFmpeg / FFprobe, Pillow, `edge-tts`, `gtts`, ElevenLabs API (TTS + Timestamps + SFX + Music + **Scribe STT**).
 - **Database & Infrastructure:** Supabase (PostgreSQL + RLS + RPCs + Auth + Storage), Docker Desktop.
+- **CI/CD & Quality:** `Ruff`, `Pyright`, `Pytest`, `ESLint 9`, `tsc`, Node Test Runner (`node --test`), GitHub Actions ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)).
 
 ---
 
@@ -119,6 +130,7 @@ flowchart LR
 
 ```text
 CodeCast AI/
+├── .github/workflows/ci.yml             # Unified monorepo CI (change detection → Worker + Web)
 ├── AI-review-BE/                        # Python Backend (FastAPI + Job Runner + Render) & Supabase
 │   ├── services/worker/src/worker/
 │   │   ├── main.py                      # FastAPI entrypoint (:8000)
@@ -128,13 +140,15 @@ CodeCast AI/
 │   │   ├── m1/                          # Crawl4AI, Firecrawl fallback, Tavily Research, PKB v0.3, Dual-LLM
 │   │   ├── m2/                          # Fact-checked review script generator & repair loop
 │   │   ├── runner/                      # Background job runner for crawl & video + cancellation
-│   │   └── render/                      # 9 templates, parallel scene_renderer, TTS/BGM/SFX, Anti-Repetition
+│   │   ├── render/                      # 13 core templates (+ legacy), parallel scene_renderer, TTS/ElevenLabs/Scribe, Anti-Repetition
+│   │   ├── produce/                     # HyperFrames + VieNeu TTS pipeline (/pipeline flow)
+│   │   └── demo/                        # Auxiliary CLI for automated Playwright walkthrough capture
 │   ├── supabase/migrations/             # Postgres schema, RLS policies, RPCs & Storage buckets
 │   └── docs/                            # Technical specs, ADRs & JSON schema contracts
 ├── AI-review-FE/                        # Next.js 16 + React 19 + Tailwind CSS 4 Frontend
 │   └── src/
 │       ├── app/                         # App Router pages & Server Proxy (/api/p1/*, /api/studio/sync)
-│       ├── features/p1-local/           # Creator Studio (1-click Automation & 6-step Manual mode)
+│       ├── features/p1-local/           # Creator Studio (1–10 variant Automation & 6-step Manual mode)
 │       ├── features/studio/             # Admin console (users, plans, tokens, PKB)
 │       ├── features/auth/               # Supabase Auth & creator / admin RBAC
 │       └── features/marketing/          # Landing pages & pricing (VI/EN, Light/Dark)
@@ -143,6 +157,7 @@ CodeCast AI/
 ├── stop-reviewlab.bat                   # Stop FE, Worker API, and Job Runner on Windows
 ├── README.md                            # Project documentation (Vietnamese)
 ├── README.en.md                         # Project documentation (English)
+├── SYSTEM-ARCHITECTURE.md               # Comprehensive system architecture, Mermaid diagrams & tool inventory
 ├── SYSTEM-OVERVIEW.md                   # Deep-dive system architecture & handoff reference
 ├── memory.md                            # Quick project context & running session log
 ├── GEMINI.md                            # AI agent workspace rules
@@ -178,9 +193,10 @@ Copy from `.env.example` and fill in your credentials (**never commit** `.env` o
 
 - **Backend (`AI-review-BE/services/worker/.env`):**
   - **Database:** `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `N8N_SERVICE_TOKEN` *(or set `LOCAL_P1_MODE=1` for local JSON DB mode)*.
-  - **LLM (Dual-LLM supported):** `LLM_PROVIDER` (`gemini` | `freemodel` | `fixture`), `LLM_MODEL`, `GEMINI_API_KEY` / `DEEPSEEK_API_KEY` / `FREEMODEL_API_KEY`, plus `LLM_EXTRACT_*` overrides for M1.
+  - **LLM (Dual-LLM supported):** `LLM_PROVIDER` (`gemini` | `freemodel` | `fixture`), `LLM_MODEL`, `LLM_BASE_URL`, `DEEPSEEK_API_KEY` / `GEMINI_API_KEY` / `FREEMODEL_API_KEY`, plus `LLM_EXTRACT_*` overrides for M1.
   - **Search / Crawl Enhancement (optional):** `TAVILY_API_KEY` (Pass 2 Research), `FIRECRAWL_API_KEY` (Pass 1 Fallback + Screenshot).
   - **Audio (optional):** `TTS_PROVIDER` (`edge` | `elevenlabs` | `gemini`), `ELEVENLABS_API_KEY`.
+  - **Parallel Render & Cache:** `RENDER_SCENE_WORKERS=3`, `RENDER_SCENE_CACHE_ENABLED=1`, `RENDER_SCENE_CACHE_MAX_MB=1024`.
 - **Frontend (`AI-review-FE/.env.local`):**
   - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
   - `P1_LOCAL_MODE=1`, `P1_API_BASE_URL=http://127.0.0.1:8000`, `P1_SERVICE_TOKEN=<must match N8N_SERVICE_TOKEN>`
@@ -223,13 +239,16 @@ corepack pnpm test
 corepack pnpm build
 ```
 
+> **Note:** Running ESLint on large files (such as `flow.tsx`) may require increasing the Node.js heap limit via `NODE_OPTIONS=--max-old-space-size=4096`.
+
 ---
 
 ## Documentation Map
 
 - [README.md](./README.md) — Parallel Vietnamese documentation.
+- [SYSTEM-ARCHITECTURE.md](./SYSTEM-ARCHITECTURE.md) — Full system architecture, 3 Mermaid diagrams (overview, sequence, ERD), complete tool inventory, and latest REST API reference.
 - [memory.md](./memory.md) — **Read first** for current LLM settings, recent changes, and session logs.
-- [SYSTEM-OVERVIEW.md](./SYSTEM-OVERVIEW.md) — Full architectural handoff covering E2E workflows, Crawl → PKB → Script → Audio → Render & Anti-Repetition.
+- [SYSTEM-OVERVIEW.md](./SYSTEM-OVERVIEW.md) — Original architectural handoff covering E2E workflows, Crawl → PKB → Script → Audio → Render & Anti-Repetition.
 - [GEMINI.md](./GEMINI.md) — Workspace rules for AI coding agents.
 - [LOCAL-SETUP.md](./LOCAL-SETUP.md) — Original local environment setup notes.
 

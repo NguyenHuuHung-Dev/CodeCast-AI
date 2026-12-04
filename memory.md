@@ -84,6 +84,26 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-04 — Đồng bộ `README.md` & `README.en.md` theo đúng hiện trạng hệ thống và đẩy lên `origin/main`
+
+#### Đã làm
+1. **Cập nhật `README.md` (Tiếng Việt) & `README.en.md` (Tiếng Anh):**
+   - Nâng cấp mô tả từ 9 lên **13 template video chính (+ 4 preset cổ điển)**: bổ sung đầy đủ `explainer-host`, `brand-ribbon`, `light-grunge` và `music-mv` cùng bảng chi tiết tỷ lệ khung hình, kiến trúc dựng và đặc trưng nổi bật.
+   - Cập nhật **Kiến trúc & Công nghệ**: phản ánh lõi render song song `scene_renderer.py` (`RENDER_SCENE_WORKERS=3`, SHA-256 scene cache, `stage_utils.js`, `text_budget.py`, `xfade_pad_s`), tích hợp **ElevenLabs Scribe STT** cho Karaoke, **Anti-Repetition 4 lớp**, **chạy tuần tự 1–10 biến thể** ở Automation, dropdown **Âm thanh** gộp, `Wave3DCanvas`, cô lập dự án (`viewEpochRef`), `@base-ui/react`, và CI monorepo `.github/workflows/ci.yml`.
+   - Bổ sung tham chiếu tới `SYSTEM-ARCHITECTURE.md` trong sơ đồ thư mục và mục Tài liệu tham khảo; bổ sung lưu ý `NODE_OPTIONS=--max-old-space-size=4096` khi chạy ESLint trên `flow.tsx`.
+2. **Kiểm tra & Đẩy Git (`origin/main`):**
+   - Chỉ stage và commit 3 file tài liệu (`README.md`, `README.en.md`, `memory.md`); cố ý giữ nguyên không stage các thư mục/file cache untracked (`elevenlabs_cache/` và `template review/`).
+
+#### File sửa
+- `README.md`
+- `README.en.md`
+- `memory.md`
+
+#### Kết quả kiểm tra
+- Đã kiểm tra toàn bộ liên kết file nội bộ (demo media, docs, CI workflow) tồn tại trên đĩa, không chứa raw API key/secret, và đẩy commit lên `origin/main`.
+
+---
+
 ### 2026-12-03 — Viết tài liệu Kiến trúc Hệ thống & Công cụ sử dụng (`SYSTEM-ARCHITECTURE.md`)
 
 #### Đã làm
