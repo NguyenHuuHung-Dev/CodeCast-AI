@@ -262,8 +262,8 @@ class HomepageCaptureStep:
 
         media = out_dir / "media"
         media.mkdir(parents=True, exist_ok=True)
-        captured: list[tuple[str, Path, dict[str, str]]] = []
-        recordings: list[tuple[str, Path, dict[str, str]]] = []
+        captured: list[tuple[str, Path, dict[str, Any]]] = []
+        recordings: list[tuple[str, Path, dict[str, Any]]] = []
         seen: set[str] = set()
         captured_dir = storage_state.parent / "captured-media" if storage_state else None
         meta_data: dict[str, Any] = {}
@@ -300,18 +300,17 @@ class HomepageCaptureStep:
                     sec_type = str(shot_meta["section_type"])
                 if shot_meta.get("label"):
                     sec_label = str(shot_meta["label"])
-                captured.append(
-                    (
-                        source.stem,
-                        target,
-                        {
-                            "section_type": sec_type,
-                            "label": sec_label,
-                            "page_url": shot_url,
-                            "visible_text": "",
-                        },
-                    )
-                )
+                shot_meta_payload: dict[str, Any] = {
+                    "section_type": sec_type,
+                    "label": sec_label,
+                    "page_url": shot_url,
+                    "visible_text": "",
+                }
+                if shot_meta.get("zone"):
+                    shot_meta_payload["zone"] = str(shot_meta["zone"])
+                if shot_meta.get("scene_role"):
+                    shot_meta_payload["scene_role"] = str(shot_meta["scene_role"])
+                captured.append((source.stem, target, shot_meta_payload))
 
             for raw_name in ("raw-walkthrough.mp4", "raw-walkthrough.webm"):
                 src_video = captured_dir / raw_name
@@ -331,6 +330,81 @@ class HomepageCaptureStep:
                         )
                     )
                     break
+
+            for raw_clip in meta_data.get("scene_clips") or []:
+                if not isinstance(raw_clip, dict):
+                    continue
+                clip_name = str(raw_clip.get("name") or raw_clip.get("id") or "").strip()
+                if not clip_name:
+                    continue
+                sec_type = str(raw_clip.get("section_type") or "demo")
+                clip_label = str(raw_clip.get("label") or clip_name)
+                clip_url = str(raw_clip.get("page_url") or meta_data.get("final_url") or url)
+                scene_role = str(raw_clip.get("scene_role") or "feature_action")
+                zone = str(raw_clip.get("zone") or "main")
+                zoom_mode = str(raw_clip.get("zoom_mode") or "none")
+                dur_s = round(float(raw_clip.get("duration_s") or 0.0), 3)
+
+                vid_rel = str(raw_clip.get("video_filename") or "").strip()
+                vid_src = (
+                    captured_dir / vid_rel
+                    if vid_rel
+                    else Path(str(raw_clip.get("video_path") or ""))
+                )
+                if vid_src.is_file() and vid_src.stat().st_size > 5_000:
+                    target_clip_mp4 = media / f"browser-agent-{clip_name}.mp4"
+                    shutil.copy2(vid_src, target_clip_mp4)
+                    recordings.append(
+                        (
+                            clip_name,
+                            target_clip_mp4,
+                            {
+                                "section_type": sec_type,
+                                "label": clip_label,
+                                "page_url": clip_url,
+                                "visible_text": "",
+                                "scene_role": scene_role,
+                                "zone": zone,
+                                "zoom_mode": zoom_mode,
+                                "duration_s": dur_s,
+                                "is_sliced_clip": True,
+                            },
+                        )
+                    )
+
+                img_rel = str(raw_clip.get("image_filename") or "").strip()
+                img_src = (
+                    captured_dir / img_rel
+                    if img_rel
+                    else Path(str(raw_clip.get("image_path") or ""))
+                )
+                if img_src.is_file() and img_src.stat().st_size > 1_000:
+                    target_clip_png = media / f"homepage-{clip_name}.png"
+                    shutil.copy2(img_src, target_clip_png)
+                    with Image.open(target_clip_png) as image:
+                        stat = ImageStat.Stat(image.convert("RGB"))
+                    variance = sum(stat.var) / len(stat.var)
+                    digest = hashlib.sha256(target_clip_png.read_bytes()).hexdigest()
+                    if variance < 4 or digest in seen:
+                        target_clip_png.unlink(missing_ok=True)
+                    else:
+                        seen.add(digest)
+                        captured.append(
+                            (
+                                clip_name,
+                                target_clip_png,
+                                {
+                                    "section_type": sec_type,
+                                    "label": clip_label,
+                                    "page_url": clip_url,
+                                    "visible_text": "",
+                                    "scene_role": scene_role,
+                                    "zone": zone,
+                                    "zoom_mode": zoom_mode,
+                                    "paired_clip_id": f"crawl:screen-recording:{clip_name}",
+                                },
+                            )
+                        )
 
             if storage_state is not None and (
                 recordings or (captured and bool(meta_data.get("skip_headless_recapture")))
@@ -657,13 +731,25 @@ class HomepageCaptureStep:
 
     @staticmethod
     def _assets(captured: list[Any], recordings: list[Any] | None = None) -> list[dict[str, Any]]:
-        def _unpack(entry: Any) -> tuple[str, Path, dict[str, str]]:
+        def _unpack(entry: Any) -> tuple[str, Path, dict[str, Any]]:
             if len(entry) == 3:
                 name, target, meta = entry
                 return str(name), target, dict(meta or {})
             name, target = entry
             return str(name), target, {}
 
+        extra_keys = (
+            "section_type",
+            "label",
+            "page_url",
+            "visible_text",
+            "scene_role",
+            "zone",
+            "zoom_mode",
+            "duration_s",
+            "is_sliced_clip",
+            "paired_clip_id",
+        )
         assets: list[dict[str, Any]] = []
         for entry in captured:
             name, target, meta = _unpack(entry)
@@ -677,8 +763,8 @@ class HomepageCaptureStep:
                     "phát hành công khai cần xác nhận quyền."
                 ),
             }
-            for key in ("section_type", "label", "page_url", "visible_text"):
-                if meta.get(key):
+            for key in extra_keys:
+                if key in meta and meta[key] not in (None, ""):
                     item[key] = meta[key]
             assets.append(item)
 
@@ -694,8 +780,8 @@ class HomepageCaptureStep:
                     "phát hành công khai cần owner xác nhận quyền và kiểm tra dữ liệu riêng tư."
                 ),
             }
-            for key in ("section_type", "label", "page_url", "visible_text"):
-                if meta.get(key):
+            for key in extra_keys:
+                if key in meta and meta[key] not in (None, ""):
                     item[key] = meta[key]
             assets.append(item)
         return assets

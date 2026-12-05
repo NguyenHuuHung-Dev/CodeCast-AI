@@ -30,6 +30,7 @@ from urllib.parse import urlparse
 from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
 
 from worker.auth.playbooks import TourPlaybookId
+from worker.auth.slicer import TourSegmentMarker, slice_walkthrough_media
 from worker.auth.tour import (
     INTERACTIVE_CURSOR_JS,
     PRIVACY_SCAN_JS,
@@ -172,9 +173,37 @@ class _Window:
     ai_steps_completed: int = 0
     privacy_blur: bool = True
     screenshots: list[dict[str, str]] = field(default_factory=list)
+    segments: list[TourSegmentMarker] = field(default_factory=list)
+    scene_clips: list[dict[str, Any]] = field(default_factory=list)
+    enable_smart_zoom: bool = True
+    slice_clips: bool = True
+    playback_speed: float = 1.0
     collected_texts: list[tuple[str, str]] = field(default_factory=list)
     last_message: str = ""
     opened: float = field(default_factory=time.monotonic)
+
+
+def _clip_summaries(clips: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for item in clips:
+        if not isinstance(item, dict):
+            continue
+        vid_raw = str(item.get("video_filename") or "").strip()
+        img_raw = str(item.get("image_filename") or "").strip()
+        out.append(
+            {
+                "id": str(item.get("id") or ""),
+                "label": str(item.get("label") or ""),
+                "scene_role": str(item.get("scene_role") or "feature_action"),
+                "zone": str(item.get("zone") or "main"),
+                "zoom_mode": str(item.get("zoom_mode") or "none"),
+                "duration_s": round(float(item.get("duration_s") or 0.0), 2),
+                "playback_speed": round(float(item.get("playback_speed") or 1.0), 2),
+                "video_filename": Path(vid_raw).name if vid_raw else "",
+                "image_filename": Path(img_raw).name if img_raw else "",
+            }
+        )
+    return out
 
 
 class LoginWindows:
@@ -317,10 +346,17 @@ class LoginWindows:
             resolved_dir = auth_dir
             has_rec = False
             shot_count = 0
+            clips: list[dict[str, Any]] = []
             if resolved_dir is not None:
                 media_dir = resolved_dir / "captured-media"
                 has_rec = (media_dir / "raw-walkthrough.mp4").is_file()
                 shot_count = len(list(media_dir.glob("*.png"))) if media_dir.is_dir() else 0
+                meta_file = media_dir / "metadata.json"
+                if meta_file.is_file():
+                    with contextlib.suppress(Exception):
+                        loaded = json.loads(meta_file.read_text(encoding="utf-8"))
+                        if isinstance(loaded, dict) and isinstance(loaded.get("scene_clips"), list):
+                            clips = _clip_summaries(loaded["scene_clips"])
             return {
                 "status": self._status.get(key, "none"),
                 "mode": None,
@@ -332,6 +368,8 @@ class LoginWindows:
                 "ai_tour_running": False,
                 "ai_steps_completed": 0,
                 "captured_screenshots": shot_count,
+                "scene_clips_count": len(clips),
+                "scene_clips": clips,
                 "last_message": None,
             }
 
@@ -346,6 +384,7 @@ class LoginWindows:
             else 0.0
         )
         has_recording = bool(window.recording_path and window.recording_path.is_file())
+        clip_list = _clip_summaries(window.scene_clips)
         return {
             "status": "browser_open",
             "mode": window.mode,
@@ -357,6 +396,8 @@ class LoginWindows:
             "ai_tour_running": window.ai_tour_running,
             "ai_steps_completed": window.ai_steps_completed,
             "captured_screenshots": len(window.screenshots),
+            "scene_clips_count": len(clip_list),
+            "scene_clips": clip_list,
             "last_message": window.last_message or None,
         }
 
@@ -548,6 +589,8 @@ class LoginWindows:
 
         capture_dir = window.auth_dir / "captured-media"
         capture_dir.mkdir(parents=True, exist_ok=True)
+        window.segments.clear()
+        window.scene_clips.clear()
         visible = await extract_visible_text(page)
         if visible:
             window.collected_texts.append((f"Màn hình mở đầu ({page.url})", visible))
@@ -577,12 +620,15 @@ class LoginWindows:
     async def _stop_recording_locked(self, window: _Window) -> dict[str, Any]:
         if window.recorder is None or not window.recorder.active:
             if window.recording_path and window.recording_path.is_file():
+                clip_list = _clip_summaries(window.scene_clips)
                 return {
                     "recording": False,
                     "has_recording": True,
                     "duration_s": round(window.recording_duration_s, 2),
                     "frame_count": 0,
                     "captured_screenshots": len(window.screenshots),
+                    "scene_clips_count": len(clip_list),
+                    "scene_clips": clip_list,
                 }
             raise RuntimeError("chưa bắt đầu ghi hình")
 
@@ -595,7 +641,27 @@ class LoginWindows:
         window.recording_path = res.path
         window.recording_duration_s = res.duration_s
         window.recording_started_at = None
-        window.last_message = f"Đã xuất video thô ({res.duration_s:.1f}s)."
+        if window.slice_clips and res.path.is_file() and res.duration_s >= 1.5:
+            clips_dir = window.auth_dir / "captured-media" / "clips"
+            with contextlib.suppress(Exception):
+                window.scene_clips = await asyncio.to_thread(
+                    slice_walkthrough_media,
+                    res.path,
+                    clips_dir,
+                    list(window.segments),
+                    total_duration_s=res.duration_s,
+                    enable_smart_zoom=window.enable_smart_zoom,
+                    playback_speed=window.playback_speed,
+                    max_clips=6,
+                    ffmpeg_bin=window.ffmpeg_bin,
+                )
+        if window.scene_clips:
+            window.last_message = (
+                f"Đã xuất video thô ({res.duration_s:.1f}s) và tách "
+                f"{len(window.scene_clips)} phân cảnh (clip + ảnh)."
+            )
+        else:
+            window.last_message = f"Đã xuất video thô ({res.duration_s:.1f}s)."
         # Lưu checkpoint sớm để nếu người dùng lỡ tay tắt cửa sổ Chrome sau khi dừng ghi,
         # bước Hoàn tất vẫn giữ được phiên và video thô.
         if not await page_has_login(page):
@@ -605,12 +671,15 @@ class LoginWindows:
                 window.auth_dir / "storage_state.json",
                 capture_extra_shots=False,
             )
+        clip_list = _clip_summaries(window.scene_clips)
         return {
             "recording": False,
             "has_recording": True,
             "duration_s": res.duration_s,
             "frame_count": res.frame_count,
             "captured_screenshots": len(window.screenshots),
+            "scene_clips_count": len(clip_list),
+            "scene_clips": clip_list,
         }
 
     async def _persist_session_artifacts(
@@ -697,6 +766,7 @@ class LoginWindows:
             "recording_file": "raw-walkthrough.mp4" if has_recording else None,
             "recording_duration_s": round(window.recording_duration_s, 2),
             "screenshots": shot_list,
+            "scene_clips": list(window.scene_clips),
         }
         (capture_dir / "metadata.json").write_text(
             json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -731,6 +801,9 @@ class LoginWindows:
         playbook: TourPlaybookId = "auto",
         auto_stop: bool = True,
         privacy_blur: bool = True,
+        enable_smart_zoom: bool = True,
+        slice_clips: bool = True,
+        playback_speed: float = 1.0,
     ) -> dict[str, Any]:
         async def call(_playwright: Playwright) -> dict[str, Any]:
             window = self._windows.get(key)
@@ -738,6 +811,9 @@ class LoginWindows:
                 raise RuntimeError("cửa sổ trình duyệt không còn mở")
             page = self._active_page(window)
             window.privacy_blur = privacy_blur
+            window.enable_smart_zoom = enable_smart_zoom
+            window.slice_clips = slice_clips
+            window.playback_speed = max(1.0, min(2.0, float(playback_speed)))
             window.ai_tour_running = True
             window.last_message = "AI đang chụp & phân tích các điểm click trên trang…"
             plan_summary = ""
@@ -777,7 +853,7 @@ class LoginWindows:
                 was_recording = bool(window.recorder and window.recorder.active)
                 if not was_recording:
                     await self._ensure_recording_started(window, privacy_blur=privacy_blur)
-                    await page.wait_for_timeout(350)
+                    await page.wait_for_timeout(150)
 
                 window.last_message = (
                     f"AI ({planner_mode} · {playbook_used}) đang thao tác "
@@ -788,6 +864,11 @@ class LoginWindows:
                     for el in (snap.get("elements") or [])
                     if isinstance(el, dict) and el.get("selector") and el.get("fallback_selector")
                 }
+                element_regions = {
+                    str(el["selector"]): str(el["region"])
+                    for el in (snap.get("elements") or [])
+                    if isinstance(el, dict) and el.get("selector") and el.get("region")
+                }
                 capture_dir = window.auth_dir / "captured-media"
                 tour_res = await execute_ai_tour(
                     page,
@@ -796,8 +877,20 @@ class LoginWindows:
                     start_index=len(window.screenshots) + 1,
                     privacy_blur=privacy_blur,
                     fallback_selectors=fallback_selectors,
+                    clock_fn=(
+                        window.recorder.current_video_time_s
+                        if window.recorder is not None and window.recorder.active
+                        else None
+                    ),
+                    element_regions=element_regions,
+                    frame_snapshot_fn=(
+                        window.recorder.latest_frame_jpeg
+                        if window.recorder is not None and window.recorder.active
+                        else None
+                    ),
                 )
                 window.screenshots.extend(tour_res.get("screenshots") or [])
+                window.segments.extend(tour_res.get("segments") or [])
                 window.collected_texts.extend(tour_res.get("texts") or [])
                 steps_done = len(tour_res.get("executed") or [])
                 window.ai_steps_completed += steps_done
@@ -812,6 +905,7 @@ class LoginWindows:
             elif window.recording_path and window.recording_path.is_file():
                 duration_s = float(window.recording_duration_s or 0.0)
 
+            clip_list = _clip_summaries(window.scene_clips)
             return {
                 "summary": plan_summary,
                 "planner_mode": planner_mode,
@@ -821,9 +915,11 @@ class LoginWindows:
                 "has_recording": bool(window.recording_path and window.recording_path.is_file()),
                 "recording": bool(window.recorder and window.recorder.active),
                 "duration_s": round(duration_s, 2),
+                "scene_clips_count": len(clip_list),
+                "scene_clips": clip_list,
             }
 
-        return self._submit(call, timeout=180.0)  # type: ignore[no-any-return]
+        return self._submit(call, timeout=240.0)  # type: ignore[no-any-return]
 
     def capture_snapshot(
         self, key: str, *, label: str | None = None, privacy_blur: bool = True
@@ -875,11 +971,18 @@ class LoginWindows:
                 meta_path = state_path.parent / "captured-media" / "metadata.json"
                 if state_path.is_file() and meta_path.is_file():
                     meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                    clip_list = (
+                        _clip_summaries(meta["scene_clips"])
+                        if isinstance(meta.get("scene_clips"), list)
+                        else []
+                    )
                     return {
                         "ok": True,
                         "final_url": str(meta.get("final_url") or ""),
                         "has_recording": bool(meta.get("has_recording")),
                         "captured_screenshots": len(meta.get("screenshots") or []),
+                        "scene_clips_count": len(clip_list),
+                        "scene_clips": clip_list,
                     }
                 raise RuntimeError("cửa sổ đăng nhập không còn mở")
 
@@ -893,17 +996,22 @@ class LoginWindows:
                     "final_url": page.url,
                     "has_recording": False,
                     "captured_screenshots": 0,
+                    "scene_clips_count": 0,
+                    "scene_clips": [],
                 }
 
             final_url, has_recording, shot_count = await self._persist_session_artifacts(
                 window, page, state_path, capture_extra_shots=True
             )
+            clip_list = _clip_summaries(window.scene_clips)
             await self._close(key, "closed")
             return {
                 "ok": True,
                 "final_url": final_url,
                 "has_recording": has_recording,
                 "captured_screenshots": shot_count,
+                "scene_clips_count": len(clip_list),
+                "scene_clips": clip_list,
             }
 
         return self._submit(call)  # type: ignore[no-any-return]

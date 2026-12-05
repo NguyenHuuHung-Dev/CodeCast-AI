@@ -755,6 +755,17 @@ const AUTO_PHASE_META: Record<AutoPhase, { range: readonly [number, number]; cap
 };
 
 type TourPlaybookId = "auto" | "ai-workspace" | "saas-dashboard" | "creative-editor" | "landing-product";
+type SceneClipSummary = {
+  id: string;
+  label: string;
+  scene_role: string;
+  zone: string;
+  zoom_mode: string;
+  duration_s: number;
+  playback_speed?: number;
+  video_filename: string;
+  image_filename: string;
+};
 
 const AI_TOUR_PLAYBOOK_OPTIONS: readonly { id: TourPlaybookId; label: string }[] = [
   { id: "auto", label: "Tự động nhận diện (Khuyên dùng)" },
@@ -763,6 +774,13 @@ const AI_TOUR_PLAYBOOK_OPTIONS: readonly { id: TourPlaybookId; label: string }[]
   { id: "creative-editor", label: "Creative / Editor Tool" },
   { id: "landing-product", label: "Landing Page / Showcase" },
 ];
+
+const AI_TOUR_SPEED_OPTIONS = [
+  { value: 1.0, label: "1.0x — Tốc độ thực (tự nhiên)" },
+  { value: 1.25, label: "1.25x — Tua nhẹ mượt" },
+  { value: 1.35, label: "1.35x — Nhịp review nhanh (Khuyên dùng)" },
+  { value: 1.5, label: "1.5x — Tua nhanh gọn" },
+] as const;
 
 const AI_TOUR_PLAYBOOK_LABELS: Record<string, string> = {
   "ai-workspace": "AI Workspace",
@@ -822,10 +840,14 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const [rawRecordingDuration, setRawRecordingDuration] = useState(0);
   const [aiTourRunning, setAiTourRunning] = useState(false);
   const [aiTourAutoStop, setAiTourAutoStop] = useState(true);
+  const [aiTourSliceClips, setAiTourSliceClips] = useState(true);
+  const [aiTourSmartZoom, setAiTourSmartZoom] = useState(true);
+  const [aiTourPlaybackSpeed, setAiTourPlaybackSpeed] = useState<number>(1.0);
   const [aiTourPlaybook, setAiTourPlaybook] = useState<TourPlaybookId>("auto");
   const [aiTourFocus, setAiTourFocus] = useState("");
   const [aiStepsCompleted, setAiStepsCompleted] = useState(0);
   const [capturedScreenshots, setCapturedScreenshots] = useState(0);
+  const [sceneClips, setSceneClips] = useState<SceneClipSummary[]>([]);
   const [privacyBlur, setPrivacyBlur] = useState(true);
   const [useChromeProfile, setUseChromeProfile] = useState(true);
   const [customCdpUrl, setCustomCdpUrl] = useState("");
@@ -2563,6 +2585,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     setAiTourFocus("");
     setAiStepsCompleted(0);
     setCapturedScreenshots(0);
+    setSceneClips([]);
   }
 
   function applyChromeStatus(data: Json) {
@@ -2578,6 +2601,9 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     setAiTourRunning(Boolean(data.ai_tour_running));
     setAiStepsCompleted(Number(data.ai_steps_completed) || 0);
     setCapturedScreenshots(Number(data.captured_screenshots) || 0);
+    if (Array.isArray(data.scene_clips)) {
+      setSceneClips(data.scene_clips as SceneClipSummary[]);
+    }
     if (text(data.last_message)) setStatus(text(data.last_message));
   }
 
@@ -2603,8 +2629,14 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       setHasRawRecording(Boolean(result.has_recording));
       setRawRecordingDuration(Number(result.duration_s) || 0);
       setCapturedScreenshots(Number(result.captured_screenshots) || 0);
+      if (Array.isArray(result.scene_clips)) {
+        setSceneClips(result.scene_clips as SceneClipSummary[]);
+      }
       setRawRecordingVersion(v => v + 1);
-      setStatus(`Đã xuất video thô thao tác (${(Number(result.duration_s) || 0).toFixed(1)}s). Bạn có thể xem trước bên dưới hoặc quay lại.`);
+      const clipNote = Number(result.scene_clips_count) > 0
+        ? ` và tách ${Number(result.scene_clips_count)} phân cảnh (clip + ảnh)`
+        : "";
+      setStatus(`Đã xuất video thô thao tác (${(Number(result.duration_s) || 0).toFixed(1)}s)${clipNote}. Bạn có thể xem trước bên dưới hoặc quay lại.`);
     } catch (cause) { setError(message(cause)); }
     finally { setBusy(false); }
   }
@@ -2620,10 +2652,16 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         playbook: aiTourPlaybook,
         auto_stop: aiTourAutoStop,
         privacy_blur: privacyBlur,
+        enable_smart_zoom: aiTourSmartZoom,
+        slice_clips: aiTourSliceClips,
+        playback_speed: aiTourPlaybackSpeed,
       });
       setIsRecording(Boolean(result.recording));
       setAiStepsCompleted(prev => prev + (Number(result.steps_executed) || 0));
       setCapturedScreenshots(Number(result.captured_screenshots) || 0);
+      if (Array.isArray(result.scene_clips)) {
+        setSceneClips(result.scene_clips as SceneClipSummary[]);
+      }
       if (result.has_recording) {
         setHasRawRecording(true);
         if (Number(result.duration_s) > 0) setRawRecordingDuration(Number(result.duration_s));
@@ -2639,11 +2677,13 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       const pbLabel = AI_TOUR_PLAYBOOK_LABELS[pbRaw] || pbRaw;
       const modeFull = pbLabel ? `${modeLabel} · ${pbLabel}` : modeLabel;
       const durText = Number(result.duration_s) > 0 ? ` (${Number(result.duration_s).toFixed(1)}s)` : "";
+      const clipsCount = Number(result.scene_clips_count) || 0;
+      const sliceText = clipsCount > 0 ? `, tách ${clipsCount} phân cảnh (video + ảnh)` : "";
       const nextHint = result.recording
         ? "Bạn có thể thao tác tiếp bằng tay rồi bấm Dừng ghi."
         : "Đã xuất video thô sẵn sàng xem trước bên dưới.";
       setStatus(
-        `AI (${modeFull}) đã thực hiện ${Number(result.steps_executed) || 0} bước${durText}: ${text(result.summary) || "khám phá giao diện"}. ${nextHint}`,
+        `AI (${modeFull}) đã thực hiện ${Number(result.steps_executed) || 0} bước${durText}${sliceText}: ${text(result.summary) || "khám phá giao diện"}. ${nextHint}`,
       );
     } catch (cause) { setError(message(cause)); }
     finally { setAiTourRunning(false); setBusy(false); }
@@ -2701,6 +2741,9 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         setAiTourRunning(Boolean(data.ai_tour_running));
         setAiStepsCompleted(Number(data.ai_steps_completed) || 0);
         setCapturedScreenshots(Number(data.captured_screenshots) || 0);
+        if (Array.isArray(data.scene_clips)) {
+          setSceneClips(data.scene_clips as SceneClipSummary[]);
+        }
       } catch {
         // Bỏ qua lỗi mạng tạm khi polling trạng thái Chrome
       }
@@ -4803,6 +4846,39 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           <label className="local-p1-chrome-check">
             <input
               type="checkbox"
+              checked={aiTourSliceClips}
+              onChange={e => setAiTourSliceClips(e.target.checked)}
+              disabled={busy}
+            />
+            <span>Tự cắt 5–6 phân cảnh (xuất cả clip .mp4 và ảnh .png theo từng vùng)</span>
+          </label>
+
+          <label className="local-p1-chrome-check">
+            <input
+              type="checkbox"
+              checked={aiTourSmartZoom}
+              onChange={e => setAiTourSmartZoom(e.target.checked)}
+              disabled={busy || !aiTourSliceClips}
+            />
+            <span>Smart-Zoom-Smart vùng nhỏ (zoom cận nút/menu/chat → nhả toàn cảnh xem kết quả; giữ nguyên toàn cảnh cho overview/scroll)</span>
+          </label>
+
+          <label className="local-p1-field" style={{ maxWidth: 340 }}>
+            <span>Tốc độ clip tách <small>(tua nhẹ hậu kỳ)</small></span>
+            <select
+              value={aiTourPlaybackSpeed}
+              onChange={e => setAiTourPlaybackSpeed(Number(e.target.value) || 1.0)}
+              disabled={busy || !aiTourSliceClips}
+            >
+              {AI_TOUR_SPEED_OPTIONS.map(opt => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+          </label>
+
+          <label className="local-p1-chrome-check">
+            <input
+              type="checkbox"
               checked={privacyBlur}
               onChange={e => setPrivacyBlur(e.target.checked)}
               disabled={busy}
@@ -4834,6 +4910,31 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               preload="metadata"
               src={p1MediaUrl(`/api/p1/products/${session.productId}/login/recording?v=${rawRecordingVersion}`, accessToken)}
             />
+            {sceneClips.length > 0 && (
+              <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+                <small style={{ fontWeight: 600 }}>
+                  Đã tách {sceneClips.length} phân cảnh ({sceneClips.filter(c => c.zoom_mode === "smart_zoom").length} zoom · {sceneClips.filter(c => c.zoom_mode !== "smart_zoom").length} toàn cảnh):
+                </small>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {sceneClips.map(clip => (
+                    <a
+                      key={clip.id}
+                      href={clip.video_filename ? p1MediaUrl(`/api/p1/products/${session.productId}/login/clips/${encodeURIComponent(clip.video_filename)}?v=${rawRecordingVersion}`, accessToken) : "#"}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="secondary-button local-p1-btn-inline"
+                      style={{ fontSize: 12, padding: "4px 8px" }}
+                      title={`${clip.scene_role} · ${clip.zone} · ${clip.zoom_mode}`}
+                    >
+                      <span>{clip.label}</span>
+                      <span>· {clip.duration_s.toFixed(1)}s</span>
+                      {clip.playback_speed && clip.playback_speed > 1.01 ? <span>· {clip.playback_speed}x</span> : null}
+                      <span>· {clip.zoom_mode === "smart_zoom" ? "zoom" : "toàn cảnh"}</span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -55,6 +55,18 @@ class DiscoveryPreflightOut(BaseModel):
     reason: str | None = None
 
 
+class LoginSceneClipOut(BaseModel):
+    id: str = ""
+    label: str = ""
+    scene_role: str = "feature_action"
+    zone: str = "main"
+    zoom_mode: str = "none"
+    duration_s: float = 0.0
+    playback_speed: float = 1.0
+    video_filename: str = ""
+    image_filename: str = ""
+
+
 class LoginStatusOut(BaseModel):
     status: Literal["none", "browser_open", "closed", "timeout"]
     mode: str | None = None
@@ -66,6 +78,8 @@ class LoginStatusOut(BaseModel):
     ai_tour_running: bool = False
     ai_steps_completed: int = 0
     captured_screenshots: int = 0
+    scene_clips_count: int = 0
+    scene_clips: list[LoginSceneClipOut] = Field(default_factory=list)
     last_message: str | None = None
 
 
@@ -75,6 +89,8 @@ class LoginFinishOut(BaseModel):
     final_url: str | None = None
     has_recording: bool = False
     captured_screenshots: int = 0
+    scene_clips_count: int = 0
+    scene_clips: list[LoginSceneClipOut] = Field(default_factory=list)
 
 
 class LoginRecordStartRequest(Strict):
@@ -87,6 +103,8 @@ class LoginRecordStopOut(BaseModel):
     duration_s: float = 0.0
     frame_count: int = 0
     captured_screenshots: int = 0
+    scene_clips_count: int = 0
+    scene_clips: list[LoginSceneClipOut] = Field(default_factory=list)
 
 
 class LoginAiTourRequest(Strict):
@@ -95,6 +113,9 @@ class LoginAiTourRequest(Strict):
     playbook: TourPlaybookId = "auto"
     auto_stop: bool = True
     privacy_blur: bool = True
+    enable_smart_zoom: bool = True
+    slice_clips: bool = True
+    playback_speed: float = Field(default=1.0, ge=1.0, le=2.0)
 
 
 class LoginAiTourOut(BaseModel):
@@ -106,6 +127,8 @@ class LoginAiTourOut(BaseModel):
     has_recording: bool = False
     recording: bool = False
     duration_s: float = 0.0
+    scene_clips_count: int = 0
+    scene_clips: list[LoginSceneClipOut] = Field(default_factory=list)
 
 
 class LoginSnapshotRequest(Strict):

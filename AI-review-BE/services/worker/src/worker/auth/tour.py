@@ -10,12 +10,15 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import io
 import json
 import logging
 import re
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -33,6 +36,7 @@ from worker.auth.playbooks import (
     build_tour_system_prompt,
     resolve_playbook,
 )
+from worker.auth.slicer import TourSegmentMarker, infer_scene_role, infer_zone_from_bbox
 from worker.m1.llm import make_llm
 
 log = logging.getLogger("worker.auth.tour")
@@ -163,12 +167,14 @@ INTERACTIVE_CURSOR_JS = """
 _ASCII_BLOCKED_RE = re.compile(
     r"\b("
     r"logout|sign[\s_-]*out|signout|delete|remove|billing|payment|checkout|"
-    r"purchase|buy|revoke|reset|deactivate|upgrade|pay|publish|send|submit"
+    r"purchase|buy|revoke|reset|deactivate|upgrade|pay|publish"
     r")\b",
     re.IGNORECASE,
 )
 _PHRASE_BLOCKED_RE = re.compile(
     r"create[\s_-]*api[\s_-]*key|copy[\s_-]*(?:api[\s_-]*)?key|close[\s_-]*account|"
+    r"send[\s_-]*(?:money|payment|email|invite)|"
+    r"submit[\s_-]*(?:order|payment|billing|invoice|form)|"
     r"đăng\s*xuất|thanh\s*toán|(?:^|[^\w])(?:xóa|xoá|mua)(?:$|[^\w])",
     re.IGNORECASE,
 )
@@ -178,7 +184,23 @@ BLOCKED_ACTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     _PHRASE_BLOCKED_RE,
 )
 
-ALLOWED_PRESS_KEYS: frozenset[str] = frozenset({"Escape", "Tab", "ArrowDown", "ArrowUp"})
+_SUBMIT_ACTION_RE = re.compile(r"(?:\b(?:send|submit)\b|\bgửi\b)", re.IGNORECASE)
+_PROMPT_SUBMIT_RE = re.compile(
+    r"(?:\b(?:run|send|submit|ask|generate)\b|\bgửi\b|\bchạy\b)",
+    re.IGNORECASE,
+)
+
+ALLOWED_PRESS_KEYS: frozenset[str] = frozenset(
+    {"Escape", "Tab", "ArrowDown", "ArrowUp", "Enter", "Control+Enter"}
+)
+
+
+def is_prompt_submit_control(text: str, selector: str = "") -> bool:
+    """Nhận diện nút Gửi / Run / Send an toàn ngay sau khi nhập thử prompt."""
+    haystack = " ".join(part for part in (text, selector) if part).strip()
+    if not haystack or not is_safe_element(text, selector, ""):
+        return False
+    return bool(_PROMPT_SUBMIT_RE.search(haystack))
 
 
 def is_safe_element(text: str, selector: str = "", href: str = "") -> bool:
@@ -551,7 +573,13 @@ def build_fallback_tour(
     main_inline = [
         el
         for el in elements
-        if not el.get("is_input") and el.get("region") in {"main", "top_bar"} and not el.get("href")
+        if not el.get("is_input")
+        and el.get("region") in {"main", "top_bar"}
+        and not el.get("href")
+        and not is_prompt_submit_control(
+            str(el.get("text") or ""),
+            str(el.get("fallback_selector") or el.get("selector") or ""),
+        )
     ]
     top_links = [
         el
@@ -657,9 +685,47 @@ def build_fallback_tour(
         _add_panel_scroll()
         if input_el is not None:
             _add_type(input_el, "Nhập thử prompt vào thanh chat")
+            submit_el = next(
+                (
+                    el
+                    for el in elements
+                    if el is not input_el
+                    and not el.get("is_input")
+                    and not el.get("href")
+                    and el.get("region") in {"main", "right_panel", "top_bar"}
+                    and is_prompt_submit_control(
+                        str(el.get("text") or ""),
+                        str(el.get("fallback_selector") or el.get("selector") or ""),
+                    )
+                ),
+                None,
+            )
+            if submit_el is not None and len(steps) < max_steps:
+                submit_sel = str(submit_el["selector"])
+                if submit_sel not in seen_selectors:
+                    seen_selectors.add(submit_sel)
+                    steps.append(
+                        TourStep(
+                            op="click",
+                            selector=submit_sel,
+                            ms=2000,
+                            label="Bấm gửi / chạy prompt để xem kết quả",
+                            capture=True,
+                        )
+                    )
+            elif len(steps) < max_steps:
+                steps.append(
+                    TourStep(
+                        op="press",
+                        key="Enter",
+                        ms=2000,
+                        label="Gửi prompt để xem kết quả",
+                        capture=True,
+                    )
+                )
         for el in left_els[:2]:
-            _add_click(el, ms=850)
-        summary = "Khám phá menu 2 bên, nhập thử thanh chat và các chức năng chính"
+            _add_click(el, ms=950)
+        summary = "Chỉnh cấu hình bên phải, gửi thử prompt xem kết quả và mở menu bên trái"
 
     if not steps:
         steps.append(
@@ -691,6 +757,7 @@ def _sanitize_plan(
 ) -> TourPlan:
     parsed = TourPlan.model_validate(raw_data)
     valid_steps: list[TourStep] = []
+    prev_was_type = False
     for step in parsed.steps:
         el_info = (element_lookup or {}).get(step.selector.strip())
         check_text = " ".join(
@@ -707,8 +774,13 @@ def _sanitize_plan(
         check_href = str(el_info.get("href") or "") if el_info else ""
         if not is_safe_element(check_text, check_sel, check_href):
             continue
-        if step.op == "press" and step.key not in ALLOWED_PRESS_KEYS:
+        if step.op == "click" and _SUBMIT_ACTION_RE.search(check_text) and not prev_was_type:
             continue
+        if step.op == "press":
+            if step.key not in ALLOWED_PRESS_KEYS:
+                continue
+            if step.key in {"Enter", "Control+Enter"} and not prev_was_type:
+                continue
         if step.op in {"hover", "click", "type", "scroll_panel"} and not step.selector.strip():
             continue
         clean_type_text = ""
@@ -722,12 +794,13 @@ def _sanitize_plan(
                 selector=step.selector.strip()[:300],
                 text=clean_type_text,
                 dy=max(-1000, min(1000, int(step.dy))),
-                ms=max(250, min(2200, int(step.ms))),
+                ms=max(250, min(2800, int(step.ms))),
                 key=step.key.strip() if step.op == "press" else "",
                 label=step.label.strip()[:120],
                 capture=bool(step.capture),
             )
         )
+        prev_was_type = step.op == "type"
         if len(valid_steps) >= max_steps:
             break
     raw_pb = str(raw_data.get("playbook_used") or "").strip()
@@ -894,23 +967,43 @@ async def plan_ai_tour(
     return build_fallback_tour(snap, max_steps=max_steps, playbook=pb.id)
 
 
+def _write_b64_jpeg(path: Path, data_b64: str) -> None:
+    path.write_bytes(base64.b64decode(data_b64))
+
+
+def _save_jpeg_bytes_as_png(jpg_bytes: bytes, out_path: Path) -> bool:
+    from PIL import Image
+
+    with Image.open(io.BytesIO(jpg_bytes)) as im:
+        im.save(out_path, format="PNG", compress_level=1)
+    return out_path.is_file()
+
+
+async def _type_fast(page: Page, text: str) -> None:
+    """Gõ nhanh theo cụm 3 ký tự (~0.3–0.5s) mà vẫn giữ hiệu ứng chữ chạy tự nhiên."""
+    chunk_size = 3
+    try:
+        for i in range(0, len(text), chunk_size):
+            await page.keyboard.insert_text(text[i : i + chunk_size])
+            if i + chunk_size < len(text):
+                await page.wait_for_timeout(20)
+        return
+    except Exception:  # noqa: BLE001
+        await page.keyboard.type(text, delay=6)
+
+
 async def _move_mouse_smooth(
     page: Page, start: tuple[float, float], end: tuple[float, float]
 ) -> tuple[float, float]:
     x0, y0 = start
     x1, y1 = end
     dist = ((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5
-    steps = max(4, min(7, int(dist / 150)))
-    duration_ms = max(70.0, min(160.0, 50.0 + dist * 0.08))
+    steps = max(3, min(4, int(dist / 220) + 2))
+    duration_ms = max(45.0, min(95.0, 35.0 + dist * 0.05))
     per_step_ms = duration_ms / steps
     for px, py in _mouse_path(x0, y0, x1, y1, steps):
         await page.mouse.move(px, py)
         await page.wait_for_timeout(per_step_ms)
-    with contextlib.suppress(Exception):
-        await page.evaluate(
-            "([x, y]) => window.__ccMoveCursor && window.__ccMoveCursor(x, y)",
-            [x1, y1],
-        )
     return (x1, y1)
 
 
@@ -930,10 +1023,25 @@ async def run_ai_tour(
     start_index: int = 1,
     privacy_blur: bool = True,
     fallback_selectors: dict[str, str] | None = None,
+    clock_fn: Callable[[], float] | None = None,
+    element_regions: dict[str, str] | None = None,
+    frame_snapshot_fn: Callable[[], bytes | None] | None = None,
 ) -> dict[str, Any]:
-    """Thực thi từng bước AI UI Tour nhanh, gọn, thấy rõ con trỏ và click."""
+    """Thực thi nhanh từng bước AI UI Tour, tận dụng frame screencast & ít chờ đồng bộ."""
     capture_dir.mkdir(parents=True, exist_ok=True)
     await _inject_page_helpers(page, privacy_blur=privacy_blur)
+
+    viewport_dims = (1280, 720)
+    vp = page.viewport_size
+    if vp and vp.get("width") and vp.get("height"):
+        viewport_dims = (int(vp["width"]), int(vp["height"]))
+    else:
+        with contextlib.suppress(Exception):
+            dims = await page.evaluate(
+                "() => [Number(window.innerWidth) || 1280, Number(window.innerHeight) || 720]"
+            )
+            if isinstance(dims, list) and len(dims) == 2:
+                viewport_dims = (max(320, int(dims[0])), max(240, int(dims[1])))
 
     cursor_pos = (240.0, 180.0)
     with contextlib.suppress(Exception):
@@ -944,10 +1052,14 @@ async def run_ai_tour(
         )
 
     executed: list[dict[str, Any]] = []
+    segments: list[TourSegmentMarker] = []
     screenshots: list[dict[str, str]] = []
     texts: list[tuple[str, str]] = []
+    pending_shot_tasks: list[asyncio.Task[bool]] = []
     shot_idx = start_index
     base_url = page.url
+    last_text_url = base_url
+    prev_step_op = ""
 
     async def _resolve_locator(selector: str) -> Any | None:
         candidates = [selector]
@@ -957,7 +1069,7 @@ async def run_ai_tour(
         for cand in candidates:
             loc = page.locator(cand).first
             try:
-                await loc.wait_for(state="visible", timeout=1_800)
+                await loc.wait_for(state="visible", timeout=650)
                 return loc
             except Exception:
                 continue
@@ -966,6 +1078,9 @@ async def run_ai_tour(
     for idx, step in enumerate(plan.steps, start=1):
         step_label = step.label or step.selector or step.op
         did_step = False
+        is_submit_action = False
+        step_start_s = float(clock_fn()) if clock_fn is not None else 0.0
+        step_bbox: tuple[float, float, float, float] | None = None
         try:
             if step.op in {"hover", "click"}:
                 loc = await _resolve_locator(step.selector)
@@ -985,30 +1100,57 @@ async def run_ai_tour(
                     continue
                 if (
                     step.op == "click"
+                    and _SUBMIT_ACTION_RE.search(live_text)
+                    and prev_step_op != "type"
+                ):
+                    log.info("Bỏ qua nút gửi không theo sau bước gõ: %s", live_text)
+                    continue
+                if (
+                    step.op == "click"
                     and live_href
                     and not _same_host_or_relative(live_href, base_url)
                 ):
                     log.info("Bỏ qua liên kết ngoài domain: %s", live_href)
                     continue
                 with contextlib.suppress(Exception):
-                    await loc.scroll_into_view_if_needed(timeout=1_200)
-                box = await loc.bounding_box(timeout=1_800)
+                    await loc.scroll_into_view_if_needed(timeout=900)
+                box = await loc.bounding_box(timeout=1_000)
                 if not box:
                     continue
+                step_bbox = (
+                    float(box["x"]),
+                    float(box["y"]),
+                    float(box["width"]),
+                    float(box["height"]),
+                )
                 target = (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
                 cursor_pos = await _move_mouse_smooth(page, cursor_pos, target)
                 if step.op == "hover":
-                    await page.wait_for_timeout(max(300, min(step.ms, 900)))
+                    await page.wait_for_timeout(max(160, min(int(step.ms * 0.35), 320)))
                 else:
-                    with contextlib.suppress(Exception):
-                        await page.evaluate(
-                            "([x, y]) => window.__ccClickRipple && window.__ccClickRipple(x, y)",
-                            [target[0], target[1]],
-                        )
-                    await page.wait_for_timeout(90)
-                    await loc.click(timeout=1_800)
-                    await page.wait_for_timeout(max(700, min(step.ms, 1_100)))
-                    await _inject_page_helpers(page, privacy_blur=privacy_blur)
+                    prev_url = page.url
+                    step_zone_hint = (element_regions or {}).get(
+                        step.selector
+                    ) or infer_zone_from_bbox(step_bbox, viewport_dims)
+                    is_submit_action = prev_step_op == "type" and (
+                        is_prompt_submit_control(live_text, step.selector)
+                        or is_prompt_submit_control(step_label, "")
+                    )
+                    await page.wait_for_timeout(40)
+                    await loc.click(timeout=2_000 if is_submit_action else 1_200)
+                    if is_submit_action:
+                        settle_ms = max(1_800, min(step.ms, 2_600))
+                    elif step_zone_hint == "left_sidebar":
+                        settle_ms = max(750, min(step.ms, 1_150))
+                    elif step_zone_hint == "right_panel":
+                        settle_ms = max(450, min(int(step.ms * 0.65), 650))
+                    else:
+                        settle_ms = max(260, min(int(step.ms * 0.45), 480))
+                    await page.wait_for_timeout(settle_ms)
+                    if page.url != prev_url:
+                        if settle_ms < 750:
+                            await page.wait_for_timeout(750 - settle_ms)
+                        await _inject_page_helpers(page, privacy_blur=privacy_blur)
                 did_step = True
 
             elif step.op == "type":
@@ -1022,69 +1164,105 @@ async def run_ai_tour(
                 if is_pw:
                     continue
                 with contextlib.suppress(Exception):
-                    await loc.scroll_into_view_if_needed(timeout=1_200)
-                box = await loc.bounding_box(timeout=1_800)
+                    await loc.scroll_into_view_if_needed(timeout=900)
+                box = await loc.bounding_box(timeout=1_000)
                 if not box:
                     continue
+                step_bbox = (
+                    float(box["x"]),
+                    float(box["y"]),
+                    float(box["width"]),
+                    float(box["height"]),
+                )
                 target = (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
                 cursor_pos = await _move_mouse_smooth(page, cursor_pos, target)
-                with contextlib.suppress(Exception):
-                    await page.evaluate(
-                        "([x, y]) => window.__ccClickRipple && window.__ccClickRipple(x, y)",
-                        [target[0], target[1]],
-                    )
-                await loc.click(timeout=1_800)
-                await page.wait_for_timeout(80)
-                await page.keyboard.type(step.text, delay=24)
-                await page.wait_for_timeout(max(550, min(step.ms, 950)))
+                await loc.click(timeout=1_200)
+                await page.wait_for_timeout(35)
+                await _type_fast(page, step.text)
+                await page.wait_for_timeout(max(260, min(int(step.ms * 0.45), 450)))
                 did_step = True
 
             elif step.op == "scroll_panel":
                 loc = page.locator(step.selector).first
-                box = await loc.bounding_box(timeout=1_800)
+                box = await loc.bounding_box(timeout=1_000)
                 if box:
+                    step_bbox = (
+                        float(box["x"]),
+                        float(box["y"]),
+                        float(box["width"]),
+                        float(box["height"]),
+                    )
                     target = (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
                     cursor_pos = await _move_mouse_smooth(page, cursor_pos, target)
                 dy = step.dy or 380
-                increments = 7
-                delta = dy / increments
-                scrolled = False
-                for _ in range(increments):
-                    moved = await loc.evaluate(
-                        """(el, d) => {
-                          const prev = el.scrollTop;
-                          el.scrollTop = prev + d;
-                          return el.scrollTop !== prev;
-                        }""",
-                        delta,
-                    )
-                    scrolled = scrolled or bool(moved)
-                    await page.wait_for_timeout(24)
+                scrolled = await loc.evaluate(
+                    """(el, d) => new Promise((resolve) => {
+                      const start = el.scrollTop;
+                      const t0 = performance.now();
+                      const dur = 220;
+                      function step(now) {
+                        const p = Math.min(1, (now - t0) / dur);
+                        const ease = 1 - Math.pow(1 - p, 3);
+                        el.scrollTop = start + d * ease;
+                        if (p < 1) {
+                          requestAnimationFrame(step);
+                        } else {
+                          resolve(el.scrollTop !== start);
+                        }
+                      }
+                      requestAnimationFrame(step);
+                    })""",
+                    dy,
+                )
                 if not scrolled:
-                    for _ in range(increments):
-                        await page.mouse.wheel(0, delta)
-                        await page.wait_for_timeout(24)
-                await page.wait_for_timeout(max(400, min(step.ms, 850)))
+                    for _ in range(3):
+                        await page.mouse.wheel(0, dy / 3)
+                        await page.wait_for_timeout(25)
+                await page.wait_for_timeout(max(180, min(int(step.ms * 0.35), 320)))
                 did_step = True
 
             elif step.op == "scroll":
                 dy = step.dy or 400
-                increments = 7
-                delta = dy / increments
-                for _ in range(increments):
-                    await page.mouse.wheel(0, delta)
-                    await page.wait_for_timeout(24)
-                await page.wait_for_timeout(max(400, min(step.ms, 850)))
+                moved_win = await page.evaluate(
+                    """(d) => new Promise((resolve) => {
+                      const start = window.scrollY;
+                      const t0 = performance.now();
+                      const dur = 240;
+                      function step(now) {
+                        const p = Math.min(1, (now - t0) / dur);
+                        const ease = 1 - Math.pow(1 - p, 3);
+                        window.scrollTo(0, start + d * ease);
+                        if (p < 1) {
+                          requestAnimationFrame(step);
+                        } else {
+                          resolve(window.scrollY !== start);
+                        }
+                      }
+                      requestAnimationFrame(step);
+                    })""",
+                    dy,
+                )
+                if not moved_win:
+                    for _ in range(3):
+                        await page.mouse.wheel(0, dy / 3)
+                        await page.wait_for_timeout(25)
+                await page.wait_for_timeout(max(180, min(int(step.ms * 0.35), 320)))
                 did_step = True
 
             elif step.op == "press":
                 if step.key in ALLOWED_PRESS_KEYS:
+                    if step.key in {"Enter", "Control+Enter"} and prev_step_op != "type":
+                        continue
                     await page.keyboard.press(step.key)
-                    await page.wait_for_timeout(max(300, min(step.ms, 800)))
+                    if step.key in {"Enter", "Control+Enter"}:
+                        is_submit_action = True
+                        await page.wait_for_timeout(max(1_800, min(step.ms, 2_600)))
+                    else:
+                        await page.wait_for_timeout(max(180, min(int(step.ms * 0.4), 380)))
                     did_step = True
 
             elif step.op == "wait":
-                await page.wait_for_timeout(max(250, min(step.ms, 1_500)))
+                await page.wait_for_timeout(max(180, min(int(step.ms * 0.45), 600)))
                 did_step = True
 
         except Exception as exc:  # noqa: BLE001 - lỗi 1 phần tử không làm đứt cả tour
@@ -1094,35 +1272,106 @@ async def run_ai_tour(
         if not did_step:
             continue
 
+        prev_step_op = step.op
+        step_end_s = float(clock_fn()) if clock_fn is not None else 0.0
+        zone = (element_regions or {}).get(step.selector) or infer_zone_from_bbox(
+            step_bbox, viewport_dims
+        )
+        if is_submit_action:
+            scene_role, section_type = ("prompt_submit", "demo")
+        else:
+            scene_role, section_type = infer_scene_role(step.op, zone, step_label)
+        shot_filename: str | None = None
+
         executed.append({"index": idx, "op": step.op, "label": step_label})
         if step.op in {"click", "type"} or step.capture:
             slug = _slugify(step_label, default=f"step-{shot_idx:02d}")
             shot_name = f"tour-{shot_idx:02d}-{slug}.png"
             shot_path = capture_dir / shot_name
-            with contextlib.suppress(Exception):
-                await page.screenshot(path=str(shot_path), full_page=False)
-                if shot_path.is_file():
-                    screenshots.append(
-                        {
-                            "name": f"tour-{shot_idx:02d}",
-                            "filename": shot_name,
-                            "path": str(shot_path),
-                            "label": step_label or f"AI Tour bước {shot_idx}",
-                            "page_url": page.url,
-                            "section_type": "features",
-                        }
+            jpg_bytes = frame_snapshot_fn() if frame_snapshot_fn is not None else None
+            if jpg_bytes:
+                pending_shot_tasks.append(
+                    asyncio.create_task(
+                        asyncio.to_thread(_save_jpeg_bytes_as_png, jpg_bytes, shot_path)
                     )
-                    shot_idx += 1
-            visible = await extract_visible_text(page)
-            if visible:
-                texts.append((f"AI Tour: {step_label} ({page.url})", visible))
+                )
+                shot_filename = shot_name
+            else:
+                with contextlib.suppress(Exception):
+                    await page.screenshot(path=str(shot_path), full_page=False)
+                    if shot_path.is_file():
+                        shot_filename = shot_name
+
+            if shot_filename is not None:
+                screenshots.append(
+                    {
+                        "name": f"tour-{shot_idx:02d}",
+                        "filename": shot_name,
+                        "path": str(shot_path),
+                        "label": step_label or f"AI Tour bước {shot_idx}",
+                        "page_url": page.url,
+                        "section_type": section_type,
+                        "zone": zone,
+                        "scene_role": scene_role,
+                    }
+                )
+                shot_idx += 1
+
+            if page.url != last_text_url:
+                visible = await extract_visible_text(page)
+                if visible:
+                    texts.append((f"AI Tour: {step_label} ({page.url})", visible))
+                last_text_url = page.url
+
+        segments.append(
+            TourSegmentMarker(
+                index=idx,
+                op=step.op,
+                label=step_label,
+                scene_role=scene_role,
+                section_type=section_type,
+                zone=zone,
+                start_s=round(step_start_s, 3),
+                end_s=round(max(step_start_s, step_end_s), 3),
+                page_url=page.url,
+                viewport=viewport_dims,
+                bbox=step_bbox,
+                screenshot_filename=shot_filename,
+            )
+        )
+
+    if pending_shot_tasks:
+        await asyncio.gather(*pending_shot_tasks, return_exceptions=True)
+
+    valid_shots = [s for s in screenshots if Path(s["path"]).is_file()]
+    valid_names = {s["filename"] for s in valid_shots}
+    final_segments = [
+        TourSegmentMarker(
+            index=s.index,
+            op=s.op,
+            label=s.label,
+            scene_role=s.scene_role,
+            section_type=s.section_type,
+            zone=s.zone,
+            start_s=s.start_s,
+            end_s=s.end_s,
+            page_url=s.page_url,
+            viewport=s.viewport,
+            bbox=s.bbox,
+            screenshot_filename=(
+                s.screenshot_filename if s.screenshot_filename in valid_names else None
+            ),
+        )
+        for s in segments
+    ]
 
     return {
         "summary": plan.summary,
         "planner_mode": plan.planner_mode,
         "playbook": plan.playbook,
         "executed": executed,
-        "screenshots": screenshots,
+        "segments": final_segments,
+        "screenshots": valid_shots,
         "texts": texts,
     }
 
@@ -1166,6 +1415,18 @@ class CdpScreencastRecorder:
         self._min_frame_interval_s = 0.065
         self._active = False
         self._pending_acks: set[asyncio.Task[Any]] = set()
+        self._latest_b64: str | None = None
+        self._write_pool: ThreadPoolExecutor | None = None
+        self._write_futures: list[Future[None]] = []
+
+    def latest_frame_jpeg(self) -> bytes | None:
+        raw = self._latest_b64
+        if not raw:
+            return None
+        try:
+            return base64.b64decode(raw)
+        except Exception:  # noqa: BLE001
+            return None
 
     @property
     def active(self) -> bool:
@@ -1180,6 +1441,18 @@ class CdpScreencastRecorder:
     @property
     def frame_count(self) -> int:
         return len(self._frames)
+
+    def current_video_time_s(self) -> float:
+        """Thời lượng tích lũy khớp công thức `build_concat_manifest` tại thời điểm gọi."""
+        if not self._frames:
+            return 0.0
+        now = time.monotonic()
+        total = 0.0
+        frames = self._frames
+        for idx, (_, ts) in enumerate(frames):
+            next_ts = frames[idx + 1][1] if idx + 1 < len(frames) else now
+            total += max(0.016, min(4.0, float(next_ts - ts)))
+        return round(total, 3)
 
     async def start(
         self,
@@ -1204,6 +1477,9 @@ class CdpScreencastRecorder:
         self._last_saved_at = 0.0
         self._min_frame_interval_s = max(0.0, float(min_frame_interval_s))
         self._page = page
+        self._latest_b64 = None
+        self._write_futures = []
+        self._write_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cdp-frame-io")
         cdp = await context.new_cdp_session(page)
         self._cdp = cdp
         self._active = True
@@ -1219,11 +1495,18 @@ class CdpScreencastRecorder:
             )
             if should_save and isinstance(data_b64, str) and data_b64:
                 self._frame_idx += 1
+                self._latest_b64 = data_b64
                 out_file = self._frames_dir / f"f_{self._frame_idx:06d}.jpg"
-                with contextlib.suppress(Exception):
-                    out_file.write_bytes(base64.b64decode(data_b64))
-                    self._frames.append((out_file, now))
-                    self._last_saved_at = now
+                self._frames.append((out_file, now))
+                self._last_saved_at = now
+                if self._write_pool is not None:
+                    with contextlib.suppress(Exception):
+                        self._write_futures.append(
+                            self._write_pool.submit(_write_b64_jpeg, out_file, data_b64)
+                        )
+                else:
+                    with contextlib.suppress(Exception):
+                        _write_b64_jpeg(out_file, data_b64)
             if session_id is not None and self._cdp is not None:
                 task = asyncio.create_task(self._ack_frame(int(session_id)))
                 self._pending_acks.add(task)
@@ -1322,6 +1605,18 @@ class CdpScreencastRecorder:
             with contextlib.suppress(Exception):
                 await self._cdp.detach()
             self._cdp = None
+
+        pool = self._write_pool
+        self._write_pool = None
+        futures = list(self._write_futures)
+        self._write_futures.clear()
+        self._latest_b64 = None
+        for fut in futures:
+            with contextlib.suppress(Exception):
+                fut.result(timeout=10.0)
+        if pool is not None:
+            pool.shutdown(wait=True)
+        self._frames = [(p, ts) for p, ts in self._frames if p.is_file()]
 
         frames_dir = self._frames_dir
         if frames_dir is not None and self._page is not None and len(self._frames) < 2:

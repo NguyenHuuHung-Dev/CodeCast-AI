@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import subprocess
 from dataclasses import dataclass
@@ -22,10 +23,14 @@ from worker.auth.playbooks import (
 from worker.auth.tour import (
     INTERACTIVE_CURSOR_JS,
     CdpScreencastRecorder,
+    TourPlan,
+    TourStep,
     build_concat_manifest,
     build_fallback_tour,
+    is_prompt_submit_control,
     is_safe_element,
     plan_ai_tour,
+    run_ai_tour,
 )
 from worker.main import app
 from worker.runner.steps import HomepageCaptureStep
@@ -43,12 +48,16 @@ def test_is_safe_element_chan_hanh_dong_nguy_hiem() -> None:
         ("Billing & Payments", "a", "/billing"),
         ("Create API key", "button", ""),
         ("Copy key", "button", ""),
+        ("Send payment", "button", ""),
+        ("Send email invite", "button", ""),
+        ("Submit order", "button", ""),
         ("Đăng xuất tài khoản", "button", ""),
         ("Xóa ngay", "button", ""),
         ("Thanh toán gói Pro", "a", ""),
     ]
     for text, selector, href in unsafe:
         assert is_safe_element(text, selector, href) is False, f"Phải chặn: {text}"
+        assert is_prompt_submit_control(text, selector) is False
 
     safe = [
         ("Gemini 3.8 Flash", 'button[aria-label="Model selector"]', ""),
@@ -56,9 +65,13 @@ def test_is_safe_element_chan_hanh_dong_nguy_hiem() -> None:
         ("Stream", 'role=tab[name="Stream"]', "/app/prompts/new_chat"),
         ("Temperature", 'button[aria-label="Temperature"]', ""),
         ("Build", 'a[href="/apps"]', "/apps"),
+        ("Run", 'button[aria-label="Run"]', ""),
+        ("Send prompt", 'button[aria-label="Send"]', ""),
     ]
     for text, selector, href in safe:
         assert is_safe_element(text, selector, href) is True, f"Phải cho phép: {text}"
+    assert is_prompt_submit_control("Run", 'button[aria-label="Run"]') is True
+    assert is_prompt_submit_control("Gửi", 'button[aria-label="Send"]') is True
 
 
 @dataclass
@@ -185,7 +198,25 @@ def test_build_fallback_tour_theo_tung_playbook() -> None:
     ai_plan = build_fallback_tour(_sample_snap(), max_steps=8, playbook="ai-workspace")
     assert ai_plan.playbook == "ai-workspace"
     assert any(s.op == "type" for s in ai_plan.steps)
+    type_idx = next(i for i, s in enumerate(ai_plan.steps) if s.op == "type")
+    assert ai_plan.steps[type_idx + 1].op == "press"
+    assert ai_plan.steps[type_idx + 1].key == "Enter"
     assert any(s.selector == 'a[aria-label="Chat"]' for s in ai_plan.steps)
+
+    snap_with_run = _sample_snap()
+    snap_with_run["elements"].append(
+        {
+            "tag": "button",
+            "text": "Run",
+            "selector": 'button[aria-label="Run"]',
+            "region": "main",
+            "box": [880, 580, 96, 40],
+        }
+    )
+    run_plan = build_fallback_tour(snap_with_run, max_steps=8, playbook="ai-workspace")
+    run_type_idx = next(i for i, s in enumerate(run_plan.steps) if s.op == "type")
+    assert run_plan.steps[run_type_idx + 1].op == "click"
+    assert run_plan.steps[run_type_idx + 1].selector == 'button[aria-label="Run"]'
 
     landing_snap = {
         "title": "Product Showcase",
@@ -584,6 +615,24 @@ class _FakeLoginWindows:
             "has_recording": auto_stop,
             "recording": not auto_stop,
             "duration_s": 14.5 if auto_stop else 0.0,
+            "scene_clips_count": 1 if kwargs.get("slice_clips", True) and auto_stop else 0,
+            "scene_clips": (
+                [
+                    {
+                        "id": "clip-01-overview",
+                        "label": "Toàn cảnh Workspace",
+                        "scene_role": "overview",
+                        "zone": "main",
+                        "zoom_mode": "none",
+                        "duration_s": 3.0,
+                        "playback_speed": round(float(kwargs.get("playback_speed") or 1.0), 2),
+                        "video_filename": "clip-01-overview.mp4",
+                        "image_filename": "clip-01-overview.png",
+                    }
+                ]
+                if kwargs.get("slice_clips", True) and auto_stop
+                else []
+            ),
         }
 
     def capture_snapshot(
@@ -640,7 +689,14 @@ def test_login_recording_and_tour_routes(tmp_path: Path, monkeypatch: Any) -> No
 
         r_tour = client.post(
             f"/products/{PRODUCT_ID}/login/ai-tour",
-            json={"focus": "Model selector", "max_steps": 6, "playbook": "creative-editor"},
+            json={
+                "focus": "Model selector",
+                "max_steps": 6,
+                "playbook": "creative-editor",
+                "enable_smart_zoom": True,
+                "slice_clips": True,
+                "playback_speed": 1.35,
+            },
             headers=OWNER_HEADERS,
         )
         assert r_tour.status_code == 200
@@ -650,6 +706,36 @@ def test_login_recording_and_tour_routes(tmp_path: Path, monkeypatch: Any) -> No
         assert tour_body["playbook"] == "creative-editor"
         assert tour_body["has_recording"] is True
         assert tour_body["duration_s"] == 14.5
+        assert tour_body["scene_clips_count"] == 1
+        assert tour_body["scene_clips"][0]["video_filename"] == "clip-01-overview.mp4"
+        assert tour_body["scene_clips"][0]["playback_speed"] == 1.35
+        tour_call = next(c for c in fake_win.calls if c[0] == "run_ai_tour")
+        assert tour_call[1]["playback_speed"] == 1.35
+
+        clips_dir = auth_dir / "captured-media" / "clips"
+        clips_dir.mkdir(parents=True, exist_ok=True)
+        (clips_dir / "clip-01-overview.mp4").write_bytes(b"ftypmp42" * 500)
+        (clips_dir / "clip-01-overview.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
+
+        r_clip_mp4 = client.get(
+            f"/products/{PRODUCT_ID}/login/clips/clip-01-overview.mp4",
+            headers=OWNER_HEADERS,
+        )
+        assert r_clip_mp4.status_code == 200
+        assert r_clip_mp4.headers["content-type"] == "video/mp4"
+
+        r_clip_png = client.get(
+            f"/products/{PRODUCT_ID}/login/clips/clip-01-overview.png",
+            headers=OWNER_HEADERS,
+        )
+        assert r_clip_png.status_code == 200
+        assert r_clip_png.headers["content-type"] == "image/png"
+
+        r_clip_bad = client.get(
+            f"/products/{PRODUCT_ID}/login/clips/bad.txt",
+            headers=OWNER_HEADERS,
+        )
+        assert r_clip_bad.status_code == 400
 
         r_snap = client.post(
             f"/products/{PRODUCT_ID}/login/snapshot",
@@ -676,3 +762,164 @@ def test_login_recording_and_tour_routes(tmp_path: Path, monkeypatch: Any) -> No
         assert body["captured_screenshots"] == 4
     finally:
         app.dependency_overrides.clear()
+
+
+def test_recorder_current_video_time_matches_concat_manifest(tmp_path: Path) -> None:
+    rec = CdpScreencastRecorder()
+    f1 = tmp_path / "f1.jpg"
+    f2 = tmp_path / "f2.jpg"
+    f3 = tmp_path / "f3.jpg"
+    for p in (f1, f2, f3):
+        p.write_bytes(b"jpg")
+    rec._frames = [(f1, 10.0), (f2, 10.5), (f3, 11.2)]
+    cur_t = rec.current_video_time_s()
+    _, manifest_dur = build_concat_manifest(rec._frames, stop_ts=rec._frames[-1][1] + 0.1)
+    assert cur_t >= manifest_dur - 0.2
+    assert cur_t <= 5.5
+
+
+def test_run_ai_tour_uses_screencast_snapshot_and_fast_typing(tmp_path: Path) -> None:
+    buf = io.BytesIO()
+    Image.new("RGB", (640, 360), color=(37, 99, 235)).save(buf, format="JPEG", quality=85)
+    jpg_bytes = buf.getvalue()
+
+    typed_chunks: list[str] = []
+    screenshot_calls: list[Any] = []
+    eval_scripts: list[str] = []
+
+    class _FakeMouse:
+        async def move(self, _x: float, _y: float) -> None:
+            return None
+
+        async def wheel(self, _dx: float, _dy: float) -> None:
+            return None
+
+    class _FakeKeyboard:
+        async def insert_text(self, chunk: str) -> None:
+            typed_chunks.append(chunk)
+
+        async def type(self, text: str, delay: int = 0) -> None:
+            typed_chunks.append(f"fallback:{delay}:{text}")
+
+        async def press(self, _key: str) -> None:
+            return None
+
+    class _FakeLocator:
+        @property
+        def first(self) -> _FakeLocator:
+            return self
+
+        async def wait_for(self, **_kwargs: Any) -> None:
+            return None
+
+        async def evaluate(self, script: str, _arg: Any = None) -> Any:
+            eval_scripts.append(script)
+            if "tagName === 'INPUT'" in script:
+                return False
+            return {"text": "Gemini", "href": ""}
+
+        async def scroll_into_view_if_needed(self, **_kwargs: Any) -> None:
+            return None
+
+        async def bounding_box(self, **_kwargs: Any) -> dict[str, float]:
+            return {"x": 200.0, "y": 500.0, "width": 520.0, "height": 48.0}
+
+        async def click(self, **_kwargs: Any) -> None:
+            return None
+
+    class _FakePage:
+        url = "https://aistudio.google.com/prompts/new_chat"
+        viewport_size = {"width": 1280, "height": 720}
+        mouse = _FakeMouse()
+        keyboard = _FakeKeyboard()
+
+        def locator(self, _sel: str) -> _FakeLocator:
+            return _FakeLocator()
+
+        async def evaluate(self, script: str, _arg: Any = None) -> Any:
+            eval_scripts.append(script)
+            return True
+
+        async def add_style_tag(self, **_kwargs: Any) -> None:
+            return None
+
+        async def wait_for_timeout(self, _ms: float) -> None:
+            return None
+
+        async def screenshot(self, **kwargs: Any) -> None:
+            screenshot_calls.append(kwargs)
+            raise AssertionError("Không được gọi page.screenshot khi đã có frame screencast")
+
+    plan = TourPlan(
+        summary="Click và gõ nhanh",
+        planner_mode="fallback",
+        playbook="ai-workspace",
+        steps=[
+            TourStep(
+                op="click", selector='button[aria-label="Model"]', label="Model", capture=True
+            ),
+            TourStep(
+                op="type",
+                selector="textarea",
+                text="Hello AI Studio",
+                label="Prompt",
+                capture=True,
+            ),
+        ],
+    )
+    res = asyncio.run(
+        run_ai_tour(
+            _FakePage(),  # type: ignore[arg-type]
+            plan,
+            capture_dir=tmp_path,
+            privacy_blur=False,
+            clock_fn=lambda: 1.5,
+            frame_snapshot_fn=lambda: jpg_bytes,
+        )
+    )
+    assert not screenshot_calls
+    assert len(res["screenshots"]) == 2
+    assert all(Path(s["path"]).is_file() for s in res["screenshots"])
+    assert "".join(typed_chunks) == "Hello AI Studio"
+    assert len(typed_chunks) >= 4
+    assert res["texts"] == []
+
+
+def test_plan_ai_tour_allows_send_only_immediately_after_type() -> None:
+    snap = _sample_snap()
+    snap["elements"].append(
+        {
+            "tag": "button",
+            "text": "Send",
+            "selector": 'button[aria-label="Send"]',
+            "region": "main",
+        }
+    )
+    llm = _FakeTourLLM(
+        {
+            "summary": "Chặn Send/Enter đứng lẻ, giữ Send ngay sau type",
+            "steps": [
+                {"op": "click", "selector": 'button[aria-label="Send"]', "label": "Send"},
+                {"op": "press", "key": "Enter", "label": "Enter lẻ"},
+                {
+                    "op": "type",
+                    "selector": '[data-cc-el="e3"]',
+                    "text": "Compare models cleanly",
+                    "label": "Gõ prompt",
+                    "capture": True,
+                },
+                {
+                    "op": "click",
+                    "selector": 'button[aria-label="Send"]',
+                    "label": "Send prompt",
+                    "ms": 2000,
+                    "capture": True,
+                },
+            ],
+        }
+    )
+    plan = asyncio.run(plan_ai_tour(snap, max_steps=6, llm=llm))
+    assert [(s.op, s.label) for s in plan.steps] == [
+        ("type", "Gõ prompt"),
+        ("click", "Send prompt"),
+    ]

@@ -50,15 +50,17 @@ PLAYBOOKS: dict[ConcretePlaybookId, TourPlaybook] = {
             "1) RIGHT PANEL (`right_panel`): 2–3 clicks/scrolls (open Model selector + press "
             "Escape to close if it overlays controls, toggle a safe tool/thinking/settings "
             "accordion, and scroll_panel on the right settings panel).\n"
-            "2) MAIN CHAT / PROMPT INPUT (`is_input`: true): 1 `type` step typing a short sample "
-            "prompt (5–10 words). NEVER press Enter and NEVER click Send/Run/Submit.\n"
-            "3) LEFT SIDEBAR (`left_sidebar`): 2–3 clicks on key workspace navigation tabs "
-            "(e.g., History, My apps, Gallery) placed LAST so in-page steps finish first."
+            "2) MAIN CHAT / PROMPT INPUT (`is_input`: true) + SEND/RUN RESULT: 1 `type` step "
+            "typing a short sample prompt (5–8 words), IMMEDIATELY followed by clicking the "
+            "visible Send / Run / Gửi button (or `press` `Enter` if no Send/Run button is tagged) "
+            'with `"ms": 2000` so the viewer sees the live AI output on screen.\n'
+            "3) LEFT SIDEBAR (`left_sidebar`): 2 clicks on key workspace navigation tabs "
+            "(e.g., History, My apps, Gallery) placed LAST so users see inside other sections."
         ),
         sample_prompt_text="Build a sleek analytics dashboard with interactive charts",
         few_shot_example={
             "playbook_used": "ai-workspace",
-            "summary": "Mở cấu hình Model bên phải, nhập thử thanh chat và duyệt menu bên trái",
+            "summary": "Chỉnh Model bên phải, gõ & gửi prompt xem kết quả AI rồi mở menu bên trái",
             "steps": [
                 {
                     "op": "click",
@@ -76,32 +78,32 @@ PLAYBOOKS: dict[ConcretePlaybookId, TourPlaybook] = {
                     "capture": True,
                 },
                 {
-                    "op": "scroll_panel",
-                    "selector": '[data-cc-scroll="p1"]',
-                    "dy": 360,
-                    "label": "Cuộn bảng tham số bên phải",
-                    "ms": 700,
-                },
-                {
                     "op": "type",
                     "selector": '[data-cc-el="e9"]',
                     "text": "Build a sleek analytics dashboard with interactive charts",
                     "label": "Nhập thử prompt vào thanh chat",
-                    "ms": 850,
+                    "ms": 700,
+                    "capture": True,
+                },
+                {
+                    "op": "click",
+                    "selector": '[data-cc-el="e10"]',
+                    "label": "Bấm gửi / Run để xem kết quả AI",
+                    "ms": 2000,
                     "capture": True,
                 },
                 {
                     "op": "click",
                     "selector": '[data-cc-el="e1"]',
                     "label": "Mở mục History trên menu trái",
-                    "ms": 850,
+                    "ms": 950,
                     "capture": True,
                 },
                 {
                     "op": "click",
                     "selector": '[data-cc-el="e4"]',
                     "label": "Mở Gallery / Templates trên menu trái",
-                    "ms": 850,
+                    "ms": 950,
                     "capture": True,
                 },
             ],
@@ -398,17 +400,19 @@ def build_tour_system_prompt(playbook: TourPlaybook, *, auto_detected: bool = Fa
         'Allowed operations ("op"):\n'
         '- "click": click a SAFE control that opens a drawer, picker, dropdown, tab, or view.\n'
         '- "type": click a safe text input ("is_input": true) and type a short demo line '
-        '("text"). NEVER press Enter and NEVER click Send/Submit/Run afterwards.\n'
+        '("text"). In AI chat/prompt workspaces, follow it immediately with clicking the prompt '
+        'Send / Run / Gửi button (or pressing "Enter" / "Control+Enter") to display the output.\n'
         '- "scroll_panel": smoothly scroll inside one of "scroll_panels".\n'
-        '- "press": ONLY "Escape" (close an open dropdown/modal before the next click), '
-        '"Tab", "ArrowDown", or "ArrowUp".\n'
+        '- "press": "Escape" (close a modal/dropdown), "Tab", "ArrowDown", "ArrowUp", or '
+        '"Enter" / "Control+Enter" (ONLY right after a "type" step to submit a demo prompt).\n'
         '- "hover": briefly highlight an element (use sparingly, max 1 step).\n'
         '- "scroll": smoothly scroll the main window by "dy" (-1000..1000).\n'
         '- "wait": short pause "ms" (350..1000).\n\n'
         "Hard safety & selector rules:\n"
         "- NEVER click logout/sign out, delete/remove, billing/payment/checkout, create/copy "
         "API key, account/email button, revoke, reset, upgrade, publish, export, download, "
-        "send, submit, or Run.\n"
+        "send email/payment, or order/form submit (Send/Run is allowed ONLY to submit the typed "
+        "demo prompt).\n"
         '- Copy EXACT "selector" strings from "elements" or "scroll_panels" verbatim.\n'
         '- Target 6 to 8 steps, "ms" around 650 to 950, "capture": true on 4 to 6 key views.\n\n'
         f"{archetype_note}"

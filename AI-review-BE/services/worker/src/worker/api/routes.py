@@ -574,6 +574,9 @@ async def run_login_ai_tour(
             playbook=req.playbook,
             auto_stop=req.auto_stop,
             privacy_blur=req.privacy_blur,
+            enable_smart_zoom=req.enable_smart_zoom,
+            slice_clips=req.slice_clips,
+            playback_speed=req.playback_speed,
         )
     except Exception as exc:  # noqa: BLE001
         raise ApiError(409, str(exc)) from exc
@@ -618,6 +621,28 @@ def get_login_recording(
     )
 
 
+@router.get("/products/{product_id}/login/clips/{filename}")
+def get_login_clip(
+    product_id: UUID, filename: str, owner: OwnerDep, db: Db, settings: SettingsDep
+) -> FileResponse:
+    _require_local_login(settings)
+    _product(db, owner, product_id)
+    if Path(filename).name != filename:
+        raise ApiError(400, "tên file clip không hợp lệ")
+    suffix = Path(filename).suffix.lower()
+    if suffix not in {".mp4", ".png"}:
+        raise ApiError(400, "định dạng clip không hợp lệ")
+    clip_path = _local_auth_dir(settings, product_id) / "captured-media" / "clips" / filename
+    if not clip_path.is_file():
+        raise ApiError(404, "không tìm thấy phân cảnh đã tách")
+    return FileResponse(
+        clip_path,
+        media_type="video/mp4" if suffix == ".mp4" else "image/png",
+        content_disposition_type="inline",
+        filename=filename,
+    )
+
+
 @router.post("/products/{product_id}/login/finish", response_model=LoginFinishOut)
 async def finish_login(product_id: UUID, owner: OwnerDep, db: Db, settings: SettingsDep) -> Any:
     _require_local_login(settings)
@@ -634,6 +659,8 @@ async def finish_login(product_id: UUID, owner: OwnerDep, db: Db, settings: Sett
             "final_url": result["final_url"],
             "has_recording": False,
             "captured_screenshots": 0,
+            "scene_clips_count": 0,
+            "scene_clips": [],
         }
     return {
         "authenticated": True,
@@ -641,6 +668,8 @@ async def finish_login(product_id: UUID, owner: OwnerDep, db: Db, settings: Sett
         "final_url": result["final_url"],
         "has_recording": bool(result.get("has_recording")),
         "captured_screenshots": int(result.get("captured_screenshots") or 0),
+        "scene_clips_count": int(result.get("scene_clips_count") or 0),
+        "scene_clips": list(result.get("scene_clips") or []),
     }
 
 
