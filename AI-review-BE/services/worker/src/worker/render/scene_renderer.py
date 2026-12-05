@@ -79,6 +79,8 @@ class SceneJob:
     fps: int = 30
     bg_video_path: Path | None = None
     bg_video_speed: float = 1.0
+    bg_video_rect: tuple[int, int, int, int] | None = None
+    bg_video_start_s: float = 0.0
     cache_namespace: str = "motion"
     transparent_bg: bool = False
     extra_asset_paths: tuple[Path, ...] = ()
@@ -180,6 +182,10 @@ def compute_scene_cache_key(job: SceneJob, start_frame: int, end_frame: int) -> 
         "bg_video": _fast_media_sig(job.bg_video_path),
         "bg_speed": round(float(job.bg_video_speed), 3),
     }
+    if job.bg_video_rect is not None:
+        material["bg_rect"] = [int(v) for v in job.bg_video_rect]
+    if job.bg_video_start_s > 0.0:
+        material["bg_start"] = round(float(job.bg_video_start_s), 3)
     raw = json.dumps(material, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
@@ -221,32 +227,51 @@ def _build_scene_ffmpeg_cmd(
     bg_video_path: Path | None,
     bg_video_speed: float,
     transparent_bg: bool = False,
+    bg_video_rect: tuple[int, int, int, int] | None = None,
+    bg_video_start_s: float = 0.0,
 ) -> tuple[list[str], bool]:
     """Tạo lệnh FFmpeg đóng gói 1 scene chuẩn hóa và trả về `(cmd, use_alpha)`.
 
     Hàm này là nguồn sự thật duy nhất cho định dạng frame đầu vào (`png` vs `mjpeg`):
     - Có `bg_video_path`: nhận PNG alpha và overlay lên clip nền → H.264 `.mp4`.
+      Hỗ trợ tùy chọn `bg_video_rect=(x, y, w, h)` để lồng clip vào khung cửa sổ cụ thể
+      và `bg_video_start_s` để tua tới mốc cắt mong muốn.
     - `transparent_bg=True` không có `bg_video_path`: luôn nhận PNG alpha (`.webm` giữ kênh
       alpha `libvpx-vp9/yuva420p`; `.mp4` chuẩn hóa `libx264/yuv420p` để nối pipeline an toàn).
     - Mặc định (không trong suốt): nhận `mjpeg` nhanh → H.264 `.mp4`.
     """
     if bg_video_path is not None and bg_video_path.is_file():
         pts_mul = 1.0 / max(0.25, min(3.0, float(bg_video_speed or 1.0)))
-        filter_complex = (
-            f"[0:v]setpts={pts_mul:.4f}*(PTS-STARTPTS),"
-            f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-            f"crop={width}:{height},setsar=1,fps={fps},format=rgba[bg];"
-            f"[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[out]"
-        )
+        seek_s = max(0.0, float(bg_video_start_s or 0.0))
+        if seek_s > 0.01:
+            bg_input_args = ["-ss", f"{seek_s:.3f}", "-i", str(bg_video_path)]
+            tpad_suffix = ",tpad=stop_mode=clone:stop_duration=5"
+        else:
+            bg_input_args = ["-stream_loop", "-1", "-i", str(bg_video_path)]
+            tpad_suffix = ""
+        if bg_video_rect is not None:
+            rx, ry, rw, rh = (int(v) for v in bg_video_rect)
+            filter_complex = (
+                f"color=c=#090b0f:s={width}x{height}:r={fps}[base];"
+                f"[0:v]setpts={pts_mul:.4f}*(PTS-STARTPTS),"
+                f"scale={rw}:{rh}:force_original_aspect_ratio=increase,"
+                f"crop={rw}:{rh},setsar=1,fps={fps}{tpad_suffix},format=rgba[clip];"
+                f"[base][clip]overlay={rx}:{ry}:shortest=0[bg];"
+                f"[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[out]"
+            )
+        else:
+            filter_complex = (
+                f"[0:v]setpts={pts_mul:.4f}*(PTS-STARTPTS),"
+                f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+                f"crop={width}:{height},setsar=1,fps={fps}{tpad_suffix},format=rgba[bg];"
+                f"[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[out]"
+            )
         cmd = [
             ffmpeg_bin,
             "-y",
             "-v",
             "error",
-            "-stream_loop",
-            "-1",
-            "-i",
-            str(bg_video_path),
+            *bg_input_args,
             "-f",
             "image2pipe",
             "-vcodec",
@@ -407,6 +432,8 @@ def _render_scene_on_context(
         bg_video_path=job.bg_video_path,
         bg_video_speed=job.bg_video_speed,
         transparent_bg=job.transparent_bg,
+        bg_video_rect=job.bg_video_rect,
+        bg_video_start_s=job.bg_video_start_s,
     )
 
     page = context.new_page()

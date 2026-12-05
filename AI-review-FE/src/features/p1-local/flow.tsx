@@ -918,6 +918,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const [stompLength, setStompLength] = useState<StompFormatLength>("ads");
   const [stompLanguage, setStompLanguage] = useState<StompLanguage>("en");
   const [stompVocalTag, setStompVocalTag] = useState(true);
+  const [stompIncludeProductDemo, setStompIncludeProductDemo] = useState(false);
   const [stompSeed, setStompSeed] = useState(1);
   const [stompPalette, setStompPalette] = useState<StompPalettePresetId>("cyber-mint");
   const [stompTempo, setStompTempo] = useState<StompTempo>(128);
@@ -2359,6 +2360,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             format_length: resolvedStompLen,
             language: resolvedStompLang,
             vocal_tag: stompVocalTag,
+            include_product_demo: stompIncludeProductDemo,
             media_asset_ids: autoMedia3,
             brand_accent: autoBrandAccent || undefined,
           } : {}),
@@ -3757,6 +3759,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             format_length: stompLength,
             language: stompLanguage,
             vocal_tag: stompVocalTag,
+            include_product_demo: stompIncludeProductDemo,
             media_asset_ids: stompMediaIds.length ? stompMediaIds : undefined,
             brand_accent: stompBrandColor || detectedColors[0] || undefined,
           } : {}),
@@ -5913,7 +5916,34 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               </div>
 
               <div className="local-p1-control-block local-p1-kinetic-box">
-                <h3 className="local-p1-section-title">3. Bộ màu 3-Block Phẳng & Ảnh Demo</h3>
+                <h3 className="local-p1-section-title">3. Bộ màu 3-Block Phẳng &amp; Demo Sản Phẩm</h3>
+                {(() => {
+                  const videoAssets = assets.filter(a => isVideoAsset(a));
+                  const slicedVideoAssets = videoAssets.filter(
+                    a => Boolean(a.is_sliced_clip) || text(a.asset_id).includes(":clip-"),
+                  );
+                  const clipCount = slicedVideoAssets.length || videoAssets.length;
+                  const targetCount = Math.min(clipCount, stompLength === "teaser" ? 3 : 5);
+                  return (
+                    <div className="local-p1-ms-lock-row" style={{ marginBottom: 10 }}>
+                      <span>
+                        <strong>Thao tác sản phẩm (cắt lát xen kẽ):</strong>{" "}
+                        {stompIncludeProductDemo
+                          ? clipCount > 0
+                            ? `Bật · gắn ${targetCount} cảnh cắt thao tác thực tế xen kẽ nhịp chữ`
+                            : "Bật · chưa có clip quay ở Bước 2 (tạm dùng ảnh demo)"
+                          : "Tắt · giữ nguyên Stomp Typo gốc"}
+                      </span>
+                      <button
+                        type="button"
+                        className={stompIncludeProductDemo ? "primary-button local-p1-btn-inline" : "secondary-button local-p1-btn-inline"}
+                        onClick={() => setStompIncludeProductDemo(prev => !prev)}
+                      >
+                        {stompIncludeProductDemo ? "✓ Đang bật thao tác sản phẩm" : "+ Có thao tác sản phẩm"}
+                      </button>
+                    </div>
+                  );
+                })()}
                 <div className="local-p1-ms-palettes">
                   {STOMP_PALETTE_PRESETS.map(pal => (
                     <button

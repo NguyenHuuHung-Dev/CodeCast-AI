@@ -146,6 +146,7 @@ export const STOMP_SCENE_LABELS: Record<string, string> = {
   grid_flash: "Lưới ô màu chớp nhịp",
   zoom_punch: "Phóng đập chữ · Bóng cứng",
   frame_split_media: "Chia đôi ảnh demo + Chữ",
+  video_stomp: "Cắt lát thao tác sản phẩm (Video)",
   black_flash_lockup: "Chớp kết → Logo + Domain",
 };
 
@@ -185,6 +186,7 @@ export function readStompBeatSummary(scene: StompSceneItem): { primary: string; 
       return { primary: String(d.word ?? ""), secondary: "6 hàng viền rỗng bật đặc giữa" };
     case "media_stomp":
     case "frame_split_media":
+    case "video_stomp":
       return { primary: String(d.label ?? ""), secondary: String(d.tag ?? "#DEMO") };
     case "black_flash_lockup":
       return { primary: String(d.brand ?? ""), secondary: String(d.domain ?? "") };
@@ -218,6 +220,7 @@ export function updateStompBeatPrimary(scene: StompSceneItem, value: string): St
     }
     case "media_stomp":
     case "frame_split_media":
+    case "video_stomp":
       d.label = up;
       break;
     case "black_flash_lockup":

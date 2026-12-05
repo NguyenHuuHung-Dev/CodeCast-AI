@@ -258,6 +258,8 @@ class VideoJobRunner:
             if crawl_rows:
                 raw_assets = (crawl_rows[-1].get("result_manifest") or {}).get("assets") or []
                 crawl_assets = [a for a in raw_assets if isinstance(a, dict)]
+            if crawl_assets:
+                options.setdefault("crawl_assets", crawl_assets)
             if not options.get("asset_paths") and crawl_assets:
                 options["asset_paths"] = {
                     str(a["asset_id"]): str(a["path"])
