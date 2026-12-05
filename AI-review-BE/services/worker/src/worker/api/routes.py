@@ -571,6 +571,7 @@ async def run_login_ai_tour(
             str(product_id),
             focus=req.focus,
             max_steps=req.max_steps,
+            playbook=req.playbook,
             auto_stop=req.auto_stop,
             privacy_blur=req.privacy_blur,
         )

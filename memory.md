@@ -52,9 +52,9 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
     3. `capture_screenshots_with_firecrawl`: fallback trong `HomepageCaptureStep` khi Playwright chụp trang chủ bị chặn/trắng — lấy ảnh full-page từ Firecrawl (1 credit) và cắt thành tối đa 3 khung 16:9 (`top`/`middle`/`bottom`) cho video.
   - **Cấu hình Firecrawl (`AI-review-BE/services/worker/.env`):** Đã mở sẵn biến `FIRECRAWL_API_KEY=` (dòng 23) và `FIRECRAWL_MAX_PAGES=10` (chờ người dùng dán key `fc-...`).
   - **Luồng đăng nhập FE (`flow.tsx`):** Chế độ **Automation** (với **Website công khai**) không tự gọi `/discovery/preflight`; màn hình mở trình duyệt chỉ kích hoạt khi chọn **Cần đăng nhập**.
-  - **Chrome thật (CDP) & Quay video thô hợp nhất (Thủ công + AI UI Tour) (`worker/auth/browser.py`, `worker/auth/tour.py`):**
+  - **Chrome thật (CDP) & Quay video thô hợp nhất (Thủ công + AI UI Tour) (`worker/auth/browser.py`, `worker/auth/tour.py`, `worker/auth/playbooks.py`):**
     - Mở trực tiếp Google Chrome thật trên máy với hồ sơ bền vững `<local_auth_dir>/chrome-profile` (không gắn `--enable-automation` nên Google không chặn đăng nhập) hoặc gắn vào `cdp_url` ngoài đang mở sẵn (`http://127.0.0.1:9222`).
-    - **Lập kế hoạch trước khi bấm máy quay + Gemini Vision (`gemini-4-hydrogen`):** Khi bấm AI UI Tour, hệ thống đọc DOM (gắn thẻ `[data-cc-el="eX"]`, phát hiện ô chat `is_input`, ưu tiên `a[href="..."]` làm fallback cho sidebar) + chụp ảnh màn hình gửi `gemini-4-hydrogen` (qua `AI_TOUR_API_KEY` hoặc `GEMINI_API_KEY`; fallback về LLM text / deterministic tour) để chọn 6–8 bước (`max_steps=8`) phủ đủ **3 vùng** (*panel phải + gõ thử prompt vào thanh chat `type` không bấm gửi + menu điều hướng bên trái*) trước khi bật `CdpScreencastRecorder`.
+    - **Bộ 4 mẫu thao tác theo nhóm sản phẩm (`playbooks.py`) + Gemini Vision (`gemini-4-hydrogen`):** Hỗ trợ `auto` (`detect_playbook_from_dom` tự nhận diện từ DOM và cho phép Gemini Vision xác nhận/điều chỉnh qua ảnh chụp) hoặc chọn tay 4 nhóm: `ai-workspace` (AI Workspace / Chat Studio), `saas-dashboard` (SaaS Dashboard / Quản trị), `creative-editor` (Creative / Editor Tool), `landing-product` (Landing Page / Showcase); mỗi mẫu kèm chiến lược vùng, câu gõ mẫu an toàn và ví dụ JSON few-shot riêng trước khi bật `CdpScreencastRecorder`.
     - **Tương thích Trusted Types CSP, chuột nhanh mượt & tốc độ thực 1:1:** `INTERACTIVE_CURSOR_JS` vẽ con trỏ SVG thuần `createElementNS` (`transition: transform 70ms ease-out`) + ripple bằng Web Animations API (không `innerHTML`, tránh bị CSP của Google AI Studio chặn), `_move_mouse_smooth` lướt nhanh 70–160ms/chặng (4–7 điểm, bỏ vòng `evaluate` thừa); `PRIVACY_SCAN_JS` + `SMART_PRIVACY_CSS` tự làm mờ thêm email/avatar Google (`googleusercontent.com`); `CdpScreencastRecorder` giữ nhịp ~15fps (`everyNthFrame: 2`), sàn manifest `0.016s` và `-preset veryfast` cho tốc độ thực 1:1.
     - Biến môi trường tùy chọn: `CHROME_EXECUTABLE_PATH`, `CHROME_CDP_PORT` (mặc định `9222`), `AI_TOUR_PROVIDER` (`auto` | `gemini` | `text`), `AI_TOUR_MODEL` (mặc định `gemini-4-hydrogen`), `AI_TOUR_API_KEY`.
   - **Lần 2 (AI Research bổ sung):** Module `worker/m1/research/service.py` dùng `make_llm(role="extract")` (DeepSeek PGS Grove) đọc thêm: (1) trang cục bộ đã crawl vượt top-10 (`research_extra`), (2) URL bổ sung người dùng nhập (`research_url` — ưu tiên **Tavily `/extract`** batch tối đa 5 URL khi có `TAVILY_API_KEY`, fallback `httpx`), (3) kết quả tìm kiếm web công khai (`research_web` — ưu tiên **Tavily `/search`** kèm `include_raw_content=True` khi có `TAVILY_API_KEY`, fallback DuckDuckGo HTML).
@@ -88,6 +88,31 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 ---
 
 ## 2. Nhật ký công việc đã làm (Session Log)
+
+### 2026-12-05 (lần 4) — Xây dựng bộ 4 Playbook mẫu theo nhóm sản phẩm cho Gemini Vision AI UI Tour
+
+#### Đã làm
+1. **Tạo hệ thống 4 bộ mẫu theo nhóm sản phẩm (`AI-review-BE/services/worker/src/worker/auth/playbooks.py`):**
+   - Định nghĩa `PLAYBOOKS` gồm 4 nhóm: **`ai-workspace`** (*AI Workspace / Chat Studio*), **`saas-dashboard`** (*SaaS Dashboard / Quản trị*), **`creative-editor`** (*Creative / Editor Tool*), và **`landing-product`** (*Landing Page / Showcase*), mỗi nhóm có chiến lược thứ tự vùng riêng (`zone_strategy`), câu gõ mẫu an toàn (`sample_prompt_text`) và ví dụ JSON few-shot 6–7 bước dùng `[data-cc-el]`/`[data-cc-scroll]`.
+   - Bổ sung `detect_playbook_from_dom()` tự nhận diện nhóm web dựa trên DOM/vùng giao diện/từ khóa, `resolve_playbook()` và `build_tour_system_prompt()` hỗ trợ chế độ `auto` (cho phép Gemini Vision tự xác nhận hoặc đổi `playbook_used` dựa trên ảnh chụp màn hình thật).
+2. **Tích hợp vào Planner, API & Giao diện Bước 2 (`tour.py`, `browser.py`, `schemas.py`, `routes.py`, `flow.tsx`):**
+   - `plan_ai_tour()` và `build_fallback_tour()` tự sinh chuỗi bước bám đúng chiến lược của từng playbook và trả về `playbook` đã áp dụng.
+   - Mở rộng `LoginAiTourRequest` / `LoginAiTourOut` (`playbook: TourPlaybookId = "auto"`), truyền qua `routes.py` và `LoginWindows.run_ai_tour()`.
+   - Frontend Bước 2 (`AI-review-FE/src/features/p1-local/flow.tsx`) bổ sung dropdown **Bộ mẫu thao tác AI** (`Tự động nhận diện` + 4 preset) đặt cạnh ô **Trọng tâm AI Tour** và hiển thị tên playbook đã dùng trên thanh trạng thái.
+3. **Mở rộng kiểm thử (`tests/test_auth_tour.py`):** Thêm test phân loại 4 nhóm cho `detect_playbook_from_dom`, `build_tour_system_prompt`, `build_fallback_tour` theo từng playbook, chế độ `auto` vs chỉ định tường minh trong `plan_ai_tour`, và endpoint `/login/ai-tour`.
+
+#### File tạo / sửa
+- **Tạo mới (Backend):** `AI-review-BE/services/worker/src/worker/auth/playbooks.py`
+- **Chỉnh sửa (Backend):** `AI-review-BE/services/worker/src/worker/auth/tour.py`, `AI-review-BE/services/worker/src/worker/auth/browser.py`, `AI-review-BE/services/worker/src/worker/api/schemas.py`, `AI-review-BE/services/worker/src/worker/api/routes.py`, `AI-review-BE/services/worker/tests/test_auth_tour.py`
+- **Chỉnh sửa (Frontend):** `AI-review-FE/src/features/p1-local/flow.tsx`
+- **Root:** `memory.md`
+
+#### Kết quả kiểm tra & Git commit
+- Backend: `ruff check .` (`All checks passed!`), `ruff format --check .` (211 files formatted), `pyright` (**0 errors, 0 warnings, 0 informations**), `pytest tests/test_auth_tour.py tests/api/test_routes.py tests/m2/test_assets_match.py` (**54 passed in 4.85s**).
+- Frontend: `tsc.cmd --noEmit` (0 errors), `pnpm.cmd test` (**42/42 passed**), `eslint.cmd` (với `NODE_OPTIONS=--max-old-space-size=6144`) trên `flow.tsx`: **0 errors** (chỉ còn 2 cảnh báo `react-hooks/exhaustive-deps` có sẵn từ trước ở dòng 1164 & 1173).
+- Git: chuẩn bị commit 8 file tính năng 4 bộ mẫu thao tác Gemini Vision AI Tour (`playbooks.py`, `tour.py`, `browser.py`, `schemas.py`, `routes.py`, `test_auth_tour.py`, `flow.tsx`, `memory.md`) lên nhánh `main` và push lên `origin/main` (loại trừ `elevenlabs_cache/` và `template review/`).
+
+---
 
 ### 2026-12-05 (lần 3) — Tăng tốc di chuyển chuột, bổ sung thao tác gõ thử thanh chat (`type`) & phủ trọn thanh menu 2 bên cho AI UI Tour
 

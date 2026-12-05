@@ -754,6 +754,23 @@ const AUTO_PHASE_META: Record<AutoPhase, { range: readonly [number, number]; cap
   done: { range: [100, 100], caption: "Video đã sẵn sàng." },
 };
 
+type TourPlaybookId = "auto" | "ai-workspace" | "saas-dashboard" | "creative-editor" | "landing-product";
+
+const AI_TOUR_PLAYBOOK_OPTIONS: readonly { id: TourPlaybookId; label: string }[] = [
+  { id: "auto", label: "Tự động nhận diện (Khuyên dùng)" },
+  { id: "ai-workspace", label: "AI Workspace / Chat Studio" },
+  { id: "saas-dashboard", label: "SaaS Dashboard / Quản trị" },
+  { id: "creative-editor", label: "Creative / Editor Tool" },
+  { id: "landing-product", label: "Landing Page / Showcase" },
+];
+
+const AI_TOUR_PLAYBOOK_LABELS: Record<string, string> = {
+  "ai-workspace": "AI Workspace",
+  "saas-dashboard": "SaaS Dashboard",
+  "creative-editor": "Creative Editor",
+  "landing-product": "Landing Page",
+};
+
 function formatClock(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
   const mins = String(Math.floor(safe / 60)).padStart(2, "0");
@@ -805,6 +822,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const [rawRecordingDuration, setRawRecordingDuration] = useState(0);
   const [aiTourRunning, setAiTourRunning] = useState(false);
   const [aiTourAutoStop, setAiTourAutoStop] = useState(true);
+  const [aiTourPlaybook, setAiTourPlaybook] = useState<TourPlaybookId>("auto");
   const [aiTourFocus, setAiTourFocus] = useState("");
   const [aiStepsCompleted, setAiStepsCompleted] = useState(0);
   const [capturedScreenshots, setCapturedScreenshots] = useState(0);
@@ -2599,6 +2617,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       const result = await post<Json>(`products/${session.productId}/login/ai-tour`, {
         focus: aiTourFocus.trim() || null,
         max_steps: 8,
+        playbook: aiTourPlaybook,
         auto_stop: aiTourAutoStop,
         privacy_blur: privacyBlur,
       });
@@ -2616,12 +2635,15 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         : modeRaw === "text_llm"
           ? "LLM"
           : "Tự động";
+      const pbRaw = text(result.playbook);
+      const pbLabel = AI_TOUR_PLAYBOOK_LABELS[pbRaw] || pbRaw;
+      const modeFull = pbLabel ? `${modeLabel} · ${pbLabel}` : modeLabel;
       const durText = Number(result.duration_s) > 0 ? ` (${Number(result.duration_s).toFixed(1)}s)` : "";
       const nextHint = result.recording
         ? "Bạn có thể thao tác tiếp bằng tay rồi bấm Dừng ghi."
         : "Đã xuất video thô sẵn sàng xem trước bên dưới.";
       setStatus(
-        `AI (${modeLabel}) đã thực hiện ${Number(result.steps_executed) || 0} bước${durText}: ${text(result.summary) || "khám phá giao diện"}. ${nextHint}`,
+        `AI (${modeFull}) đã thực hiện ${Number(result.steps_executed) || 0} bước${durText}: ${text(result.summary) || "khám phá giao diện"}. ${nextHint}`,
       );
     } catch (cause) { setError(message(cause)); }
     finally { setAiTourRunning(false); setBusy(false); }
@@ -4744,13 +4766,25 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           </div>
 
           <div className="local-p1-grid">
-            <label className="local-p1-field wide">
-              <span>Trọng tâm AI Tour / Nhãn mốc ảnh <small>(tùy chọn — ví dụ: mở danh sách Model, System Instructions, panel tham số)</small></span>
+            <label className="local-p1-field">
+              <span>Bộ mẫu thao tác AI <small>(theo nhóm web)</small></span>
+              <select
+                value={aiTourPlaybook}
+                onChange={e => setAiTourPlaybook(e.target.value as TourPlaybookId)}
+                disabled={busy}
+              >
+                {AI_TOUR_PLAYBOOK_OPTIONS.map(option => (
+                  <option key={option.id} value={option.id}>{option.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="local-p1-field">
+              <span>Trọng tâm AI Tour / Nhãn mốc ảnh <small>(tùy chọn)</small></span>
               <input
                 type="text"
                 value={aiTourFocus}
                 onChange={e => setAiTourFocus(e.target.value)}
-                placeholder="Để trống để AI tự khám phá các tab, sidebar, dropdown và panel chính"
+                placeholder="VD: mở Model, gõ thanh chat, qua Gallery"
                 disabled={busy}
               />
             </label>

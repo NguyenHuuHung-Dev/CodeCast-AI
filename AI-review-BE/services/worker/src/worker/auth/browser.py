@@ -29,6 +29,7 @@ from urllib.parse import urlparse
 
 from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
 
+from worker.auth.playbooks import TourPlaybookId
 from worker.auth.tour import (
     INTERACTIVE_CURSOR_JS,
     PRIVACY_SCAN_JS,
@@ -727,6 +728,7 @@ class LoginWindows:
         *,
         focus: str | None = None,
         max_steps: int = 8,
+        playbook: TourPlaybookId = "auto",
         auto_stop: bool = True,
         privacy_blur: bool = True,
     ) -> dict[str, Any]:
@@ -740,6 +742,7 @@ class LoginWindows:
             window.last_message = "AI đang chụp & phân tích các điểm click trên trang…"
             plan_summary = ""
             planner_mode = "fallback"
+            playbook_used = ""
             steps_done = 0
             duration_s = 0.0
             try:
@@ -761,12 +764,14 @@ class LoginWindows:
                     screenshot_bytes=screenshot_bytes,
                     focus=focus,
                     max_steps=max_steps,
+                    playbook=playbook,
                     gemini_api_key=window.gemini_api_key,
                     tour_model=window.ai_tour_model,
                     tour_provider=window.ai_tour_provider,
                 )
                 plan_summary = plan.summary
                 planner_mode = plan.planner_mode
+                playbook_used = plan.playbook
 
                 # 2. Chỉ bắt đầu quay khi đã có sẵn danh sách bước click.
                 was_recording = bool(window.recorder and window.recorder.active)
@@ -775,7 +780,8 @@ class LoginWindows:
                     await page.wait_for_timeout(350)
 
                 window.last_message = (
-                    f"AI ({planner_mode}) đang thao tác {len(plan.steps)} bước trên Chrome…"
+                    f"AI ({planner_mode} · {playbook_used}) đang thao tác "
+                    f"{len(plan.steps)} bước trên Chrome…"
                 )
                 fallback_selectors = {
                     str(el["selector"]): str(el["fallback_selector"])
@@ -809,6 +815,7 @@ class LoginWindows:
             return {
                 "summary": plan_summary,
                 "planner_mode": planner_mode,
+                "playbook": playbook_used,
                 "steps_executed": steps_done,
                 "captured_screenshots": len(window.screenshots),
                 "has_recording": bool(window.recording_path and window.recording_path.is_file()),

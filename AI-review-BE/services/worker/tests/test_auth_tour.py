@@ -14,10 +14,16 @@ from tests.api.fakes import OWNER_JWT, PRODUCT_ID, FakeDb
 from worker.api import routes
 from worker.api.deps import get_db, get_settings
 from worker.auth import tour as tour_mod
+from worker.auth.playbooks import (
+    PLAYBOOKS,
+    build_tour_system_prompt,
+    detect_playbook_from_dom,
+)
 from worker.auth.tour import (
     INTERACTIVE_CURSOR_JS,
     CdpScreencastRecorder,
     build_concat_manifest,
+    build_fallback_tour,
     is_safe_element,
     plan_ai_tour,
 )
@@ -120,6 +126,94 @@ def _sample_snap() -> dict[str, Any]:
     }
 
 
+def test_detect_playbook_from_dom_4_nhom_san_pham() -> None:
+    assert detect_playbook_from_dom(_sample_snap()) == "ai-workspace"
+
+    dashboard_snap = {
+        "title": "Acme Analytics Dashboard",
+        "url": "https://app.acme.io/dashboard",
+        "headings": ["Revenue Overview", "Customer Pipeline"],
+        "elements": [
+            {"tag": "a", "text": "Overview", "region": "left_sidebar"},
+            {"tag": "a", "text": "Analytics", "region": "left_sidebar"},
+            {"tag": "a", "text": "Customers", "region": "left_sidebar"},
+            {"tag": "button", "text": "Last 30 days", "region": "top_bar"},
+            {"tag": "button", "text": "Filter", "region": "top_bar"},
+        ],
+        "scroll_panels": [{"selector": '[data-cc-scroll="p0"]', "region": "main"}],
+    }
+    assert detect_playbook_from_dom(dashboard_snap) == "saas-dashboard"
+
+    editor_snap = {
+        "title": "Design Studio Editor",
+        "url": "https://studio.example.com/design",
+        "headings": ["Canvas Artboard"],
+        "elements": [
+            {"tag": "button", "text": "Templates", "region": "left_sidebar"},
+            {"tag": "button", "text": "Layers", "region": "left_sidebar"},
+            {"tag": "button", "text": "Effects", "region": "right_panel"},
+            {"tag": "button", "text": "Palette", "region": "right_panel"},
+        ],
+        "scroll_panels": [{"selector": '[data-cc-scroll="p0"]', "region": "right_panel"}],
+    }
+    assert detect_playbook_from_dom(editor_snap) == "creative-editor"
+
+    landing_snap = {
+        "title": "CodeCast AI — Product Video Generator",
+        "url": "https://codecast.example.com",
+        "headings": ["Turn websites into launch videos", "Pricing plans"],
+        "elements": [
+            {"tag": "a", "text": "Features", "region": "top_bar", "href": "/features"},
+            {"tag": "a", "text": "Pricing", "region": "top_bar", "href": "/pricing"},
+            {"tag": "button", "text": "Get started", "region": "main"},
+        ],
+        "scroll_panels": [],
+    }
+    assert detect_playbook_from_dom(landing_snap) == "landing-product"
+
+
+def test_build_tour_system_prompt_du_4_bo_mau() -> None:
+    for pb_id, pb in PLAYBOOKS.items():
+        prompt = build_tour_system_prompt(pb, auto_detected=True)
+        assert pb.zone_strategy in prompt
+        assert "Hard safety & selector rules" in prompt
+        assert f"Few-shot output pattern for {pb_id}" in prompt
+        assert '"playbook_used"' in prompt
+
+
+def test_build_fallback_tour_theo_tung_playbook() -> None:
+    ai_plan = build_fallback_tour(_sample_snap(), max_steps=8, playbook="ai-workspace")
+    assert ai_plan.playbook == "ai-workspace"
+    assert any(s.op == "type" for s in ai_plan.steps)
+    assert any(s.selector == 'a[aria-label="Chat"]' for s in ai_plan.steps)
+
+    landing_snap = {
+        "title": "Product Showcase",
+        "url": "https://product.example.com",
+        "headings": ["Features", "Pricing"],
+        "elements": [
+            {
+                "tag": "button",
+                "text": "Interactive Demo",
+                "selector": '[data-cc-el="e0"]',
+                "region": "main",
+            },
+            {
+                "tag": "a",
+                "text": "Pricing",
+                "selector": '[data-cc-el="e1"]',
+                "href": "/pricing",
+                "region": "top_bar",
+            },
+        ],
+        "scroll_panels": [],
+    }
+    lp_plan = build_fallback_tour(landing_snap, max_steps=6, playbook="landing-product")
+    assert lp_plan.playbook == "landing-product"
+    assert sum(1 for s in lp_plan.steps if s.op == "scroll" and s.dy >= 500) >= 2
+    assert lp_plan.steps[-1].selector == '[data-cc-el="e1"]'
+
+
 def test_cursor_js_tuong_thich_trusted_types() -> None:
     assert "innerHTML" not in INTERACTIVE_CURSOR_JS
     assert "createElementNS" in INTERACTIVE_CURSOR_JS
@@ -194,6 +288,7 @@ def test_plan_ai_tour_gemini_vision(monkeypatch: Any) -> None:
                 {
                     "text": json.dumps(
                         {
+                            "playbook_used": "ai-workspace",
                             "summary": "Mở panel phải, nhập chat và mở Gallery",
                             "steps": [
                                 {
@@ -252,12 +347,25 @@ def test_plan_ai_tour_gemini_vision(monkeypatch: Any) -> None:
     assert captured_args["api_key"] == "test-gemini-key"
     assert captured_args["model"] == "gemini-4-hydrogen"
     assert plan.planner_mode == "gemini_vision"
+    assert plan.playbook == "ai-workspace"
     assert [(s.op, s.selector) for s in plan.steps] == [
         ("click", '[data-cc-el="e0"]'),
         ("type", '[data-cc-el="e3"]'),
         ("click", '[data-cc-el="e4"]'),
     ]
     assert plan.steps[1].text == "Design an interactive metrics page"
+
+    explicit_plan = asyncio.run(
+        plan_ai_tour(
+            snap,
+            screenshot_bytes=b"\xff\xd8\xff\xd9",
+            playbook="saas-dashboard",
+            max_steps=8,
+            gemini_api_key="test-gemini-key",
+            tour_model="gemini-4-hydrogen",
+        )
+    )
+    assert explicit_plan.playbook == "saas-dashboard"
 
 
 def test_plan_ai_tour_loc_bo_buoc_nguy_hiem_va_fallback() -> None:
@@ -470,6 +578,7 @@ class _FakeLoginWindows:
         return {
             "summary": "Mở sidebar và bảng Model",
             "planner_mode": "gemini_vision",
+            "playbook": str(kwargs.get("playbook") or "ai-workspace"),
             "steps_executed": 4,
             "captured_screenshots": 3,
             "has_recording": auto_stop,
@@ -531,13 +640,14 @@ def test_login_recording_and_tour_routes(tmp_path: Path, monkeypatch: Any) -> No
 
         r_tour = client.post(
             f"/products/{PRODUCT_ID}/login/ai-tour",
-            json={"focus": "Model selector", "max_steps": 6},
+            json={"focus": "Model selector", "max_steps": 6, "playbook": "creative-editor"},
             headers=OWNER_HEADERS,
         )
         assert r_tour.status_code == 200
         tour_body = r_tour.json()
         assert tour_body["steps_executed"] == 4
         assert tour_body["planner_mode"] == "gemini_vision"
+        assert tour_body["playbook"] == "creative-editor"
         assert tour_body["has_recording"] is True
         assert tour_body["duration_s"] == 14.5
 

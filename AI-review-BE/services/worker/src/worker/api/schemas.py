@@ -7,6 +7,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from worker.auth.playbooks import TourPlaybookId
+
 IdempotencyKey = Field(min_length=1, max_length=200)
 
 
@@ -90,6 +92,7 @@ class LoginRecordStopOut(BaseModel):
 class LoginAiTourRequest(Strict):
     focus: str | None = Field(default=None, max_length=500)
     max_steps: int = Field(default=8, ge=1, le=12)
+    playbook: TourPlaybookId = "auto"
     auto_stop: bool = True
     privacy_blur: bool = True
 
@@ -97,6 +100,7 @@ class LoginAiTourRequest(Strict):
 class LoginAiTourOut(BaseModel):
     summary: str = ""
     planner_mode: str = ""
+    playbook: str = ""
     steps_executed: int = 0
     captured_screenshots: int = 0
     has_recording: bool = False

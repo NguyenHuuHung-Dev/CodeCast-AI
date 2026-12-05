@@ -26,6 +26,13 @@ from google.genai import types
 from playwright.async_api import BrowserContext, CDPSession, Page
 from pydantic import BaseModel, Field, ValidationError
 
+from worker.auth.playbooks import (
+    PLAYBOOKS,
+    TourPlaybook,
+    TourPlaybookId,
+    build_tour_system_prompt,
+    resolve_playbook,
+)
 from worker.m1.llm import make_llm
 
 log = logging.getLogger("worker.auth.tour")
@@ -455,6 +462,7 @@ class TourPlan(BaseModel):
     summary: str = ""
     steps: list[TourStep] = Field(default_factory=list)
     planner_mode: Literal["gemini_vision", "text_llm", "fallback"] = "fallback"
+    playbook: str = ""
 
 
 _UNSAFE_TYPE_RE = re.compile(
@@ -463,46 +471,15 @@ _UNSAFE_TYPE_RE = re.compile(
 )
 
 
-_TOUR_SYSTEM = """\
-You design a crisp, decisive, read-only interactive UI tour inside a live web app / SPA \
-(such as Google AI Studio, SaaS dashboards, editors) so a screen recording clearly shows \
-the app's navigation menus on BOTH sides AND demonstrates typing into the chat/prompt bar \
-in roughly 16 to 24 seconds.
-
-You will receive a live screenshot (when available) AND a list of tagged DOM elements \
-("selector" like "[data-cc-el=\\"e0\\"]", optional "is_input": true, "region", and \
-"scroll_panels" like "[data-cc-scroll=\\"p0\\"]").
-
-Return ONE JSON object matching the schema: {"summary": "...", "steps": [...]}.
-Allowed operations ("op"):
-- "click": click a SAFE control that opens a drawer, model picker, dropdown, accordion, \
-toggle, or switches navigation tabs.
-- "type": click an input/chat/prompt element ("is_input": true) and type a short realistic \
-demo prompt into it ("text"). NEVER press Enter or click Send/Submit/Run afterwards.
-- "scroll_panel": smoothly scroll inside one of "scroll_panels".
-- "press": ONLY "Escape" (to close an opened dropdown before clicking the next button), \
-"Tab", "ArrowDown", or "ArrowUp".
-- "hover": highlight an element briefly (at most 1 step, optional).
-- "scroll": smoothly scroll the main window by "dy" (-1000..1000).
-- "wait": short pause "ms" (350..1000).
-
-Mandatory 3-zone coverage & ordering:
-1. RIGHT PANEL / SETTINGS MENU ("right_panel"): 2 to 3 clicks/scrolls (e.g. model selector + \
-"Escape", thinking/tools/settings toggles, scroll right panel) so viewers see models & options.
-2. MAIN CHAT / PROMPT BAR ("is_input": true): 1 "type" step typing a short sample prompt \
-(4 to 10 words, e.g. "Build a clean analytics dashboard with charts") — DO NOT submit or run it.
-3. LEFT NAVIGATION MENU ("left_sidebar"): 2 to 3 clicks on key sidebar tabs/links (e.g. \
-History, My apps, Gallery, New app) ALWAYS placed at the END of the steps list so in-page \
-controls and chat typing finish before switching routes!
-4. SAFETY: NEVER click logout/sign out, delete/remove, billing/payment/checkout, create/copy \
-API key, account/email button, revoke, reset, upgrade, publish, send, submit, or Run.
-5. SELECTORS & PACING: Copy EXACT "selector" strings verbatim. Aim for 6 to 8 steps, \
-"ms" around 650 to 950, "capture": true on 4 to 6 key views.
-"""
+_TOUR_SYSTEM = build_tour_system_prompt(PLAYBOOKS["ai-workspace"], auto_detected=False)
 
 _TOUR_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
+        "playbook_used": {
+            "type": "string",
+            "enum": ["ai-workspace", "saas-dashboard", "creative-editor", "landing-product"],
+        },
         "summary": {"type": "string"},
         "steps": {
             "type": "array",
@@ -548,8 +525,11 @@ def _same_host_or_relative(href: str, base_url: str) -> bool:
     return parsed_href.netloc == urlparse(base_url).netloc
 
 
-def build_fallback_tour(snap: dict[str, Any], *, max_steps: int = 8) -> TourPlan:
-    """Kịch bản dự phòng ưu tiên phủ đủ 2 menu bên, gõ vào ô chat và cuộn panel."""
+def build_fallback_tour(
+    snap: dict[str, Any], *, max_steps: int = 8, playbook: TourPlaybookId = "auto"
+) -> TourPlan:
+    """Kịch bản dự phòng theo đúng bộ mẫu sản phẩm khi LLM không khả dụng."""
+    pb = resolve_playbook(playbook, snap)
     base_url = str(snap.get("url") or "")
     elements = [
         el
@@ -568,89 +548,120 @@ def build_fallback_tour(snap: dict[str, Any], *, max_steps: int = 8) -> TourPlan
     right_els = [
         el for el in elements if not el.get("is_input") and el.get("region") == "right_panel"
     ]
-    main_els = [
+    main_inline = [
         el
         for el in elements
         if not el.get("is_input") and el.get("region") in {"main", "top_bar"} and not el.get("href")
     ]
+    top_links = [
+        el
+        for el in elements
+        if not el.get("is_input") and el.get("region") == "top_bar" and el.get("href")
+    ]
     left_els = [
         el for el in elements if not el.get("is_input") and el.get("region") == "left_sidebar"
     ]
-
-    steps: list[TourStep] = []
-    seen_selectors: set[str] = set()
-
-    # 1. Menu bên phải / cấu hình trong trang.
-    for el in (right_els + main_els)[:3]:
-        if len(steps) >= max_steps:
-            break
-        sel = str(el["selector"])
-        if sel in seen_selectors:
-            continue
-        seen_selectors.add(sel)
-        steps.append(
-            TourStep(
-                op="click",
-                selector=sel,
-                ms=800,
-                label=str(el.get("text") or sel)[:60],
-                capture=True,
-            )
-        )
-
-    # 2. Cuộn bảng cấu hình bên phải hoặc vùng chính.
     panels = [
         p for p in snap.get("scroll_panels") or [] if isinstance(p, dict) and p.get("selector")
     ]
     panels.sort(key=lambda p: 0 if p.get("region") in {"right_panel", "main"} else 1)
-    if panels and len(steps) < max_steps:
-        panel = panels[0]
-        steps.append(
-            TourStep(
-                op="scroll_panel",
-                selector=str(panel["selector"]),
-                dy=360,
-                ms=700,
-                label=f"Cuộn {panel.get('region', 'panel')}",
-                capture=True,
-            )
-        )
 
-    # 3. Gõ câu prompt mẫu vào ô chat chính (không Enter/Send).
-    if input_el is not None and len(steps) < max_steps:
-        sel = str(input_el["selector"])
-        if sel not in seen_selectors:
-            seen_selectors.add(sel)
-            steps.append(
-                TourStep(
-                    op="type",
-                    selector=sel,
-                    text="Build a sleek analytics dashboard with interactive charts",
-                    ms=800,
-                    label="Nhập thử prompt vào thanh chat",
-                    capture=True,
-                )
-            )
+    steps: list[TourStep] = []
+    seen_selectors: set[str] = set()
 
-    # 4. Thanh menu điều hướng bên trái (đặt cuối để chuyển tab mượt).
-    for el in left_els[:2]:
+    def _add_click(el: dict[str, Any], ms: int = 850) -> None:
         if len(steps) >= max_steps:
-            break
+            return
         sel = str(el["selector"])
         if sel in seen_selectors:
-            continue
+            return
         seen_selectors.add(sel)
         steps.append(
             TourStep(
                 op="click",
                 selector=sel,
-                ms=850,
+                ms=ms,
                 label=str(el.get("text") or sel)[:60],
                 capture=True,
             )
         )
 
-    if not steps and not panels:
+    def _add_type(el: dict[str, Any], label: str) -> None:
+        if len(steps) >= max_steps:
+            return
+        sel = str(el["selector"])
+        if sel in seen_selectors:
+            return
+        seen_selectors.add(sel)
+        steps.append(
+            TourStep(
+                op="type",
+                selector=sel,
+                text=pb.sample_prompt_text,
+                ms=800,
+                label=label,
+                capture=True,
+            )
+        )
+
+    def _add_panel_scroll() -> None:
+        if panels and len(steps) < max_steps:
+            panel = panels[0]
+            steps.append(
+                TourStep(
+                    op="scroll_panel",
+                    selector=str(panel["selector"]),
+                    dy=380,
+                    ms=750,
+                    label=f"Cuộn {panel.get('region', 'panel')}",
+                    capture=True,
+                )
+            )
+
+    if pb.id == "landing-product":
+        for el in main_inline[:2]:
+            _add_click(el, ms=800)
+        for dy, lbl in (
+            (560, "Cuộn xem phần tính năng"),
+            (580, "Cuộn xem showcase & bảng giá"),
+        ):
+            if len(steps) < max_steps:
+                steps.append(TourStep(op="scroll", dy=dy, ms=750, label=lbl, capture=True))
+        for el in top_links[:1]:
+            _add_click(el, ms=900)
+        summary = "Khám phá tab tính năng, cuộn giới thiệu sản phẩm và bảng giá"
+
+    elif pb.id == "saas-dashboard":
+        for el in main_inline[:2]:
+            _add_click(el, ms=800)
+        _add_panel_scroll()
+        if input_el is not None:
+            _add_type(input_el, "Lọc tìm dữ liệu mẫu")
+        for el in left_els[:2]:
+            _add_click(el, ms=850)
+        summary = "Chuyển bộ lọc dữ liệu, cuộn báo cáo và duyệt menu bên trái"
+
+    elif pb.id == "creative-editor":
+        for el in left_els[:2]:
+            _add_click(el, ms=800)
+        if input_el is not None:
+            _add_type(input_el, "Tìm kiếm mẫu thiết kế")
+        for el in right_els[:2]:
+            _add_click(el, ms=800)
+        _add_panel_scroll()
+        summary = "Mở công cụ bên trái, tìm mẫu và duyệt bảng thuộc tính bên phải"
+
+    else:  # ai-workspace
+        for el in (right_els + main_inline)[:3]:
+            _add_click(el, ms=800)
+        _add_panel_scroll()
+        if input_el is not None:
+            _add_type(input_el, "Nhập thử prompt vào thanh chat")
+        for el in left_els[:2]:
+            _add_click(el, ms=850)
+        summary = "Khám phá menu 2 bên, nhập thử thanh chat và các chức năng chính"
+
+    if not steps:
         steps.append(
             TourStep(
                 op="scroll",
@@ -662,9 +673,10 @@ def build_fallback_tour(snap: dict[str, Any], *, max_steps: int = 8) -> TourPlan
         )
 
     return TourPlan(
-        summary="Khám phá menu 2 bên, nhập thử thanh chat và các chức năng chính",
+        summary=summary,
         steps=steps[:max_steps],
         planner_mode="fallback",
+        playbook=pb.id,
     )
 
 
@@ -674,6 +686,8 @@ def _sanitize_plan(
     *,
     planner_mode: Literal["gemini_vision", "text_llm", "fallback"],
     element_lookup: dict[str, dict[str, Any]] | None = None,
+    default_playbook: str = "ai-workspace",
+    allow_playbook_override: bool = False,
 ) -> TourPlan:
     parsed = TourPlan.model_validate(raw_data)
     valid_steps: list[TourStep] = []
@@ -716,15 +730,22 @@ def _sanitize_plan(
         )
         if len(valid_steps) >= max_steps:
             break
+    raw_pb = str(raw_data.get("playbook_used") or "").strip()
+    final_pb = raw_pb if (allow_playbook_override and raw_pb in PLAYBOOKS) else default_playbook
     return TourPlan(
         summary=parsed.summary.strip()[:200],
         steps=valid_steps,
         planner_mode=planner_mode,
+        playbook=final_pb,
     )
 
 
 def _build_tour_prompt(
-    snap: dict[str, Any], *, focus: str | None, max_steps: int
+    snap: dict[str, Any],
+    *,
+    focus: str | None,
+    max_steps: int,
+    playbook: TourPlaybook,
 ) -> tuple[str, dict[str, dict[str, Any]]]:
     elements = (snap.get("elements") or [])[:65]
     lookup: dict[str, dict[str, Any]] = {}
@@ -757,10 +778,11 @@ def _build_tour_prompt(
     }
     snap_json = json.dumps(compact_snap, ensure_ascii=False, separators=(",", ":"))
     prompt_parts = [
+        f"Active playbook: {playbook.id} ({playbook.label_vi})",
         f"Target max_steps: {max_steps}",
         f"User focus / feature highlight: {focus.strip()}"
         if focus and focus.strip()
-        else "User focus: Show the main components, dropdowns, tools/settings, and navigation tabs",
+        else f"User focus: Follow the {playbook.id} playbook cleanly across key UI zones",
         f"Live SPA DOM snapshot: {snap_json}",
     ]
     return "\n\n".join(prompt_parts), lookup
@@ -771,11 +793,12 @@ async def _call_gemini_vision_tour(
     api_key: str,
     model: str,
     screenshot_bytes: bytes,
+    system_prompt: str,
     prompt_text: str,
 ) -> dict[str, Any]:
     client = genai.Client(api_key=api_key)
     cfg_kwargs: dict[str, Any] = {
-        "system_instruction": _TOUR_SYSTEM,
+        "system_instruction": system_prompt,
         "max_output_tokens": 2048,
         "response_mime_type": "application/json",
         "response_json_schema": _TOUR_SCHEMA,
@@ -802,14 +825,20 @@ async def plan_ai_tour(
     screenshot_bytes: bytes | None = None,
     focus: str | None = None,
     max_steps: int = 8,
+    playbook: TourPlaybookId = "auto",
     llm: Any | None = None,
     gemini_api_key: str = "",
     tour_model: str = "gemini-4-hydrogen",
     tour_provider: str = "auto",
 ) -> TourPlan:
-    """Lập kế hoạch AI UI Tour: ưu tiên Gemini Vision nếu có ảnh + key, sau đó fallback."""
+    """Lập kế hoạch AI UI Tour theo bộ mẫu sản phẩm, ưu tiên Gemini Vision."""
     max_steps = max(1, min(12, int(max_steps)))
-    prompt_text, element_lookup = _build_tour_prompt(snap, focus=focus, max_steps=max_steps)
+    pb = resolve_playbook(playbook, snap)
+    is_auto = playbook == "auto"
+    system_prompt = build_tour_system_prompt(pb, auto_detected=is_auto)
+    prompt_text, element_lookup = _build_tour_prompt(
+        snap, focus=focus, max_steps=max_steps, playbook=pb
+    )
 
     use_gemini_vision = (
         llm is None
@@ -823,6 +852,7 @@ async def plan_ai_tour(
                 api_key=gemini_api_key.strip(),
                 model=tour_model or "gemini-4-hydrogen",
                 screenshot_bytes=screenshot_bytes,
+                system_prompt=system_prompt,
                 prompt_text=prompt_text,
             )
             plan = _sanitize_plan(
@@ -830,6 +860,8 @@ async def plan_ai_tour(
                 max_steps=max_steps,
                 planner_mode="gemini_vision",
                 element_lookup=element_lookup,
+                default_playbook=pb.id,
+                allow_playbook_override=is_auto,
             )
             if plan.steps:
                 return plan
@@ -841,7 +873,7 @@ async def plan_ai_tour(
         active_llm = llm or make_llm(role="extract")
         res = await active_llm.generate_json(
             step="ai_ui_tour",
-            system=_TOUR_SYSTEM,
+            system=system_prompt,
             prompt=prompt_text,
             response_schema=_TOUR_SCHEMA,
         )
@@ -850,6 +882,8 @@ async def plan_ai_tour(
             max_steps=max_steps,
             planner_mode="text_llm",
             element_lookup=element_lookup,
+            default_playbook=pb.id,
+            allow_playbook_override=is_auto,
         )
         if plan.steps:
             return plan
@@ -857,7 +891,7 @@ async def plan_ai_tour(
     except (Exception, ValidationError) as exc:
         log.warning("plan_ai_tour text LLM fallback do lỗi: %s", exc)
 
-    return build_fallback_tour(snap, max_steps=max_steps)
+    return build_fallback_tour(snap, max_steps=max_steps, playbook=pb.id)
 
 
 async def _move_mouse_smooth(
@@ -1086,6 +1120,7 @@ async def run_ai_tour(
     return {
         "summary": plan.summary,
         "planner_mode": plan.planner_mode,
+        "playbook": plan.playbook,
         "executed": executed,
         "screenshots": screenshots,
         "texts": texts,
