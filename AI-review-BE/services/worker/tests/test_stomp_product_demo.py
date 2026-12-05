@@ -241,7 +241,10 @@ def test_scene_renderer_bg_video_rect_ffmpeg_compositing(tmp_path: Path) -> None
         for _ in range(15):
             proc.stdin.write(png_bytes)
         proc.stdin.close()
-        _, err = proc.communicate(timeout=30)
+        err = proc.stderr.read() if proc.stderr is not None else b""
+        if proc.stderr is not None:
+            proc.stderr.close()
+        proc.wait(timeout=30)
         assert proc.returncode == 0, err.decode(errors="ignore")
         assert out_mp4.is_file() and out_mp4.stat().st_size > 1_000
 

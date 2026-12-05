@@ -618,7 +618,13 @@ def _render_zoomed_segment(
         if not proc.stdin.closed:
             proc.stdin.close()
 
-    _, err_bytes = proc.communicate()
+    err_bytes = b""
+    try:
+        err_bytes = proc.stderr.read() if proc.stderr is not None else b""
+    finally:
+        if proc.stderr is not None:
+            proc.stderr.close()
+        proc.wait(timeout=120)
     if proc.returncode != 0:
         raise RuntimeError(
             f"FFmpeg encode failed for {out_mp4.name}: {err_bytes.decode(errors='ignore')}"

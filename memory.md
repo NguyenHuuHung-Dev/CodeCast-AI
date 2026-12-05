@@ -90,6 +90,11 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-05 (lần 9) — Vá lỗi `Popen.communicate()` trên Python 3.12.16 (Ubuntu CI)
+- **Tóm tắt:** Khi kiểm tra log GitHub Actions Ubuntu (Python 3.12.16), việc gọi `proc.stdin.close()` rồi gọi tiếp `proc.communicate()` phát sinh `ValueError: flush of closed file` trong `slicer.py`. Đã đổi sang đọc `proc.stderr.read()` + đóng `proc.stderr` + `proc.wait()` (đồng bộ với `scene_renderer.py`) tại cả `worker/auth/slicer.py` và `tests/test_stomp_product_demo.py`.
+- **File chỉnh sửa:** `AI-review-BE/services/worker/src/worker/auth/slicer.py`, `AI-review-BE/services/worker/tests/test_stomp_product_demo.py`, `memory.md`.
+- **Kết quả test/lint:** `.venv\Scripts\ruff.exe format --check .` (214 files, pass), `.venv\Scripts\ruff.exe check .` (pass), `.venv\Scripts\pyright.exe` (0 errors), `.venv\Scripts\pytest.exe tests/test_auth_slicer.py tests/test_stomp_product_demo.py` (**8 passed in 11.80s**).
+
 ### 2026-12-05 (lần 8) — Tích hợp tùy chọn cắt lát thao tác sản phẩm (`video_stomp`) cho template `stomp-typo`
 - **Tóm tắt:** Giữ nguyên 100% hành vi mặc định của `stomp-typo` khi tắt tùy chọn (`include_product_demo=False`), đồng thời bổ sung nút **"+ Có thao tác sản phẩm"** để xen kẽ các cảnh cắt thao tác thực tế vào giữa các beat chữ Stomp trên cả `16:9` và `9:16`:
   - **Lõi compositing khung video (`worker/render/scene_renderer.py`, `worker/runner/video.py`):** Bổ sung `bg_video_rect` & `bg_video_start_s` (tương thích ngược hoàn toàn với cache hiện có) trên `SceneJob` + `_build_scene_ffmpeg_cmd` để lồng clip `.mp4`/`.webm` vào đúng khung cửa sổ cutout trong 1 pass FFmpeg; `runner/video.py` truyền thêm `crawl_assets` vào `options` để `stomp_typo.py` đọc đầy đủ metadata `is_sliced_clip`, `label`, `scene_role`, `duration_s`.
