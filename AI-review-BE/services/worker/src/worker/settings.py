@@ -109,6 +109,11 @@ class Settings(BaseModel):
     render_scene_cache_max_mb: int = 1024
     ffmpeg_bin: str = "ffmpeg"
     ffprobe_bin: str = "ffprobe"
+    chrome_executable_path: str = ""
+    chrome_cdp_port: int = 9222
+    ai_tour_provider: str = "auto"
+    ai_tour_model: str = "gemini-4-hydrogen"
+    ai_tour_api_key: SecretStr = SecretStr("")
     tts_provider: str = "edge"
     tts_voice: str = "vi-VN-HoaiMyNeural"
     tts_rate: str = "+15%"
@@ -164,6 +169,12 @@ class Settings(BaseModel):
             ),
             ffmpeg_bin=env.get("FFMPEG_BIN", "").strip() or "ffmpeg",
             ffprobe_bin=env.get("FFPROBE_BIN", "").strip() or "ffprobe",
+            chrome_executable_path=env.get("CHROME_EXECUTABLE_PATH", "").strip(),
+            chrome_cdp_port=int(env.get("CHROME_CDP_PORT", "9222") or 9222),
+            ai_tour_provider=env.get("AI_TOUR_PROVIDER", "auto").strip().lower() or "auto",
+            ai_tour_model=env.get("AI_TOUR_MODEL", "gemini-4-hydrogen").strip()
+            or "gemini-4-hydrogen",
+            ai_tour_api_key=SecretStr(env.get("AI_TOUR_API_KEY", "").strip()),
             tts_provider=env.get("TTS_PROVIDER", "edge").strip().lower() or "edge",
             tts_voice=env.get("TTS_VOICE", "vi-VN-HoaiMyNeural").strip() or "vi-VN-HoaiMyNeural",
             tts_rate=env.get("TTS_RATE", "+15%").strip() or "+15%",

@@ -51,7 +51,12 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
     2. `crawl_site_with_firecrawl`: fallback cấp job trong `Crawl4AICrawlStep` & CLI nếu `crawl_product` dừng sớm do host chặn `urllib`/Crawl4AI (`WAF_CHALLENGE`, `ROBOTS_UNAVAILABLE`, `NO_CONTENT`, `HOME_UNREACHABLE` — trừ `ROBOTS_DISALLOW`, `INVALID_URL`, `LOGIN_REDIRECT`).
     3. `capture_screenshots_with_firecrawl`: fallback trong `HomepageCaptureStep` khi Playwright chụp trang chủ bị chặn/trắng — lấy ảnh full-page từ Firecrawl (1 credit) và cắt thành tối đa 3 khung 16:9 (`top`/`middle`/`bottom`) cho video.
   - **Cấu hình Firecrawl (`AI-review-BE/services/worker/.env`):** Đã mở sẵn biến `FIRECRAWL_API_KEY=` (dòng 23) và `FIRECRAWL_MAX_PAGES=10` (chờ người dùng dán key `fc-...`).
-  - **Luồng đăng nhập FE (`flow.tsx`):** Chế độ **Automation** (và chế độ Thủ công chọn **Trang công khai**) không còn tự gọi `/discovery/preflight` để nhảy sang màn hình đăng nhập thủ công; màn hình đăng nhập chỉ mở khi người dùng chủ động chọn **Thủ công + Cần đăng nhập**.
+  - **Luồng đăng nhập FE (`flow.tsx`):** Chế độ **Automation** (với **Website công khai**) không tự gọi `/discovery/preflight`; màn hình mở trình duyệt chỉ kích hoạt khi chọn **Cần đăng nhập**.
+  - **Chrome thật (CDP) & Quay video thô hợp nhất (Thủ công + AI UI Tour) (`worker/auth/browser.py`, `worker/auth/tour.py`):**
+    - Mở trực tiếp Google Chrome thật trên máy với hồ sơ bền vững `<local_auth_dir>/chrome-profile` (không gắn `--enable-automation` nên Google không chặn đăng nhập) hoặc gắn vào `cdp_url` ngoài đang mở sẵn (`http://127.0.0.1:9222`).
+    - **Lập kế hoạch trước khi bấm máy quay + Gemini Vision (`gemini-4-hydrogen`):** Khi bấm AI UI Tour, hệ thống đọc DOM (gắn thẻ `[data-cc-el="eX"]`, phát hiện ô chat `is_input`, ưu tiên `a[href="..."]` làm fallback cho sidebar) + chụp ảnh màn hình gửi `gemini-4-hydrogen` (qua `AI_TOUR_API_KEY` hoặc `GEMINI_API_KEY`; fallback về LLM text / deterministic tour) để chọn 6–8 bước (`max_steps=8`) phủ đủ **3 vùng** (*panel phải + gõ thử prompt vào thanh chat `type` không bấm gửi + menu điều hướng bên trái*) trước khi bật `CdpScreencastRecorder`.
+    - **Tương thích Trusted Types CSP, chuột nhanh mượt & tốc độ thực 1:1:** `INTERACTIVE_CURSOR_JS` vẽ con trỏ SVG thuần `createElementNS` (`transition: transform 70ms ease-out`) + ripple bằng Web Animations API (không `innerHTML`, tránh bị CSP của Google AI Studio chặn), `_move_mouse_smooth` lướt nhanh 70–160ms/chặng (4–7 điểm, bỏ vòng `evaluate` thừa); `PRIVACY_SCAN_JS` + `SMART_PRIVACY_CSS` tự làm mờ thêm email/avatar Google (`googleusercontent.com`); `CdpScreencastRecorder` giữ nhịp ~15fps (`everyNthFrame: 2`), sàn manifest `0.016s` và `-preset veryfast` cho tốc độ thực 1:1.
+    - Biến môi trường tùy chọn: `CHROME_EXECUTABLE_PATH`, `CHROME_CDP_PORT` (mặc định `9222`), `AI_TOUR_PROVIDER` (`auto` | `gemini` | `text`), `AI_TOUR_MODEL` (mặc định `gemini-4-hydrogen`), `AI_TOUR_API_KEY`.
   - **Lần 2 (AI Research bổ sung):** Module `worker/m1/research/service.py` dùng `make_llm(role="extract")` (DeepSeek PGS Grove) đọc thêm: (1) trang cục bộ đã crawl vượt top-10 (`research_extra`), (2) URL bổ sung người dùng nhập (`research_url` — ưu tiên **Tavily `/extract`** batch tối đa 5 URL khi có `TAVILY_API_KEY`, fallback `httpx`), (3) kết quả tìm kiếm web công khai (`research_web` — ưu tiên **Tavily `/search`** kèm `include_raw_content=True` khi có `TAVILY_API_KEY`, fallback DuckDuckGo HTML).
   - **Cấu hình Tavily (`AI-review-BE/services/worker/.env`):** Đã mở sẵn biến `TAVILY_API_KEY=` (dòng 17) cùng 2 tùy chọn `TAVILY_SEARCH_DEPTH=basic` và `TAVILY_EXTRACT_DEPTH=basic` (chờ người dùng dán key `tvly-...`). Nếu để trống hoặc lỗi/hết quota (`429`), hệ thống tự fallback về DuckDuckGo + `httpx`.
   - **Luật hợp nhất `merge_direct_priority`:** Mọi trường đơn (`name`, `description`, `tagline`, `category`, `company`, `pricing.*`) và mọi gói giá (`pricing.plans`) đã có từ Lần 1 được **giữ nguyên 100%**; Lần 2 chỉ điền trường còn thiếu và nối thêm mục mới chưa trùng (`features`, `plans` tên mới, `use_cases`, `audiences`, `usp`, `limitations`, `models`). Nếu Lần 2 lỗi, fallback an toàn về PKB Lần 1 từ máy.
@@ -83,6 +88,95 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 ---
 
 ## 2. Nhật ký công việc đã làm (Session Log)
+
+### 2026-12-05 (lần 3) — Tăng tốc di chuyển chuột, bổ sung thao tác gõ thử thanh chat (`type`) & phủ trọn thanh menu 2 bên cho AI UI Tour
+
+#### Đã làm
+1. **Tăng tốc độ chuột lướt nhanh & mượt (`AI-review-BE/services/worker/src/worker/auth/tour.py`):**
+   - Bổ sung `transition:transform 70ms ease-out` cho `#__codecast_cursor` trong `INTERACTIVE_CURSOR_JS`.
+   - Rút gọn `_move_mouse_smooth()` còn `4–7` điểm (`70–160ms`/chặng) và bỏ hẳn `page.evaluate(__ccMoveCursor)` bên trong vòng lặp di chuột (chỉ đồng bộ 1 lần ở điểm đích), đồng thời tăng nhịp cuộn `scroll`/`scroll_panel` (`7` bước, `24ms`).
+2. **Phủ trọn menu 2 bên + gõ thử vào thanh chat/prompt (`tour.py`, `browser.py`, `schemas.py`, `flow.tsx`):**
+   - Mở rộng `_SPA_SNAPSHOT_JS` nhận diện thêm `textarea`, `input[type=text|search]`, `[contenteditable="true"]`, `[role="textbox"]` (gắn `is_input: true`, bỏ qua trường nhạy cảm/mật khẩu), và bổ sung fallback `a[href="..."]` cho menu điều hướng bên trái khi chuyển route SPA.
+   - Bổ sung bước `"type"` (`TourStep`, `_TOUR_SCHEMA`, `_sanitize_plan`, `run_ai_tour` gõ bằng `keyboard.type(..., delay=24)` không Enter/Send, tự chặn text chứa `@`/secret/API key).
+   - Cập nhật `_TOUR_SYSTEM` và `build_fallback_tour` hướng dẫn phủ đủ 3 vùng: menu bên phải (`right_panel`), gõ thử prompt vào thanh chat (`is_input`), và menu điều hướng bên trái (`left_sidebar` đặt cuối cùng); nâng `max_steps` mặc định lên `8` ở `browser.py`, `schemas.py` và `flow.tsx`.
+3. **Cập nhật test (`tests/test_auth_tour.py`):** Kiểm chứng bước `"type"` qua Gemini Vision (kể cả lọc bỏ text nhạy cảm `sk-...`) và `build_fallback_tour` phủ đủ 3 vùng.
+
+#### File sửa
+- `AI-review-BE/services/worker/src/worker/auth/tour.py`
+- `AI-review-BE/services/worker/src/worker/auth/browser.py`
+- `AI-review-BE/services/worker/src/worker/api/schemas.py`
+- `AI-review-BE/services/worker/tests/test_auth_tour.py`
+- `AI-review-FE/src/features/p1-local/flow.tsx`
+- `memory.md`
+
+#### Kết quả kiểm tra & Git commit
+- Backend: `ruff check .` (`All checks passed!`), `ruff format --check .` (210 files formatted), `pyright` (**0 errors, 0 warnings, 0 informations**), `pytest tests/test_auth_tour.py tests/api/test_routes.py tests/m2/test_assets_match.py` (**51 passed in 4.76s**).
+- Frontend: `tsc.cmd --noEmit` (0 errors), `pnpm.cmd test` (**42/42 passed**), `eslint.cmd` (với `NODE_OPTIONS=--max-old-space-size=6144`) trên `flow.tsx`: **0 errors** (chỉ còn 2 cảnh báo `react-hooks/exhaustive-deps` có sẵn từ trước ở dòng 1146 & 1155).
+- **Git commit:** Đã stage & commit 11 file (`tour.py`, `browser.py`, `settings.py`, `schemas.py`, `routes.py`, `steps.py`, `test_auth_tour.py`, `route.ts`, `flow.tsx`, `local-p1.css`, `memory.md`) lên nhánh `main` cục bộ (`feat(auth-tour): add real-Chrome CDP capture and Gemini Vision AI UI tour`); giữ nguyên không stage `elevenlabs_cache/` và `template review/`.
+
+---
+
+### 2026-12-05 (lần 2) — Nâng cấp AI UI Tour: Con trỏ Trusted-Types-safe, Lập kế hoạch Gemini Vision (`gemini-4-hydrogen`) trước khi quay & Tốc độ thực 1:1
+
+#### Đã làm
+1. **Khắc phục 4 nguyên nhân gốc rễ từ phiên chạy thật trên Google AI Studio (`worker/auth/tour.py`):**
+   - **Con trỏ & click hiệu ứng bị Trusted Types CSP chặn:** Thay toàn bộ `innerHTML` và `<style>` trong `INTERACTIVE_CURSOR_JS` bằng `document.createElementNS` + Web Animations API (`r.animate`), expose `window.__ccMoveCursor(x, y)` và `window.__ccClickRipple(x, y)` để con trỏ `30×30px` và vòng tròn xanh luôn hiển thị rõ trên mọi trang Google/Angular.
+   - **Bỏ khoảng chết đầu clip & tốc độ thực 1:1:** Đổi thứ tự trong `LoginWindows.run_ai_tour()` (`worker/auth/browser.py`) sang chụp DOM (`[data-cc-el="eX"]`) + chụp JPEG + gọi `plan_ai_tour()` **TRƯỚC** khi bật `CdpScreencastRecorder`; thu hẹp `wait_for` còn `1.8s`, tiết lưu screencast ~15fps (`everyNthFrame=2`, `min_frame_interval_s=0.065`), hạ sàn `build_concat_manifest` từ `0.04s` xuống `0.016s`, và dùng `-preset veryfast` để FFmpeg xuất clip gọn ~14–22s đúng tốc độ thật.
+   - **Chuyển từ hover thụ động sang click thật bằng Gemini Vision:** Nâng cấp `plan_ai_tour()` gọi trực tiếp `google-genai` (`gemini-4-hydrogen` mặc định qua `AI_TOUR_API_KEY` hoặc `GEMINI_API_KEY`) kèm ảnh chụp JPEG + DOM có tọa độ; prompt mới bắt buộc 3–5 thao tác `click` mở panel/dropdown/tab thật (fallback về text LLM / `build_fallback_tour` nếu thiếu key).
+   - **Làm mờ triệt để tài khoản Google:** Bổ sung `PRIVACY_SCAN_JS` tự gắn `data-cc-private="1"` cho email/chip `@gmail` và ảnh `googleusercontent.com` trong `SMART_PRIVACY_CSS`.
+2. **Đồng bộ Settings, Schemas, Routes & Frontend (`settings.py`, `schemas.py`, `routes.py`, `flow.tsx`):**
+   - Thêm `ai_tour_provider`, `ai_tour_model` (`gemini-4-hydrogen`), `ai_tour_api_key` vào `Settings`; mặc định `LoginAiTourRequest` dùng `max_steps=6`, `auto_stop=True`, trả thêm `planner_mode` & `duration_s`.
+   - Frontend Bước 2 (`flow.tsx`) thêm checkbox `Tự dừng & xuất video ngay khi AI quay xong (~15–20s)` và hiển thị `planner_mode` (`Gemini Vision` / `LLM` / `Tự động`) + thời lượng video mới ngay sau khi AI quay xong.
+3. **Cập nhật & chạy kiểm tra (`tests/test_auth_tour.py`):**
+   - Bổ sung test kiểm tra `INTERACTIVE_CURSOR_JS` không dùng `innerHTML`, luồng `plan_ai_tour` dùng Gemini Vision (`gemini-4-hydrogen`) + lọc nút nguy hiểm, `build_concat_manifest` giữ đúng `0.02s`, và route `login/ai-tour` mặc định `auto_stop=True`.
+
+#### File sửa
+- `AI-review-BE/services/worker/src/worker/auth/tour.py`
+- `AI-review-BE/services/worker/src/worker/auth/browser.py`
+- `AI-review-BE/services/worker/src/worker/settings.py`
+- `AI-review-BE/services/worker/src/worker/api/schemas.py`
+- `AI-review-BE/services/worker/src/worker/api/routes.py`
+- `AI-review-BE/services/worker/tests/test_auth_tour.py`
+- `AI-review-FE/src/features/p1-local/flow.tsx`
+- `memory.md`
+
+#### Kết quả kiểm tra
+- Backend: `ruff check .` (`All checks passed!`), `ruff format --check .` (210 files formatted), `pyright` (**0 errors, 0 warnings, 0 informations**), `pytest tests/test_auth_tour.py tests/api/test_routes.py tests/m2/test_assets_match.py` (**51 passed in 1.80s**).
+- Frontend: `tsc.cmd --noEmit` (0 errors), `pnpm.cmd test` (**42/42 passed**), `eslint.cmd` (với `NODE_OPTIONS=--max-old-space-size=6144`) trên `flow.tsx`: **0 errors** (chỉ còn 2 cảnh báo `react-hooks/exhaustive-deps` có sẵn từ trước).
+- Lưu ý cấu hình: Trong `.env` hiện tại `GEMINI_API_KEY` đang để trống; để AI UI Tour chạy chế độ `Gemini Vision` (`gemini-4-hydrogen`), người dùng cần dán Gemini API key vào `AI_TOUR_API_KEY=` hoặc `GEMINI_API_KEY=` trong `AI-review-BE/services/worker/.env`.
+
+---
+
+### 2026-12-05 — Mở Chrome thật qua CDP & Quay video thô thao tác hợp nhất (Thủ công + AI UI Tour) cho trang SPA cần đăng nhập (Google AI Studio)
+
+#### Đã làm
+1. **Module AI UI Tour & Screencast qua CDP (`AI-review-BE/services/worker/src/worker/auth/tour.py`):**
+   - Tạo `SMART_PRIVACY_CSS` (chỉ làm mờ `input[type="password"]`, avatar, email, API key; giữ sắc nét khung prompt/tham số của SPA) và `INTERACTIVE_CURSOR_JS` (vẽ con trỏ `#__codecast_cursor` + hiệu ứng gợn click theo cả chuột người lẫn AI).
+   - Tạo `is_safe_element()` chặn mọi thao tác nguy hiểm (`logout`, `sign out`, `delete`, `remove`, `billing`, `payment`, `checkout`, `purchase`, `buy`, `create api key`, `copy key`, `revoke`, `reset`, `deactivate`, `upgrade`, `pay`, `publish`, `send`, `submit`, tiếng Việt tương ứng).
+   - Tạo `snapshot_spa_dom()`, `plan_ai_tour()` (dùng `make_llm(role="extract")` + tự fallback sang `build_fallback_tour()` khi LLM lỗi), `run_ai_tour()` (di chuột mượt, click tab/dropdown/sidebar, cuộn riêng từng `scroll_panel`, chụp ảnh mốc `tour-*.png` và gom text đa màn hình).
+   - Tạo `CdpScreencastRecorder` (`Page.startScreencast` → JPEG theo thời gian thực → FFmpeg concat demuxer ra `raw-walkthrough.mp4` `1280×720` CFR 24fps H.264 `+faststart`).
+2. **Nâng cấp `LoginWindows` dùng Chrome thật (`worker/auth/browser.py`) & tích hợp API/Runner:**
+   - Mở trực tiếp Chrome cài trên máy bằng `subprocess.Popen` với hồ sơ lưu đăng nhập `<local_auth_dir>/chrome-profile` và `--remote-debugging-port` (không dùng `--enable-automation`), hoặc gắn vào `cdp_url` ngoài; đăng nhập Google một lần giữ phiên lâu dài.
+   - Bổ sung `start_recording`, `stop_recording`, `run_ai_tour`, `capture_snapshot`, `status_detail`, checkpoint khi dừng ghi và ghi `captured-media/metadata.json` (`skip_headless_recapture: True`) trong `finish()`.
+   - Cập nhật `settings.py` (`chrome_executable_path`, `chrome_cdp_port`), `schemas.py`, `routes.py` (thêm `/login/record/start`, `/login/record/stop`, `/login/ai-tour`, `/login/snapshot`, `GET /login/recording`), và `runner/steps.py` (`HomepageCaptureStep` ưu tiên dùng `raw-walkthrough.mp4` + ảnh mốc từ `captured-media/`, bỏ qua bước mở lại Chromium headless).
+3. **Giao diện Studio & Proxy FE (`AI-review-FE`):**
+   - Mở rộng regex `allowed` và `isMediaGet` trong `src/app/api/p1/[...path]/route.ts` cho các endpoint ghi hình & stream preview `.mp4`.
+   - Nâng cấp Bước 2 trong `src/features/p1-local/flow.tsx` + `local-p1.css`: polling trạng thái Chrome mỗi 2s, chọn hồ sơ Chrome lưu đăng nhập / nhập CDP URL tùy chọn, nút **Bắt đầu ghi**, **Dừng & xuất video thô**, **AI tự thao tác khám phá** (kèm ô trọng tâm), **Chụp mốc hiện tại**, che dữ liệu nhạy cảm, xem trước `<video>` và nút tải `raw-walkthrough.mp4`.
+4. **Kiểm thử (`AI-review-BE/services/worker/tests/test_auth_tour.py`):**
+   - Bổ sung 5 bài test kiểm tra `is_safe_element`, `plan_ai_tour` + fallback, ghép khung hình FFmpeg `CdpScreencastRecorder.encode_frames` qua `ffprobe`, `HomepageCaptureStep` dùng `raw-walkthrough.mp4` bỏ qua headless, và toàn bộ route API `login/*`.
+
+#### File tạo / sửa
+- **Tạo mới (Backend):** `AI-review-BE/services/worker/src/worker/auth/tour.py`, `AI-review-BE/services/worker/tests/test_auth_tour.py`
+- **Chỉnh sửa (Backend):** `AI-review-BE/services/worker/src/worker/auth/browser.py`, `AI-review-BE/services/worker/src/worker/settings.py`, `AI-review-BE/services/worker/src/worker/api/schemas.py`, `AI-review-BE/services/worker/src/worker/api/routes.py`, `AI-review-BE/services/worker/src/worker/runner/steps.py`
+- **Chỉnh sửa (Frontend):** `AI-review-FE/src/app/api/p1/[...path]/route.ts`, `AI-review-FE/src/features/p1-local/flow.tsx`, `AI-review-FE/src/features/p1-local/local-p1.css`
+- **Root:** `memory.md`
+
+#### Kết quả kiểm tra
+- Backend: `ruff check .` (`All checks passed!`), `ruff format --check .` (210 files formatted), `pyright` (**0 errors, 0 warnings, 0 informations**), `pytest tests/test_auth_tour.py tests/api/test_routes.py tests/m2/test_assets_match.py` (**48 passed in 1.96s**).
+- Frontend: `tsc.cmd --noEmit` (0 errors), `pnpm.cmd test` (**42/42 passed**), `eslint.cmd` (với `NODE_OPTIONS=--max-old-space-size=6144`) trên `route.ts` & `flow.tsx`: **0 errors** (chỉ còn 2 cảnh báo `react-hooks/exhaustive-deps` có sẵn từ trước ở `flow.tsx`).
+- Lưu ý còn mở: Cần test tay trực tiếp trên trình duyệt thật với `aistudio.google.com` khi chạy ứng dụng để kiểm chứng đăng nhập Google và thao tác AI UI Tour trên DOM thực tế của AI Studio.
+
+---
 
 ### 2026-12-04 — Đồng bộ `README.md` & `README.en.md` theo đúng hiện trạng hệ thống và đẩy lên `origin/main`
 

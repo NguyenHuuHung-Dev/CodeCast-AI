@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import urlparse
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -48,8 +49,14 @@ from worker.api.schemas import (
     JobPatch,
     KineticScriptRequest,
     LightGrungeScriptRequest,
+    LoginAiTourOut,
+    LoginAiTourRequest,
     LoginFinishOut,
     LoginOpen,
+    LoginRecordStartRequest,
+    LoginRecordStopOut,
+    LoginSnapshotOut,
+    LoginSnapshotRequest,
     LoginStatusOut,
     ModularScriptRequest,
     MusicMvScriptRequest,
@@ -122,8 +129,12 @@ def _login_windows() -> LoginWindows:
     return LoginWindows()
 
 
+def _local_auth_dir(settings: Settings, product_id: UUID) -> Path:
+    return Path(settings.local_auth_dir).resolve() / str(product_id)
+
+
 def _local_auth_path(settings: Settings, product_id: UUID) -> Path:
-    return Path(settings.local_auth_dir).resolve() / str(product_id) / "storage_state.json"
+    return _local_auth_dir(settings, product_id) / "storage_state.json"
 
 
 def _require_local_login(settings: Settings) -> None:
@@ -468,21 +479,142 @@ async def open_login_browser(
 ) -> Any:
     _require_local_login(settings)
     _product(db, owner, product_id)
+    cdp_url = body.cdp_url.strip() if body.cdp_url else None
+    if cdp_url and urlparse(cdp_url).scheme not in {"http", "https"}:
+        raise ApiError(422, "cdp_url phải dùng http:// hoặc https://")
     try:
         login_url = normalize_product_url(body.login_url)
-        await run_in_threadpool(_login_windows().open, str(product_id), login_url)
+        status = await run_in_threadpool(
+            _login_windows().open,
+            str(product_id),
+            login_url,
+            auth_dir=_local_auth_dir(settings, product_id),
+            cdp_url=cdp_url,
+            use_chrome_profile=body.use_chrome_profile,
+            chrome_executable=settings.chrome_executable_path,
+            cdp_port=settings.chrome_cdp_port,
+            ffmpeg_bin=settings.ffmpeg_bin,
+            gemini_api_key=(
+                settings.ai_tour_api_key.get_secret_value()
+                or settings.gemini_api_key.get_secret_value()
+            ),
+            ai_tour_model=settings.ai_tour_model,
+            ai_tour_provider=settings.ai_tour_provider,
+        )
     except InvalidUrlError as exc:
         raise ApiError(422, f"login_url: {exc}") from exc
     except Exception as exc:  # noqa: BLE001
-        raise ApiError(502, f"không mở được cửa sổ đăng nhập: {type(exc).__name__}") from exc
-    return {"status": "browser_open"}
+        raise ApiError(502, f"không mở được cửa sổ đăng nhập: {exc}") from exc
+    return status
 
 
 @router.get("/products/{product_id}/login/browser", response_model=LoginStatusOut)
-def login_browser_status(product_id: UUID, owner: OwnerDep, db: Db, settings: SettingsDep) -> Any:
+async def login_browser_status(
+    product_id: UUID, owner: OwnerDep, db: Db, settings: SettingsDep
+) -> Any:
     _require_local_login(settings)
     _product(db, owner, product_id)
-    return {"status": _login_windows().status(str(product_id))}
+    return await run_in_threadpool(
+        _login_windows().status_detail,
+        str(product_id),
+        _local_auth_dir(settings, product_id),
+    )
+
+
+@router.post("/products/{product_id}/login/record/start", response_model=LoginStatusOut)
+async def start_login_recording(
+    product_id: UUID,
+    owner: OwnerDep,
+    db: Db,
+    settings: SettingsDep,
+    body: LoginRecordStartRequest | None = None,
+) -> Any:
+    _require_local_login(settings)
+    _product(db, owner, product_id)
+    privacy_blur = body.privacy_blur if body is not None else True
+    try:
+        return await run_in_threadpool(
+            _login_windows().start_recording,
+            str(product_id),
+            privacy_blur=privacy_blur,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise ApiError(409, str(exc)) from exc
+
+
+@router.post("/products/{product_id}/login/record/stop", response_model=LoginRecordStopOut)
+async def stop_login_recording(
+    product_id: UUID, owner: OwnerDep, db: Db, settings: SettingsDep
+) -> Any:
+    _require_local_login(settings)
+    _product(db, owner, product_id)
+    try:
+        return await run_in_threadpool(_login_windows().stop_recording, str(product_id))
+    except Exception as exc:  # noqa: BLE001
+        raise ApiError(409, str(exc)) from exc
+
+
+@router.post("/products/{product_id}/login/ai-tour", response_model=LoginAiTourOut)
+async def run_login_ai_tour(
+    product_id: UUID,
+    owner: OwnerDep,
+    db: Db,
+    settings: SettingsDep,
+    body: LoginAiTourRequest | None = None,
+) -> Any:
+    _require_local_login(settings)
+    _product(db, owner, product_id)
+    req = body or LoginAiTourRequest()
+    try:
+        return await run_in_threadpool(
+            _login_windows().run_ai_tour,
+            str(product_id),
+            focus=req.focus,
+            max_steps=req.max_steps,
+            auto_stop=req.auto_stop,
+            privacy_blur=req.privacy_blur,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise ApiError(409, str(exc)) from exc
+
+
+@router.post("/products/{product_id}/login/snapshot", response_model=LoginSnapshotOut)
+async def capture_login_snapshot(
+    product_id: UUID,
+    owner: OwnerDep,
+    db: Db,
+    settings: SettingsDep,
+    body: LoginSnapshotRequest | None = None,
+) -> Any:
+    _require_local_login(settings)
+    _product(db, owner, product_id)
+    req = body or LoginSnapshotRequest()
+    try:
+        return await run_in_threadpool(
+            _login_windows().capture_snapshot,
+            str(product_id),
+            label=req.label,
+            privacy_blur=req.privacy_blur,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise ApiError(409, str(exc)) from exc
+
+
+@router.get("/products/{product_id}/login/recording")
+def get_login_recording(
+    product_id: UUID, owner: OwnerDep, db: Db, settings: SettingsDep
+) -> FileResponse:
+    _require_local_login(settings)
+    _product(db, owner, product_id)
+    rec_path = _local_auth_dir(settings, product_id) / "captured-media" / "raw-walkthrough.mp4"
+    if not rec_path.is_file():
+        raise ApiError(404, "chưa có video thô thao tác")
+    return FileResponse(
+        rec_path,
+        media_type="video/mp4",
+        content_disposition_type="inline",
+        filename=f"{product_id}-raw-walkthrough.mp4",
+    )
 
 
 @router.post("/products/{product_id}/login/finish", response_model=LoginFinishOut)
@@ -496,11 +628,18 @@ async def finish_login(product_id: UUID, owner: OwnerDep, db: Db, settings: Sett
     except Exception as exc:  # noqa: BLE001
         raise ApiError(409, str(exc)) from exc
     if not result["ok"]:
-        return {"authenticated": False, "final_url": result["final_url"]}
+        return {
+            "authenticated": False,
+            "final_url": result["final_url"],
+            "has_recording": False,
+            "captured_screenshots": 0,
+        }
     return {
         "authenticated": True,
         "auth_session_id": product_id,
         "final_url": result["final_url"],
+        "has_recording": bool(result.get("has_recording")),
+        "captured_screenshots": int(result.get("captured_screenshots") or 0),
     }
 
 

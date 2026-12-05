@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
-import { Globe, Lock, RotateCcw, Sparkles, Zap, Check, ArrowRight, AudioLines, Pause, Play, Square, Download, SlidersHorizontal, Search, Layers } from "lucide-react";
+import { Globe, Lock, RotateCcw, Sparkles, Zap, Check, ArrowRight, AudioLines, Pause, Play, Square, Download, SlidersHorizontal, Search, Layers, Video, Camera } from "lucide-react";
 import "./local-p1.css";
 import { Wave3DCanvas } from "./wave-3d";
 import { getP1AccessToken, p1AuthHeaders, p1MediaUrl, recoverOrClearStaleP1Session } from "./auth";
@@ -795,6 +795,23 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const [researchUrlsText, setResearchUrlsText] = useState("");
   const [researchLoading, setResearchLoading] = useState(false);
   const [researchReport, setResearchReport] = useState<Json | null>(null);
+  const [browserOpen, setBrowserOpen] = useState(false);
+  const [browserMode, setBrowserMode] = useState("");
+  const [browserUrl, setBrowserUrl] = useState("");
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [hasRawRecording, setHasRawRecording] = useState(false);
+  const [rawRecordingVersion, setRawRecordingVersion] = useState(0);
+  const [rawRecordingDuration, setRawRecordingDuration] = useState(0);
+  const [aiTourRunning, setAiTourRunning] = useState(false);
+  const [aiTourAutoStop, setAiTourAutoStop] = useState(true);
+  const [aiTourFocus, setAiTourFocus] = useState("");
+  const [aiStepsCompleted, setAiStepsCompleted] = useState(0);
+  const [capturedScreenshots, setCapturedScreenshots] = useState(0);
+  const [privacyBlur, setPrivacyBlur] = useState(true);
+  const [useChromeProfile, setUseChromeProfile] = useState(true);
+  const [customCdpUrl, setCustomCdpUrl] = useState("");
+  const [showAdvancedChrome, setShowAdvancedChrome] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -2501,8 +2518,125 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     if (!session.productId || !session.loginUrl) return;
     clearError(); setBusy(true);
     try {
-      await post(`products/${session.productId}/login/browser`, { login_url: session.loginUrl });
-      setStatus("Cửa sổ Chromium đã mở. Hãy đăng nhập trực tiếp trên website thật, rồi quay lại đây xác nhận.");
+      const result = await post<Json>(`products/${session.productId}/login/browser`, {
+        login_url: session.loginUrl,
+        use_chrome_profile: useChromeProfile,
+        cdp_url: customCdpUrl.trim() || null,
+      });
+      applyChromeStatus(result);
+      setStatus(
+        text(result.last_message) ||
+        "Chrome thật đã mở. Hãy đăng nhập (nếu cần), rồi bắt đầu ghi thao tác.",
+      );
+    } catch (cause) { setError(message(cause)); }
+    finally { setBusy(false); }
+  }
+
+  function resetChromeSessionState() {
+    setBrowserOpen(false);
+    setBrowserMode("");
+    setBrowserUrl("");
+    setIsRecording(false);
+    setRecordingSeconds(0);
+    setHasRawRecording(false);
+    setRawRecordingVersion(0);
+    setRawRecordingDuration(0);
+    setAiTourRunning(false);
+    setAiTourFocus("");
+    setAiStepsCompleted(0);
+    setCapturedScreenshots(0);
+  }
+
+  function applyChromeStatus(data: Json) {
+    const st = text(data.status);
+    setBrowserOpen(st === "browser_open");
+    setBrowserMode(text(data.mode));
+    setBrowserUrl(text(data.current_url));
+    setIsRecording(Boolean(data.recording));
+    setRecordingSeconds(Number(data.recording_seconds) || 0);
+    const nextHasRec = Boolean(data.has_recording);
+    setHasRawRecording(nextHasRec);
+    if (nextHasRec) setRawRecordingDuration(Number(data.recording_duration_s) || 0);
+    setAiTourRunning(Boolean(data.ai_tour_running));
+    setAiStepsCompleted(Number(data.ai_steps_completed) || 0);
+    setCapturedScreenshots(Number(data.captured_screenshots) || 0);
+    if (text(data.last_message)) setStatus(text(data.last_message));
+  }
+
+  async function startRecording() {
+    if (!session.productId) return;
+    clearError(); setBusy(true);
+    try {
+      const result = await post<Json>(`products/${session.productId}/login/record/start`, {
+        privacy_blur: privacyBlur,
+      });
+      applyChromeStatus(result);
+    } catch (cause) { setError(message(cause)); }
+    finally { setBusy(false); }
+  }
+
+  async function stopRecording() {
+    if (!session.productId) return;
+    clearError(); setBusy(true);
+    try {
+      const result = await post<Json>(`products/${session.productId}/login/record/stop`, {});
+      setIsRecording(false);
+      setRecordingSeconds(0);
+      setHasRawRecording(Boolean(result.has_recording));
+      setRawRecordingDuration(Number(result.duration_s) || 0);
+      setCapturedScreenshots(Number(result.captured_screenshots) || 0);
+      setRawRecordingVersion(v => v + 1);
+      setStatus(`Đã xuất video thô thao tác (${(Number(result.duration_s) || 0).toFixed(1)}s). Bạn có thể xem trước bên dưới hoặc quay lại.`);
+    } catch (cause) { setError(message(cause)); }
+    finally { setBusy(false); }
+  }
+
+  async function runAiTour() {
+    if (!session.productId) return;
+    clearError(); setBusy(true); setAiTourRunning(true);
+    try {
+      setStatus("AI đang chụp màn hình & lên lộ trình click trước khi bấm máy quay…");
+      const result = await post<Json>(`products/${session.productId}/login/ai-tour`, {
+        focus: aiTourFocus.trim() || null,
+        max_steps: 8,
+        auto_stop: aiTourAutoStop,
+        privacy_blur: privacyBlur,
+      });
+      setIsRecording(Boolean(result.recording));
+      setAiStepsCompleted(prev => prev + (Number(result.steps_executed) || 0));
+      setCapturedScreenshots(Number(result.captured_screenshots) || 0);
+      if (result.has_recording) {
+        setHasRawRecording(true);
+        if (Number(result.duration_s) > 0) setRawRecordingDuration(Number(result.duration_s));
+        setRawRecordingVersion(v => v + 1);
+      }
+      const modeRaw = text(result.planner_mode);
+      const modeLabel = modeRaw === "gemini_vision"
+        ? "Gemini Vision"
+        : modeRaw === "text_llm"
+          ? "LLM"
+          : "Tự động";
+      const durText = Number(result.duration_s) > 0 ? ` (${Number(result.duration_s).toFixed(1)}s)` : "";
+      const nextHint = result.recording
+        ? "Bạn có thể thao tác tiếp bằng tay rồi bấm Dừng ghi."
+        : "Đã xuất video thô sẵn sàng xem trước bên dưới.";
+      setStatus(
+        `AI (${modeLabel}) đã thực hiện ${Number(result.steps_executed) || 0} bước${durText}: ${text(result.summary) || "khám phá giao diện"}. ${nextHint}`,
+      );
+    } catch (cause) { setError(message(cause)); }
+    finally { setAiTourRunning(false); setBusy(false); }
+  }
+
+  async function captureSnapshot() {
+    if (!session.productId) return;
+    clearError(); setBusy(true);
+    try {
+      const result = await post<Json>(`products/${session.productId}/login/snapshot`, {
+        label: aiTourFocus.trim() || null,
+        privacy_blur: privacyBlur,
+      });
+      setCapturedScreenshots(Number(result.captured_screenshots) || 0);
+      setStatus(`Đã chụp mốc giao diện: ${text(result.label) || "Ảnh mới"}.`);
     } catch (cause) { setError(message(cause)); }
     finally { setBusy(false); }
   }
@@ -2514,17 +2648,53 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       const result = await post<Json>(`products/${session.productId}/login/finish`, {});
       if (!result.authenticated) throw new Error("Trang vẫn đang ở màn hình đăng nhập. Hãy đăng nhập xong rồi xác nhận lại.");
       const authSessionId = text(result.auth_session_id);
+      resetChromeSessionState();
       save({ authSessionId, loginRequired: false });
       await runCrawl(session.productId, authSessionId);
     } catch (cause) { setError(message(cause)); }
     finally { setBusy(false); }
   }
 
+  useEffect(() => {
+    if (autoRunning || stage !== "crawl" || !session.loginRequired || !session.productId) return;
+    let alive = true;
+    const pid = session.productId;
+    const pollStatus = async () => {
+      try {
+        const headers = await p1AuthHeaders();
+        const res = await fetch(`/api/p1/products/${pid}/login/browser`, { headers, cache: "no-store" });
+        if (!res.ok || !alive) return;
+        const data = (await res.json()) as Json;
+        if (!alive) return;
+        const st = text(data.status);
+        setBrowserOpen(st === "browser_open");
+        setBrowserMode(text(data.mode));
+        setBrowserUrl(text(data.current_url));
+        setIsRecording(Boolean(data.recording));
+        setRecordingSeconds(Number(data.recording_seconds) || 0);
+        if (data.has_recording) {
+          setHasRawRecording(true);
+          setRawRecordingDuration(Number(data.recording_duration_s) || 0);
+        }
+        setAiTourRunning(Boolean(data.ai_tour_running));
+        setAiStepsCompleted(Number(data.ai_steps_completed) || 0);
+        setCapturedScreenshots(Number(data.captured_screenshots) || 0);
+      } catch {
+        // Bỏ qua lỗi mạng tạm khi polling trạng thái Chrome
+      }
+    };
+    void pollStatus();
+    if (!browserOpen) return () => { alive = false; };
+    const timer = window.setInterval(() => { void pollStatus(); }, 2000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [autoRunning, stage, session.loginRequired, session.productId, browserOpen]);
+
   async function restartDiscovery() {
     if (!session.productId) return;
     clearError(); setBusy(true);
     try {
       setCrawlJob(null); setPkb(null); setScript(null); setVideoJob(null); setStage("crawl");
+      resetChromeSessionState();
       save({
         crawlJobId: undefined, pkbVersion: undefined, scriptRevision: undefined,
         scriptApproved: false, videoJobId: undefined, loginRequired: false,
@@ -3610,6 +3780,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     setDiscoveryMode(target.discoveryMode ?? (target.manualLogin ? "authenticated" : "public"));
     setFeedback(target.revisionFeedback ?? ""); setDesignPalettes([]); setDesignSummary(""); setDetectedColors([]); setPreviewSceneIndex(0);
     setCrawlJob(null); setPkb(null); setScript(null); setVideoJob(null);
+    resetChromeSessionState();
     void resume(target);
   }
 
@@ -4457,22 +4628,191 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       <div className="local-p1-card-title">
         <span aria-hidden="true">2</span>
         <div>
-          <h2 ref={stepHeadingRef} tabIndex={-1}>Đăng nhập website sản phẩm</h2>
-          <p>Bạn tự đăng nhập trực tiếp trên website thật; thông tin đăng nhập không được lưu lại.</p>
+          <h2 ref={stepHeadingRef} tabIndex={-1}>Mở Chrome thật & Quay thao tác (Thủ công + AI)</h2>
+          <p>Mở Google Chrome thật với hồ sơ lưu đăng nhập (không bị chặn bởi Chromium tự động), kết hợp bạn tự bấm và AI tự khám phá để xuất ra một video thô.</p>
         </div>
       </div>
       <div className="local-p1-url-banner">
-        <span className="local-p1-url-tag">Trang đăng nhập</span>
-        <strong className="local-p1-url-value">{session.loginUrl}</strong>
+        <span className="local-p1-url-tag">Trang mục tiêu</span>
+        <strong className="local-p1-url-value">{browserUrl || session.loginUrl}</strong>
       </div>
+
+      <div className="local-p1-chrome-panel">
+        <div className="local-p1-chrome-head">
+          <div className="local-p1-chrome-badges">
+            <span className={`local-p1-chrome-dot ${browserOpen ? "open" : ""}`}>
+              {browserOpen ? "Chrome đang mở" : "Chưa mở Chrome"}
+            </span>
+            {isRecording && (
+              <span className="local-p1-chrome-dot recording">
+                Đang ghi · {recordingSeconds.toFixed(0)}s
+              </span>
+            )}
+            {browserMode && (
+              <span>
+                {browserMode === "chrome_profile"
+                  ? "Chrome thật · Hồ sơ lưu đăng nhập"
+                  : browserMode === "cdp_external"
+                    ? "Chrome ngoài (CDP)"
+                    : "Trình duyệt dự phòng"}
+              </span>
+            )}
+            <span>Ảnh mốc: <strong>{capturedScreenshots}</strong></span>
+            <span>Bước AI: <strong>{aiStepsCompleted}</strong></span>
+          </div>
+          <button type="button" className="secondary-button local-p1-btn-inline" onClick={openLogin} disabled={busy}>
+            <Globe size={14} strokeWidth={2} />
+            {browserOpen ? "Mở lại Chrome thật" : "1. Mở Chrome thật"}
+          </button>
+        </div>
+
+        <div className="local-p1-chrome-options">
+          <label className="local-p1-chrome-check">
+            <input
+              type="checkbox"
+              checked={useChromeProfile}
+              onChange={e => setUseChromeProfile(e.target.checked)}
+              disabled={busy}
+            />
+            <span>Dùng hồ sơ Chrome lưu đăng nhập (Google đăng nhập 1 lần dùng lại)</span>
+          </label>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => setShowAdvancedChrome(v => !v)}
+          >
+            {showAdvancedChrome ? "Ẩn CDP nâng cao" : "Gắn Chrome qua CDP URL"}
+          </button>
+        </div>
+
+        {showAdvancedChrome && (
+          <label className="local-p1-field">
+            <span>CDP URL của Chrome đang mở sẵn <small>(tùy chọn — bỏ trống để tự mở Chrome)</small></span>
+            <input
+              type="url"
+              value={customCdpUrl}
+              onChange={e => setCustomCdpUrl(e.target.value)}
+              placeholder="http://127.0.0.1:9222"
+              disabled={busy}
+            />
+          </label>
+        )}
+
+        <div className="local-p1-chrome-controls">
+          <div className="local-p1-chrome-btn-row">
+            {!isRecording ? (
+              <button
+                type="button"
+                className="primary-button local-p1-btn-inline"
+                onClick={startRecording}
+                disabled={busy || !browserOpen}
+              >
+                <Play size={14} strokeWidth={2.2} />
+                2. Bắt đầu ghi thao tác
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="local-p1-btn-danger local-p1-btn-inline"
+                onClick={stopRecording}
+                disabled={busy || aiTourRunning}
+              >
+                <Square size={13} strokeWidth={2.2} />
+                Dừng & xuất video thô ({recordingSeconds.toFixed(0)}s)
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="secondary-button local-p1-btn-inline"
+              onClick={runAiTour}
+              disabled={busy || !browserOpen || aiTourRunning}
+            >
+              {aiTourRunning ? <i className="local-p1-spinner" aria-hidden="true" /> : <Sparkles size={14} strokeWidth={2} />}
+              {aiTourRunning ? "AI đang thao tác…" : "AI tự thao tác khám phá"}
+            </button>
+
+            <button
+              type="button"
+              className="secondary-button local-p1-btn-inline"
+              onClick={captureSnapshot}
+              disabled={busy || !browserOpen}
+            >
+              <Camera size={14} strokeWidth={2} />
+              Chụp mốc hiện tại
+            </button>
+          </div>
+
+          <div className="local-p1-grid">
+            <label className="local-p1-field wide">
+              <span>Trọng tâm AI Tour / Nhãn mốc ảnh <small>(tùy chọn — ví dụ: mở danh sách Model, System Instructions, panel tham số)</small></span>
+              <input
+                type="text"
+                value={aiTourFocus}
+                onChange={e => setAiTourFocus(e.target.value)}
+                placeholder="Để trống để AI tự khám phá các tab, sidebar, dropdown và panel chính"
+                disabled={busy}
+              />
+            </label>
+          </div>
+
+          <label className="local-p1-chrome-check">
+            <input
+              type="checkbox"
+              checked={aiTourAutoStop}
+              onChange={e => setAiTourAutoStop(e.target.checked)}
+              disabled={busy}
+            />
+            <span>Tự dừng &amp; xuất video ngay khi AI quay xong (~15–20s; bỏ chọn để tự thao tác nối tiếp)</span>
+          </label>
+
+          <label className="local-p1-chrome-check">
+            <input
+              type="checkbox"
+              checked={privacyBlur}
+              onChange={e => setPrivacyBlur(e.target.checked)}
+              disabled={busy}
+            />
+            <span>Tự làm mờ avatar, email, mật khẩu và API key (giữ rõ khung Prompt &amp; chức năng)</span>
+          </label>
+        </div>
+
+        {hasRawRecording && session.productId && (
+          <div className="local-p1-raw-preview">
+            <div className="local-p1-raw-preview-head">
+              <strong className="local-p1-btn-inline">
+                <Video size={15} strokeWidth={2} />
+                Video thô thao tác {rawRecordingDuration > 0 ? `(${rawRecordingDuration.toFixed(1)}s)` : ""}
+              </strong>
+              <a
+                className="secondary-button local-p1-btn-inline"
+                href={p1MediaUrl(`/api/p1/products/${session.productId}/login/recording?v=${rawRecordingVersion}`, accessToken)}
+                download={`raw-walkthrough-${session.productId}.mp4`}
+              >
+                <Download size={14} strokeWidth={2} />
+                Tải video thô (.mp4)
+              </a>
+            </div>
+            <video
+              key={rawRecordingVersion}
+              controls
+              playsInline
+              preload="metadata"
+              src={p1MediaUrl(`/api/p1/products/${session.productId}/login/recording?v=${rawRecordingVersion}`, accessToken)}
+            />
+          </div>
+        )}
+      </div>
+
       <ol className="local-p1-checklist">
-        <li>Bấm <strong>Mở cửa sổ đăng nhập</strong> và đăng nhập trực tiếp vào website.</li>
-        <li>Hoàn tất OTP hoặc xác minh nếu trang yêu cầu.</li>
-        <li>Quay lại đây và bấm <strong>Tôi đã đăng nhập xong</strong> để tiếp tục.</li>
+        <li>Bấm <strong>Mở Chrome thật</strong> và đăng nhập trực tiếp trên trang web (ví dụ Google AI Studio, chỉ cần đăng nhập 1 lần).</li>
+        <li>Bấm <strong>AI tự thao tác khám phá</strong> (AI sẽ phân tích ảnh chụp &amp; chọn điểm click <em>trước khi</em> quay ~15–20s) hoặc bấm <strong>Bắt đầu ghi thao tác</strong> để tự bấm bằng tay / kết hợp cả hai.</li>
+        <li>Xem trước hoặc tải <strong>video thô .mp4</strong> ngay bên dưới, rồi bấm <strong>Hoàn tất &amp; đưa vào cào dữ liệu →</strong>.</li>
       </ol>
       <div className="local-p1-actions">
-        <button type="button" className="secondary-button" onClick={openLogin} disabled={busy}>Mở cửa sổ đăng nhập</button>
-        <button type="button" className="primary-button" onClick={finishLogin} disabled={busy}>Tôi đã đăng nhập xong →</button>
+        <button type="button" className="primary-button" onClick={finishLogin} disabled={busy}>
+          Hoàn tất & đưa vào cào dữ liệu →
+        </button>
       </div>
     </section>}
 

@@ -43,6 +43,8 @@ class CrawlRequest(Strict):
 
 class LoginOpen(Strict):
     login_url: str = Field(min_length=1, max_length=2048)
+    cdp_url: str | None = Field(default=None, max_length=300)
+    use_chrome_profile: bool = True
 
 
 class DiscoveryPreflightOut(BaseModel):
@@ -53,12 +55,64 @@ class DiscoveryPreflightOut(BaseModel):
 
 class LoginStatusOut(BaseModel):
     status: Literal["none", "browser_open", "closed", "timeout"]
+    mode: str | None = None
+    current_url: str | None = None
+    recording: bool = False
+    recording_seconds: float = 0.0
+    has_recording: bool = False
+    recording_duration_s: float = 0.0
+    ai_tour_running: bool = False
+    ai_steps_completed: int = 0
+    captured_screenshots: int = 0
+    last_message: str | None = None
 
 
 class LoginFinishOut(BaseModel):
     authenticated: bool
     auth_session_id: UUID | None = None
     final_url: str | None = None
+    has_recording: bool = False
+    captured_screenshots: int = 0
+
+
+class LoginRecordStartRequest(Strict):
+    privacy_blur: bool = True
+
+
+class LoginRecordStopOut(BaseModel):
+    recording: bool = False
+    has_recording: bool = True
+    duration_s: float = 0.0
+    frame_count: int = 0
+    captured_screenshots: int = 0
+
+
+class LoginAiTourRequest(Strict):
+    focus: str | None = Field(default=None, max_length=500)
+    max_steps: int = Field(default=8, ge=1, le=12)
+    auto_stop: bool = True
+    privacy_blur: bool = True
+
+
+class LoginAiTourOut(BaseModel):
+    summary: str = ""
+    planner_mode: str = ""
+    steps_executed: int = 0
+    captured_screenshots: int = 0
+    has_recording: bool = False
+    recording: bool = False
+    duration_s: float = 0.0
+
+
+class LoginSnapshotRequest(Strict):
+    label: str | None = Field(default=None, max_length=120)
+    privacy_blur: bool = True
+
+
+class LoginSnapshotOut(BaseModel):
+    captured_screenshots: int = 0
+    label: str = ""
+    filename: str = ""
 
 
 class VideoRequest(Strict):

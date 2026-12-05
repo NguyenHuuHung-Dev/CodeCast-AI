@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urljoin, urlparse
 
+from worker.auth.tour import SMART_PRIVACY_CSS
 from worker.m1.config import CrawlOptions, CrawlSettings
 from worker.m1.crawl.fetcher import Crawl4AIFetcher, FetchResult
 from worker.m1.crawl.firecrawl import (
@@ -164,10 +165,7 @@ class HomepageCaptureStep:
         "button:has-text('Chấp nhận')",
         "button[aria-label='Close']",
     )
-    _PRIVACY_CSS = (
-        "input, textarea, [data-private], [class*='avatar'], [class*='email']"
-        "{filter:blur(10px)!important}"
-    )
+    _PRIVACY_CSS = SMART_PRIVACY_CSS
     _CURSOR_JS = """() => {
       if (document.querySelector('#__p1_agent_cursor')) return;
       const cursor = document.createElement('div');
@@ -268,7 +266,21 @@ class HomepageCaptureStep:
         recordings: list[tuple[str, Path, dict[str, str]]] = []
         seen: set[str] = set()
         captured_dir = storage_state.parent / "captured-media" if storage_state else None
+        meta_data: dict[str, Any] = {}
+        meta_shots: dict[str, dict[str, Any]] = {}
         if captured_dir is not None and captured_dir.is_dir():
+            meta_file = captured_dir / "metadata.json"
+            if meta_file.is_file():
+                try:
+                    loaded_meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                    if isinstance(loaded_meta, dict):
+                        meta_data = loaded_meta
+                        for shot_entry in loaded_meta.get("screenshots") or []:
+                            if isinstance(shot_entry, dict) and shot_entry.get("filename"):
+                                meta_shots[str(shot_entry["filename"])] = shot_entry
+                except Exception:
+                    meta_data = {}
+
             for source in sorted(captured_dir.glob("*.png")):
                 target = media / f"homepage-{source.stem}.png"
                 shutil.copy2(source, target)
@@ -281,7 +293,13 @@ class HomepageCaptureStep:
                     continue
                 seen.add(digest)
                 hint = source.stem.replace("owner-", "")
-                sec_type, sec_label = classify_section(url=url, position_hint=hint)
+                shot_meta = meta_shots.get(source.name) or {}
+                shot_url = str(shot_meta.get("page_url") or url)
+                sec_type, sec_label = classify_section(url=shot_url, position_hint=hint)
+                if shot_meta.get("section_type"):
+                    sec_type = str(shot_meta["section_type"])
+                if shot_meta.get("label"):
+                    sec_label = str(shot_meta["label"])
                 captured.append(
                     (
                         source.stem,
@@ -289,11 +307,35 @@ class HomepageCaptureStep:
                         {
                             "section_type": sec_type,
                             "label": sec_label,
-                            "page_url": url,
+                            "page_url": shot_url,
                             "visible_text": "",
                         },
                     )
                 )
+
+            for raw_name in ("raw-walkthrough.mp4", "raw-walkthrough.webm"):
+                src_video = captured_dir / raw_name
+                if src_video.is_file() and src_video.stat().st_size > 10_000:
+                    target_video = media / f"browser-agent-guided{src_video.suffix.lower()}"
+                    shutil.copy2(src_video, target_video)
+                    recordings.append(
+                        (
+                            "guided",
+                            target_video,
+                            {
+                                "section_type": "hero",
+                                "label": "Video thô thao tác thực tế (Chrome)",
+                                "page_url": str(meta_data.get("final_url") or url),
+                                "visible_text": "",
+                            },
+                        )
+                    )
+                    break
+
+            if storage_state is not None and (
+                recordings or (captured and bool(meta_data.get("skip_headless_recapture")))
+            ):
+                return self._assets(captured, recordings)
 
         pricing_page_url: str | None = None
         pricing_section_y: int | None = None
