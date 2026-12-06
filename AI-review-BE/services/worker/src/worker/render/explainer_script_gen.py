@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from worker.language_utils import normalize_language, script_language_prompt_rule
 from worker.m1.llm import make_llm
 from worker.render.design import normalize_hex
 from worker.render.text_budget import enforce_text_budget
@@ -1501,7 +1502,7 @@ async def generate_explainer_host_script(
 ) -> dict[str, Any]:
     """Gọi LLM sinh kịch bản Explainer Host + cấu hình nhân vật 2D biến hóa độc nhất."""
     fmt = format_length if format_length in EXPLAINER_FORMAT_BLUEPRINTS else "standard"
-    lang = "en" if str(language or "vi").strip().lower() == "en" else "vi"
+    lang = normalize_language(language, default="vi")
     ratio = "16:9" if str(aspect_ratio or "9:16").strip() == "16:9" else "9:16"
     blueprint = pick_explainer_scene_blueprint(
         format_length=fmt,
@@ -1538,11 +1539,12 @@ async def generate_explainer_host_script(
         blueprint=blueprint,
     )
 
-    lang_instruction = (
-        "Viết toàn bộ bằng Tiếng Việt tự nhiên, gần gũi như reviewer công nghệ."
-        if lang == "vi"
-        else "Write entirely in crisp, natural conversational English."
-    )
+    if lang == "vi":
+        lang_instruction = "Viết toàn bộ bằng Tiếng Việt tự nhiên, gần gũi như reviewer công nghệ."
+    elif lang == "en":
+        lang_instruction = "Write entirely in crisp, natural conversational English."
+    else:
+        lang_instruction = script_language_prompt_rule(lang)
     scene_guide = "\n".join(
         f"  {i + 1}. scene_id='eh{i + 1:02d}_{st}', scene_type='{st}', "
         f"pose='{DEFAULT_POSE_BY_SCENE[st]}'"

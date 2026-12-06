@@ -49,10 +49,13 @@ def build_repair_prompt(
     feedback: list[dict[str, Any]],
     narration_range: tuple[int, int] | None = None,
     asset_catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    language: str = "vi",
 ) -> str:
     """Render đủ biến, không để lại placeholder. Dữ liệu được đóng gói JSON (chuỗi đã escape)."""
     values = {
-        "original_generation_prompt": build_system_prompt(inp, narration_range, asset_catalog),
+        "original_generation_prompt": build_system_prompt(
+            inp, narration_range, asset_catalog, language=language
+        ),
         "output_schema_json": _dump(load_contract(SCRIPT_SCHEMA)),
         "candidate_script_json": _dump(candidate),
         "feedback_json": _dump(feedback),

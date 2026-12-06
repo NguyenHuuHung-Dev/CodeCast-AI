@@ -1083,8 +1083,13 @@ async def generate_script(
         asset_catalog = build_asset_catalog(body.permitted_assets, crawl_assets)
     try:
         qa = [f.model_dump(exclude_none=True) for f in body.qa_feedback]
-        if isinstance(generator, GeminiScriptGenerator) and asset_catalog:
-            script = await generator(m2_input, qa or None, asset_catalog=asset_catalog)
+        if isinstance(generator, GeminiScriptGenerator):
+            script = await generator(
+                m2_input,
+                qa or None,
+                asset_catalog=asset_catalog or None,
+                language=body.language,
+            )
         else:
             script = await generator(m2_input, qa or None)
     except ScriptGenerationError as e:
@@ -1105,6 +1110,7 @@ async def generate_script(
             # Lưu phần input không suy ra được từ PKB để runner video kiểm lại kịch bản.
             "p_report": {
                 **script.report,
+                "output_language": body.language,
                 "input": input_context(body.permitted_assets, body.content_context),
             },
             "p_cost_breakdown": script.cost_breakdown,
@@ -1185,12 +1191,22 @@ async def design_suggest(
             if resolved is not None:
                 asset_paths.append(resolved)
 
+    from worker.language_utils import resolve_video_language
+
+    script_content = script_row.get("content")
+    script_report = script_row.get("report")
+    target_lang = body.language or resolve_video_language(
+        {},
+        script_content if isinstance(script_content, dict) else None,
+        script_report if isinstance(script_report, dict) else None,
+    )
     result = await suggest_template_design(
         product=product,
         pkb=pkb_row,
-        script=script_row.get("content") or {},
+        script=script_content or {},
         template=body.template,
         asset_paths=asset_paths,
+        language=target_lang,
     )
 
     from worker.render.layouts import plan_scene_layouts
@@ -1372,6 +1388,7 @@ async def create_modular_script(
         pkb=pkb_data,
         story_angle=body.story_angle,
         format_length=body.format_length,
+        language=body.language,
         variation_seed=body.variation_seed,
         previous_summary=body.previous_summary,
         detected_brand_color=brand_color,
@@ -1455,6 +1472,7 @@ async def create_kinetic_script(
         pkb=pkb_data,
         story_angle=body.story_angle,
         format_length=body.format_length,
+        language=body.language,
         variation_seed=body.variation_seed,
         previous_summary=body.previous_summary,
         detected_brand_color=brand_color,
@@ -1709,6 +1727,7 @@ async def create_composer_script(
         product=product,
         format_length=body.format_length,
         aspect_ratio=body.aspect_ratio,
+        language=body.language,
         variation_seed=body.variation_seed,
         detected_brand_color=brand_color,
         has_video_clip=has_video_clip,

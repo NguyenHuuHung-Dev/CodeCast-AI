@@ -13,9 +13,16 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFilter, ImageStat
 
+from worker.language_utils import resolve_video_language
 from worker.render.asset_paths import resolve_page_asset_path
 from worker.render.brand_ribbon import render_brand_ribbon
-from worker.render.canvas import _domain_label, _hex_rgb, build_offset_shadow_layers
+from worker.render.canvas import (
+    _domain_label,
+    _hex_rgb,
+    build_offset_shadow_layers,
+    reset_render_font_language,
+    set_render_font_language,
+)
 from worker.render.design import contrast_text_for, normalize_hex, relative_luminance
 from worker.render.explainer_host import render_explainer_host
 from worker.render.kinetic_promo import render_kinetic_promo
@@ -1355,6 +1362,20 @@ def _apply_template_media_rhythm(
 
 
 def render_video(
+    script: dict[str, Any],
+    options: dict[str, Any],
+    output_dir: Path,
+    settings: Settings,
+    tts: Synthesizer,
+) -> RenderResult:
+    lang_token = set_render_font_language(resolve_video_language(options, script))
+    try:
+        return _render_video_impl(script, options, output_dir, settings, tts)
+    finally:
+        reset_render_font_language(lang_token)
+
+
+def _render_video_impl(
     script: dict[str, Any],
     options: dict[str, Any],
     output_dir: Path,

@@ -90,6 +90,96 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-06 (lần 9) — Sửa lỗi M2 schema `output_language` + đồng bộ ngôn ngữ cho `design-suggest` & font chữ Hán/Hindi cho Pillow canvas
+- **Nguyên nhân phát hiện khi đọc log & kiểm tra job render thật (`222a2756`, ngôn ngữ `zh`):**
+  1. `worker/m2/generate.py` gắn `script["output_language"] = norm_lang` trực tiếp vào dict `script` trước khi chạy `schema_errors(SCRIPT_SCHEMA, script)` (`additionalProperties: false`).
+  2. `design-suggest` (`worker/render/design.py`) vẫn prompt cứng tiếng Việt nên dù lời đọc & phụ đề là tiếng Trung (`zh`), tiêu đề thẻ/badge/highlights trên màn hình vẫn sinh ra tiếng Việt (`Một kênh cho đội và AI`).
+  3. `worker/render/canvas.py` chỉ nạp font Latin (`segoeui`/`arial`/`tahoma`) nên khi vẽ tiêu đề tiếng Trung (`zh`) hoặc Hindi (`hi`) lên PNG sẽ thiếu glyph, và `_wrap_text()` chỉ tách theo khoảng trắng.
+- **Cách sửa:**
+  - Gỡ `output_language` khỏi `script` (`content`) trong [generate.py](AI-review-BE/services/worker/src/worker/m2/generate.py) (khóa `estimate = max(0.5, ...)`); ghi vào `stages["final"]["output_language"]` và `script_revisions.report["output_language"]` ([generator.py](AI-review-BE/services/worker/src/worker/api/generator.py), [routes.py](AI-review-BE/services/worker/src/worker/api/routes.py)) và đọc lại qua `resolve_video_language()` ([language_utils.py](AI-review-BE/services/worker/src/worker/language_utils.py), [video.py](AI-review-BE/services/worker/src/worker/runner/video.py)).
+  - Thêm `language` vào `DesignSuggestRequest` ([schemas.py](AI-review-BE/services/worker/src/worker/api/schemas.py)), tự suy từ `script_row["report"]` trong [routes.py](AI-review-BE/services/worker/src/worker/api/routes.py), truyền từ FE [flow.tsx](AI-review-FE/src/features/p1-local/flow.tsx) và cập nhật prompt đa ngôn ngữ trong [design.py](AI-review-BE/services/worker/src/worker/render/design.py).
+  - Cập nhật [canvas.py](AI-review-BE/services/worker/src/worker/render/canvas.py) + [ffmpeg.py](AI-review-BE/services/worker/src/worker/render/ffmpeg.py): tự nạp font Microsoft YaHei (`msyhbd.ttc`/`msyh.ttc`) cho `zh` và Nirmala UI (`Nirmala.ttc`) cho `hi`, bổ sung xuống dòng theo ký tự CJK trong `_wrap_text()` và đa ngôn ngữ hóa các nhãn fallback (`ĐIỂM NỔI BẬT`, `Khám phá`, `GÓI BẮT ĐẦU`, `NÂNG CẤP PRO`, `SỐ LIỆU THẬT`).
+- **Kết quả kiểm tra:** BE `ruff format --check .`, `ruff check .`, `pyright` (0 lỗi), `pytest` (**186 passed, 0 failed**); FE `tsc --noEmit` (0 lỗi). **Lưu ý:** Cần khởi động lại cửa sổ **Job Runner (`worker.runner`)** để nạp code render mới vì Job Runner không chạy `--reload`.
+
+### 2026-12-06 (lần 8) — Đồng bộ chuyển đổi 5 ngôn ngữ cho toàn bộ `#main-content` (cả Automation lẫn 6 bước Thủ công)
+- **Tóm tắt:**
+  - **Mở rộng từ điển 5 ngôn ngữ (`AI-review-FE/src/features/studio/i18n.ts`):** Bổ sung đầy đủ bản dịch tiếng Trung (`zh`), tiếng Ấn (`hi`) và tiếng Tây Ban Nha (`es`) song song `vi`/`en` cho toàn bộ chuỗi UI của không gian Automation, 6 bước Thủ công (`Sản phẩm` → `Thu thập` → `Thông tin` → `Kịch bản` → `Giao diện` → `Tải video`), thẻ chọn mẫu và toàn bộ preset (`transitionPresets`, `captionStylePresets`, `sfxPresets`, `bgmPresets`, `sceneLayoutOptions`).
+  - **Nội địa hóa `#main-content` trong [flow.tsx](AI-review-FE/src/features/p1-local/flow.tsx):**
+    - **Chế độ Automation:** Dịch nhãn trạng thái theo pha (`AUTO_PHASE_META`), nút `Tải`/`Chỉnh`/`Dừng`/`Tiếp tục`/`Thử lại`/`Thủ công`, banner tạm dừng/lỗi, định dạng số token theo locale (`number(...)`) và các chip thông số.
+    - **Chế độ Thủ công 6 bước:** Dịch nút `Tải lại trạng thái`, thanh bước 1–6, banner lỗi, toàn bộ Bước 1 (Cấu hình thu thập & Research 2 lần), Bước 2 (Mở Chrome thật/ghi thao tác & màn chờ cào dữ liệu), Bước 3 (Kiểm tra PKB & Research bổ sung), Bước 4 (Duyệt & sửa kịch bản), Bước 5 (Chọn mẫu giao diện, bảng màu, toàn bộ dropdown cấu hình cho cả template chuẩn lẫn các template chuyên biệt, khung xem trước, chỉnh chi tiết từng cảnh, màn chờ dựng MP4) và Bước 6 (Hoàn tất/QA/tải MP4).
+- **File chỉnh sửa:** `AI-review-FE/src/features/studio/i18n.ts`, `AI-review-FE/src/features/p1-local/flow.tsx`, `AI-review-FE/tests/feedback.test.mjs`, `memory.md`.
+- **Kết quả kiểm tra:** `tsc.cmd --noEmit` (0 errors), `eslint` trên `i18n.ts` & `flow.tsx` (0 errors), `corepack pnpm test` (**48 passed, 0 failed**).
+
+### 2026-12-06 (lần 7) — Hiện luôn dropdown Ngôn ngữ kịch bản trên thanh chat, gắn theo ngôn ngữ Settings (+ English) & đồng bộ đầu ra kịch bản/video TTS 5 ngôn ngữ
+- **Tóm tắt:**
+  - **FE thanh chat Trang chủ & Automation (`src/features/studio/i18n.ts`, `creator.tsx`, `src/features/p1-local/flow.tsx`, `stomp-config.ts`, `swiss-config.ts`):**
+    - Hiển thị cố định mục chọn **Ngôn ngữ** trên thanh chat (cả `CreatorStudio` lẫn `LocalP1Flow`) cho **toàn bộ 13 template** (bỏ giới hạn ẩn theo `supportsLanguage`).
+    - Danh sách tùy chọn tự động gắn theo ngôn ngữ đang chọn ở Settings (`getScriptLanguageOptions(uiLanguage)`): luôn có sẵn **English (`en`)** mặc định cộng thêm ngôn ngữ đang chọn ở Settings (`vi` → `[Tiếng Việt, English]`, `zh` → `[中文, English]`, `hi` → `[हिन्दी, English]`, `es` → `[Español, English]`, `en` → `[English]`). Khi đổi ngôn ngữ ở Settings, lựa chọn tự đồng bộ qua `resolveEffectiveScriptLanguage` (không cần `setState` trong `useEffect`).
+    - Truyền `language` thống nhất từ thanh chat sang tất cả endpoint sinh kịch bản (M2 `/scripts/generate` kèm `scriptLanguagePromptDirective` thay thế đoạn nhắc cứng tiếng Việt, cùng 9 endpoint `*-script` chuyên biệt) và truyền vào `options.language` khi tạo video job để đầu ra video khớp đúng ngôn ngữ đã chọn.
+  - **BE đa ngôn ngữ cho kịch bản & TTS video (`AI-review-BE/services/worker`):**
+    - Tạo module dùng chung `worker/language_utils.py` (`ScriptLanguage = Literal["vi", "en", "zh", "hi", "es"]`, ánh xạ giọng Edge TTS `vi-VN-HoaiMyNeural` / `en-US-JennyNeural` / `zh-CN-XiaoxiaoNeural` / `hi-IN-SwaraNeural` / `es-ES-ElviraNeural`, `gtts_lang_for_language` (`zh` → `zh-CN`), `elevenlabs_language_code`, `script_language_prompt_rule`, và `resolve_video_language`).
+    - Mở rộng M2 (`m2/prompt.py`, `m2/repair.py`, `m2/generate.py`, `api/generator.py`) hỗ trợ đủ 5 ngôn ngữ mà **không phá vỡ** frozen contract schema P1-AC-03 (`"language": "vi"` giữ nguyên cho validator, lưu `"output_language": norm_lang` hậu kiểm và bỏ kiểm tra âm tiết tiếng Việt khi `norm_lang != "vi"`).
+    - Mở rộng schemas (`api/schemas.py`), routes (`api/routes.py`) và cả **9 script generator chuyên biệt** (`modular`, `kinetic`, `composer`, `stomp`, `swiss`, `explainer`, `brand_ribbon`, `light_grunge`, `music_mv`) sang đủ 5 ngôn ngữ.
+    - Cập nhật `runner/video.py` (`VideoJobRunner`) và `render/tts.py` (`GoogleTranslateTts`, `alignment_to_words`, `_norm_tokens`) tự suy ra ngôn ngữ video từ `options.language` / specialized script / `script.output_language` để truyền đúng `elevenlabs_language_code` (`vi`/`en`/`zh`/`hi`/`es`), tách từ & căn nhịp timestamp ElevenLabs chuẩn cho cả chữ Hán (CJK không khoảng trắng) và Devanagari (Hindi), đồng thời chọn đúng giọng `EdgeTts` và mã `gTTS`.
+- **File tạo/sửa:**
+  - Tạo mới: `AI-review-BE/services/worker/src/worker/language_utils.py`, `AI-review-BE/services/worker/tests/test_language_utils.py`.
+  - Chỉnh sửa BE: `m2/prompt.py`, `m2/repair.py`, `m2/generate.py`, `api/generator.py`, `api/schemas.py`, `api/routes.py`, `runner/video.py`, `render/tts.py`, `render/modular_script_gen.py`, `render/kinetic_script_gen.py`, `render/composer_script_gen.py`, `render/stomp_script_gen.py`, `render/swiss_script_gen.py`, `render/explainer_script_gen.py`, `render/brand_ribbon_script_gen.py`, `render/light_grunge_script_gen.py`, `render/music_mv_script_gen.py`.
+  - Chỉnh sửa FE: `AI-review-FE/src/features/studio/i18n.ts`, `AI-review-FE/src/features/studio/creator.tsx`, `AI-review-FE/src/features/p1-local/stomp-config.ts`, `AI-review-FE/src/features/p1-local/swiss-config.ts`, `AI-review-FE/src/features/p1-local/flow.tsx`, `AI-review-FE/tests/feedback.test.mjs`, `memory.md`.
+- **Kết quả kiểm tra:**
+  - BE: `ruff format --check .` (pass), `ruff check .` (pass), `pyright` (0 errors, 0 warnings), `pytest tests/test_language_utils.py tests/m2/ tests/api/test_routes.py tests/produce/test_tts.py` (**passed 100%**).
+  - FE: `tsc --noEmit` (0 errors), `eslint` trên các file sửa (0 errors), `corepack pnpm test` (**47 passed, 0 failed**).
+
+### 2026-12-06 (lần 6) — Chuyển nút Feedback lên góc trên phải `#main-content`, đưa chỉnh Ngôn ngữ/Sáng-Tối xuống dưới Avatar & áp dụng đủ 5 ngôn ngữ cho cả thanh chat
+- **Tóm tắt:**
+  - **Mở rộng 5 ngôn ngữ giao diện & áp dụng đầy đủ cho thanh chat (`src/features/studio/i18n.ts`, `preferences.tsx`, `landing-chrome.tsx`, `creator.tsx`, `src/features/p1-local/flow.tsx`):** Bổ sung **Tiếng Trung (`zh` · 中文)**, **Tiếng Ấn (`hi` · हिन्दी)** và **Tiếng Tây Ban Nha (`es` · Español)** bên cạnh `vi` và `en`; dịch toàn bộ nhãn, placeholder, danh sách giọng đọc, chế độ âm thanh, tùy chọn thời lượng và nút hành động trên cả thanh chat Trang chủ lẫn thanh chat Automation.
+  - **Đưa chỉnh Ngôn ngữ & Sáng/Tối xuống menu ngay dưới Avatar (`src/features/workspace/header.tsx`, `src/app/studio.css`):** Bỏ nút `VI · Sáng` rời trên topbar; nhấn vào Avatar mở popover gọn ngay bên dưới gồm thông tin gói/token, 5 nút chọn ngôn ngữ, nút Sáng/Tối, kiểu xem video và Đăng xuất.
+  - **Đặt nút `Feedback` ở góc trên bên phải bên trong `#main-content` (`src/features/workspace/shell.tsx`, `src/features/feedback/feedback.css`, `src/app/studio.css`):** Bổ sung `position: relative` cho `.studio-main` và neo `.main-feedback-fab` tại `top: 14px; right: 20px` ngay phía trên bên phải vùng `#main-content`.
+- **File tạo/sửa:**
+  - Tạo mới: `AI-review-FE/src/features/studio/i18n.ts`.
+  - Chỉnh sửa: `AI-review-FE/src/features/studio/preferences.tsx`, `AI-review-FE/src/features/studio/creator.tsx`, `AI-review-FE/src/features/p1-local/flow.tsx`, `AI-review-FE/src/features/marketing/landing-chrome.tsx`, `AI-review-FE/src/features/workspace/header.tsx`, `AI-review-FE/src/features/workspace/shell.tsx`, `AI-review-FE/src/app/studio.css`, `AI-review-FE/src/features/feedback/feedback.css`, `AI-review-FE/tests/feedback.test.mjs`, `memory.md`.
+- **Kết quả kiểm tra:** `tsc.cmd --noEmit` (0 errors), `eslint.cmd` trên các file sửa (0 errors, 0 warnings), `corepack pnpm test` (**46 passed, 0 failed**).
+
+### 2026-12-06 (lần 5) — Tính năng Feedback của người dùng & Hộp thư Phản hồi trong trang Admin (`/admin/feedback`)
+- **Tóm tắt:** Xây dựng trọn luồng gửi và quản lý phản hồi hệ thống giữa người dùng và Admin:
+  - **API & lưu trữ (`AI-review-FE/src/app/api/feedback/route.ts`, `src/features/feedback/model.ts`, `client.ts`):** Tạo endpoint `GET`/`POST`/`PATCH`/`DELETE /api/feedback` xác thực qua Supabase JWT (kiểm tra `role === "admin"` cho thao tác đọc/cập nhật/xóa), lưu bền vững tại `AI-review-FE/.data/feedbacks.json` (đã thêm vào `.gitignore`) kèm cơ chế fallback `localStorage` (`reviewlab.feedback.v1`) cho chế độ demo/offline.
+  - **Nút `Feedback` & hộp thoại gửi phản hồi (`src/features/feedback/feedback-modal.tsx`, `src/features/workspace/header.tsx`):** Thêm nút **Feedback** trên thanh topbar Creator; nhấn vào mở modal cho chọn loại phản hồi (*Báo lỗi*, *Đề xuất tính năng*, *Giao diện / UX*, *Góp ý khác*), đánh giá 1–5 sao tùy chọn và nhập nội dung góp ý (tự kèm tên, email, gói đăng ký và đường dẫn trang đang mở).
+  - **Trang quản lý phản hồi của Admin (`src/app/admin/feedback/page.tsx`, `src/features/feedback/admin-feedback.tsx`):** Thêm mục **Phản hồi** kèm badge số lượng chưa đọc vào sidebar Admin; hỗ trợ thống kê (*Tổng*, *Mới*, *Đã đọc*, *Đã xử lý*), tìm kiếm, lọc theo loại/trạng thái, ghi chú nội bộ Admin, đánh dấu đã đọc/đã xử lý và xóa phản hồi.
+- **File tạo/sửa:**
+  - Tạo mới: `AI-review-FE/src/features/feedback/model.ts`, `AI-review-FE/src/features/feedback/client.ts`, `AI-review-FE/src/features/feedback/feedback.css`, `AI-review-FE/src/features/feedback/feedback-modal.tsx`, `AI-review-FE/src/features/feedback/admin-feedback.tsx`, `AI-review-FE/src/app/api/feedback/route.ts`, `AI-review-FE/src/app/admin/feedback/page.tsx`, `AI-review-FE/tests/feedback.test.mjs`.
+  - Chỉnh sửa: `AI-review-FE/src/features/workspace/header.tsx`, `.gitignore`, `memory.md`.
+- **Kết quả kiểm tra:** `next typegen` (pass), `tsc.cmd --noEmit` (0 errors), `eslint.cmd` trên toàn bộ file tạo/sửa (0 errors, 0 warnings), `corepack pnpm test` (**45 passed, 0 failed**).
+
+### 2026-12-06 (lần 4) — Hiển thị tên gói ngắn gọn dưới Avatar & đưa logo `reviewlab.` về Landing Page
+- **Tóm tắt:** Cập nhật `AI-review-FE/src/features/workspace/header.tsx` và `AI-review-FE/src/app/studio.css`: hiển thị ngắn gọn tên gói hiện tại (`plan.name`, ví dụ `Pro` / `Creator` / `Free`, hoặc `Admin` ở trang quản trị) ngay dưới tên người dùng bên cạnh avatar, và đổi link logo `reviewlab.` ở sidebar sang `/` (Landing Page).
+- **File chỉnh sửa:** `AI-review-FE/src/features/workspace/header.tsx`, `AI-review-FE/src/app/studio.css`, `memory.md`.
+- **Kết quả kiểm tra:** `tsc.cmd --noEmit` (0 errors), `eslint.cmd src/features/workspace/header.tsx` (pass), `corepack pnpm test` (43 passed, 0 failed).
+
+### 2026-12-06 (lần 3) — Tinh gọn bảng chọn Template: hiện lưới thẻ bo tròn ngay phía trên thanh chat & bỏ chấm màu
+- **Tóm tắt:** Chỉnh lại theo góp ý giao diện tối giản:
+  - **Bỏ chấm màu** trên nút `Template` ở thanh composer (`TemplatePickerTrigger` chỉ còn tên mẫu + mũi tên `⌄` xoay khi mở, đồng bộ với các dropdown cạnh bên).
+  - **Đổi từ modal/form riêng sang khay lưới tối giản `TemplatePickerTray` hiện trực tiếp ngay phía trên thanh chat** (`.chat-dock` ở `creator.tsx` & Automation `flow.tsx`, và mở inline ngay tại Bước 5 Studio `flow.tsx`).
+  - **Thiết kế thẻ gọn sạch:** Lưới 4 cột (3/2 cột trên màn nhỏ), thẻ bo tròn `18px` hiển thị ảnh poster + lớp gradient đáy + duy nhất tên mẫu; **di chuột vào thẻ** tự phát đoạn video cắt ngắn 6.5s ngay trong thẻ (có nút bật/tắt tiếng nhỏ ở góc trên phải), **nhấn vào thẻ** để chọn và tự đóng, hỗ trợ bấm `Esc` hoặc click ra ngoài để đóng.
+- **File chỉnh sửa:** `AI-review-FE/src/features/studio/template-picker-modal.tsx`, `AI-review-FE/src/features/studio/template-picker-modal.css`, `AI-review-FE/src/features/studio/creator.tsx`, `AI-review-FE/src/features/p1-local/flow.tsx`, `memory.md`.
+- **Kết quả kiểm tra:** `tsc.cmd --noEmit` (0 errors), `corepack pnpm test` (**43 passed, 0 failed**), `eslint.cmd` trên các file mới/sửa (pass, 0 lỗi).
+
+### 2026-12-06 (lần 2) — Thiết kế lại giao diện chọn Template: Bảng chọn kèm video xem trước 5–8 giây cho đủ 13 mẫu
+- **Tóm tắt:** Thay thế dropdown `<select>` và danh sách thẻ chỉ có chữ bằng bảng chọn trực quan (`TemplatePickerModal`) có xem trước đoạn cắt ngắn **6.5 giây** (kèm poster `.jpg`) cho toàn bộ **13 template** của CodeCast AI:
+  - **Tài nguyên xem trước (`AI-review-FE/public/media/template-previews/`):** Tạo đủ 13 cặp `<id>.mp4` (6.5s, H.264 `+faststart`, có audio fade in/out, tổng dung lượng 3.48 MB) + `<id>.jpg` (tự chọn khung hình giàu nội dung nhất): 10 mẫu cắt trực tiếp từ video đã render trong `data/videos/`, 3 mẫu còn lại (`offset-shadow-lite`, `social-media`, `kinetic-promo`) render trực tiếp bằng `worker.render.ffmpeg.render_video`.
+  - **Component bảng chọn & xem trước (`template-previews.ts`, `template-picker-modal.tsx`, `template-picker-modal.css`):** Dùng `<dialog>` chuẩn (`showModal()`, `closedby="any"` + fallback click ngoài cho Safari, `overscroll-behavior: contain`, top-layer `@starting-style` + `allow-discrete`, tôn trọng `prefers-reduced-motion`), bố cục 2 cột: bên trái lọc theo 4 nhóm (*Tất cả*, *Nhịp nhanh & Motion*, *Demo & Thao tác UI*, *Thẻ & Mạng xã hội*) + lưới thẻ poster có nhãn tỷ lệ/thời lượng/bảng màu; bên phải khung **Spotlight Preview** phát vòng lặp clip 6.5s kèm nút Phát/Tạm dừng, Bật/Tắt tiếng, thanh tiến trình và thông số chi tiết.
+  - **Tích hợp đủ 3 điểm chọn template:** Nút mở bảng chọn (`TemplatePickerTrigger`) trên thanh composer Trang chủ (`creator.tsx`) và Automation (`flow.tsx`), cùng thẻ tóm tắt có thumbnail xem trước (`TemplateSummaryCard`) thay thế tường chữ 13 nút ở Bước 5 Studio thủ công (`flow.tsx`).
+- **File tạo/sửa:**
+  - Tạo mới: `AI-review-FE/src/features/studio/template-previews.ts`, `AI-review-FE/src/features/studio/template-picker-modal.tsx`, `AI-review-FE/src/features/studio/template-picker-modal.css`, và 26 file preview (`13 .mp4 + 13 .jpg`) trong `AI-review-FE/public/media/template-previews/`.
+  - Chỉnh sửa: `AI-review-FE/src/features/studio/creator.tsx`, `AI-review-FE/src/features/p1-local/flow.tsx`, `AI-review-FE/tests/studio.test.mjs`, `memory.md`.
+- **Kết quả kiểm tra:** `next typegen` (pass), `tsc.cmd --noEmit` (0 errors), `eslint.cmd` trên các file mới/sửa (`template-previews.ts`, `template-picker-modal.tsx`, `creator.tsx`, `studio.test.mjs`: 0 errors, 0 warnings), `corepack pnpm test` (**43 passed, 0 failed**, gồm test kiểm tra đủ 13 file `.mp4` + `.jpg` và độ dài 5–8s).
+
+### 2026-12-06 — Tạo tài liệu hướng dẫn giao việc nâng cấp template video (`HUONG-DAN-SUA-TEMPLATE-VIDEO.md`)
+- **Tóm tắt:** Rà soát bản nháp `c:\Users\admin\Downloads\cách sửa video.txt` và biên soạn lại thành tài liệu hướng dẫn chuẩn hóa cho thành viên nhóm CodeCast AI thực hiện nâng cấp các template video (ghép clip thao tác quay màn hình từ khâu cào dữ liệu/AI UI Tour theo hai phong cách Cắt lát và Walkthrough, tham chiếu mẫu chuẩn `stomp-typo`, kèm 4 bước làm việc với AI, prompt mẫu, 7 tiêu chí duyệt preview, quy tắc kỹ thuật bắt buộc và checklist nghiệm thu).
+- **File tạo/sửa:**
+  - Tạo mới: `docs/HUONG-DAN-SUA-TEMPLATE-VIDEO.md`
+  - Chỉnh sửa: `memory.md`
+- **Kết quả kiểm tra:** Đối chiếu đúng tên file, module và quy ước hiện có trong `worker/render/`, `worker/auth/slicer.py`, `worker/runner/steps.py`, `worker/runner/video.py` và `AI-review-FE/src/features/p1-local/`.
+- **Việc còn mở:** Thành viên nhóm áp dụng hướng dẫn để nâng cấp lần lượt các template còn lại (`kinetic-promo`, `modular-saas`, `brand-ribbon`, `light-grunge`, `explainer-host`, `modular-composer`, `swiss-lab`, `music-mv`).
+
 ### 2026-12-05 (lần 9) — Vá lỗi `Popen.communicate()` trên Python 3.12.16 (Ubuntu CI)
 - **Tóm tắt:** Khi kiểm tra log GitHub Actions Ubuntu (Python 3.12.16), việc gọi `proc.stdin.close()` rồi gọi tiếp `proc.communicate()` phát sinh `ValueError: flush of closed file` trong `slicer.py`. Đã đổi sang đọc `proc.stderr.read()` + đóng `proc.stderr` + `proc.wait()` (đồng bộ với `scene_renderer.py`) tại cả `worker/auth/slicer.py` và `tests/test_stomp_product_demo.py`.
 - **File chỉnh sửa:** `AI-review-BE/services/worker/src/worker/auth/slicer.py`, `AI-review-BE/services/worker/tests/test_stomp_product_demo.py`, `memory.md`.

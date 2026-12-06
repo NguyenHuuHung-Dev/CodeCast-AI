@@ -34,6 +34,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from worker.language_utils import normalize_language
 from worker.m1.llm import LLM, CostBreakdown, CostItem, LLMError, LLMErrorCode, make_llm
 from worker.m2.assets_match import align_scene_assets
 from worker.m2.kind import allowlist_errors, allowlist_revision, prepare_kinds
@@ -207,12 +208,14 @@ async def generate_script(
     qa_feedback: list[dict[str, Any]] | None = None,
     repair: bool = True,
     asset_catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    language: str = "vi",
 ) -> ScriptResult:
     """`inp` theo `p1-ac-03-input.v1`. BE cần `await`.
 
     Tối đa 2 lời gọi: sinh + (nếu còn feedback) một lượt sửa. `qa_feedback` là lỗi QA do người/QA
     cung cấp (`{"source": "qa", "message": ..., "scene_id"?...}`), không do worker tự sinh.
     """
+    norm_lang = normalize_language(language)
     settings = settings or M2Settings.from_env()
     narration_range = (settings.narration_min_syllables, settings.narration_max_syllables)
     prompt_range = narration_range if narration_range != SYLLABLE_RANGE else None
@@ -225,7 +228,7 @@ async def generate_script(
     try:
         res = await llm.generate_json(
             step=STEP,
-            system=build_system_prompt(inp, prompt_range, asset_catalog),
+            system=build_system_prompt(inp, prompt_range, asset_catalog, language=norm_lang),
             prompt=build_user_prompt(inp),
             response_schema=gemini_response_schema(),
         )
@@ -240,7 +243,11 @@ async def generate_script(
     stages["initial"] = {"raw": first.raw, "prepared": first.prepared, **first.stage()}
     final = first
     warnings = list(first.warnings)
-    feedback = _feedback(first, qa, narration_range)
+    feedback = (
+        _feedback(first, qa, narration_range)
+        if norm_lang == "vi"
+        else validator_feedback(first.schema_errors, first.content_errors) + list(qa)
+    )
     stages["feedback"] = feedback
 
     if feedback and repair:
@@ -248,7 +255,7 @@ async def generate_script(
             fixed = await llm.generate_json(
                 step=REPAIR_STEP,
                 system=build_repair_prompt(
-                    inp, first.prepared, feedback, prompt_range, asset_catalog
+                    inp, first.prepared, feedback, prompt_range, asset_catalog, language=norm_lang
                 ),
                 prompt=build_repair_user_prompt(),
                 response_schema=gemini_response_schema(),
@@ -292,7 +299,7 @@ async def generate_script(
             script = aligned
             warnings += align_warnings
     syllables = narration_syllables(script)
-    estimate = round(syllables / settings.syllables_per_s, 1)
+    estimate = max(0.5, round(syllables / settings.syllables_per_s, 1))
     script["estimated_duration_s"] = estimate
     warnings.append(
         f"estimated_duration_s_is_estimate:{syllables} âm tiết / {settings.syllables_per_s} "
@@ -310,7 +317,10 @@ async def generate_script(
             LLMErrorCode.INVALID_OUTPUT, "estimated_duration_s ngoài schema", items,
             errors=final_errors, warnings=warnings, raw=final.raw, stages=stages,
         )  # fmt: skip
-    stages["final"] = {"from": "repair" if final is not first else "initial"}
+    stages["final"] = {
+        "from": "repair" if final is not first else "initial",
+        "output_language": norm_lang,
+    }
     return ScriptResult(
         status="completed",
         data=script,

@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from worker.language_utils import normalize_language, script_language_prompt_rule
 from worker.m1.llm import make_llm
 from worker.render.design import normalize_hex
 from worker.render.text_budget import enforce_text_budget
@@ -1244,7 +1245,7 @@ async def generate_light_grunge_script(
 ) -> dict[str, Any]:
     """Gọi LLM sinh kịch bản `light-grunge` + phối 4 lớp biến thể thị giác chống lặp."""
     fmt = format_length if format_length in LIGHT_GRUNGE_BLUEPRINTS else "standard"
-    lang = "en" if str(language or "vi").strip().lower() == "en" else "vi"
+    lang = normalize_language(language, default="vi")
     ratio = "16:9" if str(aspect_ratio or "9:16").strip() == "16:9" else "9:16"
     mode = (
         "music-sfx"
@@ -1297,11 +1298,14 @@ async def generate_light_grunge_script(
         blueprint=blueprint,
     )
 
-    lang_instruction = (
-        "Viết bằng Tiếng Việt sắc nét theo phong cách tạp chí/editorial hiện đại."
-        if lang == "vi"
-        else "Write in sharp, editorial magazine-style English."
-    )
+    if lang == "vi":
+        lang_instruction = (
+            "Viết bằng Tiếng Việt sắc nét theo phong cách tạp chí/editorial hiện đại."
+        )
+    elif lang == "en":
+        lang_instruction = "Write in sharp, editorial magazine-style English."
+    else:
+        lang_instruction = script_language_prompt_rule(lang)
     narration_rule = (
         "- `narration`: 1 câu gọn giàu nhịp điệu (8-18 từ) cho 1 giọng đọc TTS liền mạch."
         if mode == "voiceover"

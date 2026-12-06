@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from worker.language_utils import normalize_language, script_language_prompt_rule
 from worker.m1.llm import make_llm
 from worker.render.design import normalize_hex
 from worker.render.text_budget import enforce_text_budget
@@ -1185,7 +1186,7 @@ async def generate_brand_ribbon_script(
 ) -> dict[str, Any]:
     """Gọi LLM sinh kịch bản Brand Ribbon Anthem + phối 4 lớp biến thể thị giác tự động."""
     fmt = format_length if format_length in BRAND_RIBBON_BLUEPRINTS else "standard"
-    lang = "en" if str(language or "vi").strip().lower() == "en" else "vi"
+    lang = normalize_language(language, default="vi")
     ratio = "9:16" if str(aspect_ratio or "16:9").strip() == "9:16" else "16:9"
     seed = max(1, int(variation_seed))
 
@@ -1232,11 +1233,16 @@ async def generate_brand_ribbon_script(
         blueprint=blueprint,
     )
 
-    lang_instruction = (
-        "Viết bằng Tiếng Việt tinh tế, giàu nhịp điệu như phim thương hiệu hiện đại."
-        if lang == "vi"
-        else "Write in crisp, rhythmic brand-film English inspired by modern design anthems."
-    )
+    if lang == "vi":
+        lang_instruction = (
+            "Viết bằng Tiếng Việt tinh tế, giàu nhịp điệu như phim thương hiệu hiện đại."
+        )
+    elif lang == "en":
+        lang_instruction = (
+            "Write in crisp, rhythmic brand-film English inspired by modern design anthems."
+        )
+    else:
+        lang_instruction = script_language_prompt_rule(lang)
     scene_guide = "\n".join(
         f"  {i + 1}. scene_id='br{i + 1:02d}_{st}', scene_type='{st}'"
         for i, st in enumerate(blueprint)

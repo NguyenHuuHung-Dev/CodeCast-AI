@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from worker.auth.playbooks import TourPlaybookId
+from worker.language_utils import ScriptLanguage
 
 IdempotencyKey = Field(min_length=1, max_length=200)
 
@@ -231,6 +232,7 @@ class ScriptGenerate(Strict):
     # Góp ý QA cho lượt sinh này (kèm `parent_revision` khi sửa từ revision trước). Có góp ý thì
     # M2 dùng đúng một lượt sửa theo các góp ý đó.
     qa_feedback: list[QaFeedback] = Field(default=[], max_length=20)
+    language: ScriptLanguage = "vi"
 
 
 class RevisionCreated(BaseModel):
@@ -249,12 +251,14 @@ class ReviewOut(BaseModel):
 class DesignSuggestRequest(Strict):
     template: str = Field(default="offset-shadow", min_length=1, max_length=60)
     crawl_job_id: UUID | None = None
+    language: ScriptLanguage | None = None
 
 
 class ModularScriptRequest(Strict):
     pkb_version: int = Field(ge=1)
     story_angle: Literal["launch", "pain-solution", "feature-deepdive", "proof-pricing"] = "launch"
     format_length: Literal["short", "standard", "full"] = "standard"
+    language: ScriptLanguage = "vi"
     variation_seed: int = Field(default=1, ge=1, le=999)
     previous_summary: str | None = Field(default=None, max_length=600)
     exclude_fingerprints: list[str] = Field(default_factory=list, max_length=40)
@@ -267,6 +271,7 @@ class KineticScriptRequest(Strict):
         "brand-impact"
     )
     format_length: Literal["fast", "standard", "full"] = "standard"
+    language: ScriptLanguage = "vi"
     variation_seed: int = Field(default=1, ge=1, le=999)
     previous_summary: str | None = Field(default=None, max_length=600)
     exclude_fingerprints: list[str] = Field(default_factory=list, max_length=40)
@@ -279,7 +284,7 @@ class StompScriptRequest(Strict):
         "launch-punch"
     )
     format_length: Literal["teaser", "ads", "showcase"] = "ads"
-    language: Literal["en", "vi"] = "en"
+    language: ScriptLanguage = "en"
     variation_seed: int = Field(default=1, ge=1, le=999)
     previous_summary: str | None = Field(default=None, max_length=600)
     exclude_fingerprints: list[str] = Field(default_factory=list, max_length=40)
@@ -292,7 +297,7 @@ class SwissScriptRequest(Strict):
         "product-showreel", "tech-deepdive", "problem-system", "launch-metrics"
     ] = "product-showreel"
     format_length: Literal["fast", "standard", "full"] = "standard"
-    language: Literal["en", "vi"] = "en"
+    language: ScriptLanguage = "en"
     variation_seed: int = Field(default=1, ge=1, le=999)
     previous_summary: str | None = Field(default=None, max_length=600)
     exclude_fingerprints: list[str] = Field(default_factory=list, max_length=40)
@@ -303,6 +308,7 @@ class ComposerScriptRequest(Strict):
     pkb_version: int = Field(ge=1)
     format_length: Literal["short", "standard", "full"] = "standard"
     aspect_ratio: Literal["9:16", "16:9"] = "9:16"
+    language: ScriptLanguage = "vi"
     variation_seed: int = Field(default=1, ge=1, le=999)
     previous_summary: str | None = Field(default=None, max_length=600)
     crawl_job_id: UUID | None = None
@@ -315,7 +321,7 @@ class MusicMvScriptRequest(Strict):
     ] = "street-pop-rap"
     custom_music_prompt: str | None = Field(default=None, max_length=200)
     format_length: Literal["short", "full"] = "short"
-    language: Literal["bilingual", "en", "vi"] = "bilingual"
+    language: Literal["bilingual", "en", "vi", "zh", "hi", "es"] = "bilingual"
     variation_seed: int = Field(default=1, ge=1, le=999)
     previous_summary: str | None = Field(default=None, max_length=600)
     crawl_job_id: UUID | None = None
@@ -325,7 +331,7 @@ class ExplainerHostScriptRequest(Strict):
     pkb_version: int = Field(ge=1)
     format_length: Literal["short", "standard", "full"] = "standard"
     aspect_ratio: Literal["9:16", "16:9"] = "9:16"
-    language: Literal["vi", "en"] = "vi"
+    language: ScriptLanguage = "vi"
     host_gender: Literal["auto", "female", "male", "neutral"] = "auto"
     variation_seed: int = Field(default=1, ge=1, le=999)
     previous_summary: str | None = Field(default=None, max_length=600)
@@ -336,7 +342,7 @@ class BrandRibbonScriptRequest(Strict):
     pkb_version: int = Field(ge=1)
     format_length: Literal["short", "standard", "full"] = "standard"
     aspect_ratio: Literal["16:9", "9:16"] = "16:9"
-    language: Literal["vi", "en"] = "vi"
+    language: ScriptLanguage = "vi"
     palette_preset: Literal[
         "auto",
         "doordash-plum",
@@ -355,7 +361,7 @@ class LightGrungeScriptRequest(Strict):
     pkb_version: int = Field(ge=1)
     format_length: Literal["short", "standard", "full"] = "standard"
     aspect_ratio: Literal["9:16", "16:9"] = "9:16"
-    language: Literal["vi", "en"] = "vi"
+    language: ScriptLanguage = "vi"
     audio_mode: Literal["voiceover", "music-sfx"] = "voiceover"
     palette_preset: Literal[
         "auto",

@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from functools import cache
 from typing import Any
 
+from worker.language_utils import normalize_language, script_language_prompt_rule
 from worker.m2.assets_match import format_asset_catalog_prompt
 from worker.m2.validate import CONTRACT_DIR
 
@@ -55,6 +56,7 @@ def build_system_prompt(
     inp: dict[str, Any],
     narration_range: tuple[int, int] | None = None,
     asset_catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    language: str = "vi",
 ) -> str:
     values = {
         "product_id": str(inp["product_id"]),
@@ -90,6 +92,9 @@ def build_system_prompt(
         )
     if asset_catalog:
         rendered += format_asset_catalog_prompt(asset_catalog)
+    norm_lang = normalize_language(language)
+    if norm_lang != "vi":
+        rendered += "\n\n" + script_language_prompt_rule(norm_lang, for_m2_schema=True)
     return rendered
 
 

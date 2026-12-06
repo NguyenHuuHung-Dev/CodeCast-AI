@@ -8,6 +8,11 @@ from typing import Any
 
 from worker.api.db import Database, Row
 from worker.api.storage import RENDERED_VIDEOS_BUCKET, Storage
+from worker.language_utils import (
+    edge_tts_voice_for_language,
+    elevenlabs_language_code,
+    resolve_video_language,
+)
 from worker.render.ffmpeg import RenderError, render_video
 from worker.render.tts import TtsError, make_tts
 from worker.settings import Settings
@@ -304,27 +309,40 @@ class VideoJobRunner:
                     hydrated[str(asset_id)] = str(raw_path)
                 options["asset_paths"] = hydrated
             output = Path(self.settings.video_output_dir) / job_id
-            tts_settings = self.settings
+            script_content = script_rows[0]["content"]
+            script_report = script_rows[0].get("report")
+            target_lang = resolve_video_language(
+                options,
+                script_content if isinstance(script_content, dict) else None,
+                script_report if isinstance(script_report, dict) else None,
+            )
+            options.setdefault("language", target_lang)
+            tts_updates: dict[str, Any] = {
+                "elevenlabs_language_code": elevenlabs_language_code(target_lang),
+            }
             requested_voice = str(options.get("tts_voice") or "").strip()
+            effective_provider = self.settings.tts_provider
             if requested_voice and requested_voice != "auto":
                 if requested_voice.startswith("el:"):
                     voice_id = requested_voice[3:].strip()
                     if voice_id and self.settings.elevenlabs_api_key.get_secret_value():
-                        tts_settings = self.settings.model_copy(
-                            update={
-                                "tts_provider": "elevenlabs",
-                                "elevenlabs_voice_id": voice_id,
-                            }
-                        )
+                        effective_provider = "elevenlabs"
+                        tts_updates["tts_provider"] = "elevenlabs"
+                        tts_updates["elevenlabs_voice_id"] = voice_id
                 elif requested_voice.startswith("vi-VN-"):
-                    tts_settings = self.settings.model_copy(
-                        update={
-                            "tts_provider": "edge",
-                            "tts_voice": requested_voice,
-                        }
+                    effective_provider = "edge"
+                    tts_updates["tts_provider"] = "edge"
+                    tts_updates["tts_voice"] = (
+                        requested_voice
+                        if target_lang == "vi"
+                        else edge_tts_voice_for_language(target_lang)
                     )
+            if effective_provider == "edge" and "tts_voice" not in tts_updates:
+                if target_lang != "vi" and self.settings.tts_voice.startswith("vi-VN-"):
+                    tts_updates["tts_voice"] = edge_tts_voice_for_language(target_lang)
+            tts_settings = self.settings.model_copy(update=tts_updates)
             result = render_video(
-                script_rows[0]["content"], options, output, self.settings, make_tts(tts_settings)
+                script_content, options, output, self.settings, make_tts(tts_settings)
             )
             manifest: dict[str, Any] = {
                 **result.manifest,

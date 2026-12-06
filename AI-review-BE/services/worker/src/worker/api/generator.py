@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from worker.language_utils import normalize_language
 from worker.m1.llm import LLMErrorCode, make_llm
 from worker.m2.generate import M2ErrorCode, generate_script
 
@@ -61,19 +62,24 @@ class GeminiScriptGenerator:
         qa_feedback: list[dict[str, Any]] | None = None,
         *,
         asset_catalog: Mapping[str, Mapping[str, Any]] | None = None,
+        language: str = "vi",
     ) -> GeneratedScript:
         try:
             llm = make_llm()
         except ValueError as e:  # cấu hình LLM sai: không retry
             raise ScriptGenerationError(f"cấu hình LLM không hợp lệ: {e}") from e
-        kwargs: dict[str, Any] = {"qa_feedback": qa_feedback}
+        kwargs: dict[str, Any] = {"qa_feedback": qa_feedback, "language": language}
         if asset_catalog:
             kwargs["asset_catalog"] = asset_catalog
         res = await generate_script(m2_input, llm, **kwargs)
         if res.status == "completed" and res.data is not None:
             return GeneratedScript(
                 content=res.data,
-                report={"warnings": res.warnings, "stages": res.stages},
+                report={
+                    "warnings": res.warnings,
+                    "stages": res.stages,
+                    "output_language": normalize_language(language),
+                },
                 cost_breakdown=res.cost_breakdown,
             )
         code = res.error_code or "unknown"
