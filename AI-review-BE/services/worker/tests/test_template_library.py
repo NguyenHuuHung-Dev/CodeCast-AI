@@ -21,6 +21,7 @@ from worker.render.template_library import (
     LIBRARY_TEMPLATE_IDS,
     SceneSpec,
     TemplateLibraryError,
+    _pick_highlight,
     apply_template,
     build_captions,
     build_props,
@@ -410,3 +411,10 @@ def test_unknown_template_is_a_clear_error(tmp_path: Path, pages: Path) -> None:
             _settings(tmp_path, pages),
             _FakeTts(),
         )
+
+
+def test_highlight_number_does_not_split_vietnamese_words() -> None:
+    assert _pick_highlight("Tạo video review từ 1 đường link trong 60 giây") == "1"
+    assert _pick_highlight("Giảm 50% chỉ còn 99đ hôm nay") == "50%"
+    assert _pick_highlight("Giá chỉ 99 đ một tháng") == "99 đ"
+    assert _pick_highlight("Nhanh gấp 10x quy trình cũ") == "10x"

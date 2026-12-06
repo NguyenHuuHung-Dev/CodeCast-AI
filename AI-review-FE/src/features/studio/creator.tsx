@@ -224,7 +224,7 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
       <TemplatePickerTray
         open={templatePickerOpen}
         value={template.id}
-        options={(localP1Start ? videoTemplates.slice(0, 13) : videoTemplates).map(item => ({
+        options={(localP1Start ? videoTemplates.slice(0, 18) : videoTemplates).map(item => ({
           id: item.id,
           name: t(item.vi, item.en),
         }))}

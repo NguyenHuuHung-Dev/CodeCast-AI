@@ -80,7 +80,7 @@ TEMPLATE_BGM_PRESET: dict[str, str] = {
 BRAND_ICON = "sparkles"
 CHECK_ICON = "check"
 
-_NUMBER = re.compile(r"[$€£]?\d[\d.,]*\s?(?:%|k|K|M|x|X|đ|₫|\$|USD|VND)?")
+_NUMBER = re.compile(r"[$€£]?\d[\d.,]*(?:\s?(?:%|₫|\$|(?:k|K|M|x|X|đ|USD|VND)(?!\w)))?")
 _STOP = {
     "và", "của", "cho", "với", "một", "những", "các", "được", "trong", "khi", "là", "có",
     "the", "and", "for", "with", "that", "your", "from", "this", "you", "are",

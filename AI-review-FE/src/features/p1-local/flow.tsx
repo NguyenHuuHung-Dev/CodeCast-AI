@@ -4014,7 +4014,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     });
   }
 
-  const selectedTemplateName = TEMPLATE_CATALOG.find(item => item.id === template)?.name ?? template;
+  const selectedTemplateMeta = videoTemplates.find(item => item.id === template);
+  const selectedTemplateName = selectedTemplateMeta
+    ? t(selectedTemplateMeta.vi, selectedTemplateMeta.en)
+    : (TEMPLATE_CATALOG.find(item => item.id === template)?.name ?? template);
   const selectedVoiceObj = videoVoices.find(item => item.id === voice);
   const selectedVoiceName = selectedVoiceObj ? t(selectedVoiceObj.vi, selectedVoiceObj.en) : t("Tự động", "Auto");
   const phaseMeta = AUTO_PHASE_META[autoPhase];
@@ -4322,10 +4325,13 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         <TemplatePickerTray
           open={templatePickerOpen}
           value={template}
-          options={TEMPLATE_CATALOG.map(item => ({
-            id: item.id,
-            name: item.name,
-          }))}
+          options={TEMPLATE_CATALOG.map(item => {
+            const meta = videoTemplates.find(v => v.id === item.id);
+            return {
+              id: item.id,
+              name: meta ? t(meta.vi, meta.en) : item.name,
+            };
+          })}
           onSelect={nextId => handleAutoTemplateChange(nextId)}
           onClose={() => setTemplatePickerOpen(false)}
         />
@@ -5325,12 +5331,13 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             {(() => {
               const currentTpl = TEMPLATE_CATALOG.find(item => item.id === template) ?? TEMPLATE_CATALOG[0];
               const localizedTpl = videoTemplates.find(item => item.id === currentTpl.id);
+              const tplName = localizedTpl ? t(localizedTpl.vi, localizedTpl.en) : currentTpl.name;
               const tplDesc = localizedTpl ? t(localizedTpl.descriptionVi, localizedTpl.descriptionEn) : currentTpl.use;
               return (
                 <>
                   <TemplateSummaryCard
                     templateId={currentTpl.id}
-                    templateName={currentTpl.name}
+                    templateName={tplName}
                     description={tplDesc}
                     open={templatePickerOpen}
                     onOpenPicker={() => setTemplatePickerOpen(prev => !prev)}
@@ -5339,10 +5346,13 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                     open={templatePickerOpen}
                     value={template}
                     variant="inline"
-                    options={TEMPLATE_CATALOG.map(item => ({
-                      id: item.id,
-                      name: item.name,
-                    }))}
+                    options={TEMPLATE_CATALOG.map(item => {
+                      const meta = videoTemplates.find(v => v.id === item.id);
+                      return {
+                        id: item.id,
+                        name: meta ? t(meta.vi, meta.en) : item.name,
+                      };
+                    })}
                     onSelect={nextId => changeTemplate(nextId)}
                     onClose={() => setTemplatePickerOpen(false)}
                   />

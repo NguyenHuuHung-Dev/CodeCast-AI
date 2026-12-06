@@ -83,12 +83,30 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 - **Template mới `modular-composer`:** Kho **14 scene dùng chung** (`assets/modular_shell.html` + `scene_registry.py` + `composer_script_gen.py` + `modular_composer.py`), xoay vòng không hoàn lại 2 tầng, Dynamic Brand Theme (`--accent-color`), khóa thời lượng theo `WordTiming` TTS liền mạch (hoặc lưới 120 BPM), bù `xfade_pad_s` tự động chống lệch A/V khi bật chuyển cảnh `xfade`, trộn BGM tự động nén nền (`sidechaincompress`) khi có giọng đọc, và hỗ trợ `scene_overrides` tái sử dụng cache. Endpoint: `POST /products/{product_id}/composer-script`.
 - **Template mới `explainer-host` & `brand-ribbon` (02/12/2026):** Cả hai hỗ trợ đầy đủ `16:9` & `9:16`, 1 giọng đọc TTS liền mạch (`synthesize_continuous`), tự biến hóa 4 lớp thị giác (màu sắc, họa tiết nền, khung thẻ, bố cục/hướng quét) + xoay vòng kho phân cảnh (`13` micro-scene cho `explainer-host`, `12` cảnh kinetic cho `brand-ribbon`) dựa trên lịch sử DB + local, kèm `qa` manifest chuẩn cho Job Runner. Endpoints: `POST /products/{product_id}/explainer-host-script` & `POST /products/{product_id}/brand-ribbon-script`.
 - **Template mới `light-grunge` (03/12/2026):** Phong cách tạp chí giấy grunge chuyển động stop-motion nhẹ, chữ Serif đậm nét, vệt cọ sơn thương hiệu (`feDisplacementMap`), khung `[ ]` quét cọ lộ ảnh UI, thanh highlight đổi màu chữ, lưới ảnh cắt mảnh ghép khớp, ngoặc `{ }` xếp tầng, tường chữ lặp, thẻ Polaroid dán băng keo & màn kết trái tim vẽ tay; hỗ trợ cả `9:16` & `16:9`, cả 2 chế độ âm thanh (`voiceover` 1 giọng đọc TTS liền mạch + BGM auto-duck lẫn `music-sfx` nhịp nhanh không lời đọc), 4 lớp biến thể tự xoay chống lặp (6 bảng màu gồm cả dark `ink-noir`, 4 chất liệu giấy, 3 nét cọ/khung, 3 bố cục) + kho 12 phân cảnh xoay vòng. Endpoint: `POST /products/{product_id}/light-grunge-script`.
+- **Thư viện 5 Template Preset (`dem-nguoc`, `ban-tin`, `neon`, `pixel`, `chia-doi`, merge 06/12/2026):** Chạy qua engine dùng chung `worker/render/template_library.py` + `assets/template_library/` (15 layout HTML, 5 preset CSS, 23 icon Lucide SVG, font OFL Be Vietnam Pro / Anton / VT323) trên lõi `scene_renderer.py`, dùng kịch bản M2 chuẩn (tự hưởng đa ngôn ngữ M2 + TTS), hỗ trợ cả `16:9` & `9:16`, tách khung JPEG 30fps cho clip thao tác thật, và đã có đủ 18 cặp clip/poster preview 6.5s trên khay chọn template ở cả Trang chủ (`creator.tsx`) lẫn Studio (`flow.tsx`).
 - **Chống cắt chữ & lỗi PTS:** Đã thêm `assets/stage_utils.js` (`StageUtils.fitText` + `freezeCssAnimations`) vào toàn bộ stage HTML, `text_budget.py` khóa số từ/ký tự ở cả JSON Schema & prompt cho các script generator, và vá `setpts=...*(PTS-STARTPTS)` trong `ffmpeg.py`.
 - **CI Monorepo:** Đã gom CI thống nhất lên [`.github/workflows/ci.yml`](.github/workflows/ci.yml) ở root (tự phát hiện thay đổi cho `worker` và `web`, chạy `ruff` + `pyright` + `pytest` và `eslint` + `tsc` + `pnpm test`).
 
 ---
 
 ## 2. Nhật ký công việc đã làm (Session Log)
+
+### 2026-12-06 (lần 10) — Merge nhánh `feat/template-library-presets` vào `main` & đồng bộ đầy đủ 18 template (preview 6.5s, i18n, sửa lỗi regex highlight)
+- **Tóm tắt:**
+  - **Merge nhánh `origin/feat/template-library-presets` vào `main` (`21416ff`):** Gộp 5 template preset (`dem-nguoc`, `ban-tin`, `neon`, `pixel`, `chia-doi`) + engine `template_library.py` + `CLAUDE.md` vào `main`, xử lý sạch xung đột lịch sử ở `memory.md`.
+  - **Render 5 cặp video/ảnh xem trước 6.5s (`AI-review-FE/public/media/template-previews/`):** Tạo đủ 5 cặp `.mp4` (6.5s, H.264 `+faststart`, 24fps, audio fade in/out) + poster `.jpg` cho `dem-nguoc`, `ban-tin`, `neon`, `pixel` (`720×406` ngang) và `chia-doi` (`406×720` dọc).
+  - **Đồng bộ Frontend (`creator.tsx`, `model.ts`, `template-previews.ts`, `flow.tsx`, `tests/studio.test.mjs`):**
+    - Mở giới hạn hiển thị ở thanh chat Trang chủ (`creator.tsx`) từ `videoTemplates.slice(0, 13)` lên `slice(0, 18)` để hiện đủ cả 5 mẫu mới.
+    - Dịch đầy đủ tên tiếng Anh (`en`) và mô tả tiếng Anh (`descriptionEn`) cho 5 mẫu mới trong `model.ts`, đồng bộ hiển thị tên đa ngôn ngữ trong `TemplatePickerTray`, `TemplateSummaryCard` và `selectedTemplateName` ở `flow.tsx`.
+    - Đăng ký đủ 5 mục vào `TEMPLATE_PREVIEW_CATALOG` (`template-previews.ts`) và cập nhật test kiểm tra 18 cặp preview trong `tests/studio.test.mjs`.
+  - **Vá lỗi tách từ tiếng Việt trong `_pick_highlight` (`worker/render/template_library.py`):** Chỉnh regex `_NUMBER` bổ sung `(?!\w)` sau đơn vị chữ (`k/K/M/x/X/đ/USD/VND`) để tránh `"1 đường"` bị tô highlight nhầm thành `"1 đ"` (`đ|ường`), kèm unit test mới `test_highlight_number_does_not_split_vietnamese_words`.
+- **File tạo/sửa:**
+  - Tạo mới: 10 file preview (`dem-nguoc`, `ban-tin`, `neon`, `pixel`, `chia-doi` × `.mp4`/`.jpg`) trong `AI-review-FE/public/media/template-previews/`.
+  - Chỉnh sửa: `AI-review-BE/services/worker/src/worker/render/template_library.py`, `AI-review-BE/services/worker/tests/test_template_library.py`, `AI-review-FE/src/features/studio/creator.tsx`, `AI-review-FE/src/features/studio/model.ts`, `AI-review-FE/src/features/studio/template-previews.ts`, `AI-review-FE/src/features/p1-local/flow.tsx`, `AI-review-FE/tests/studio.test.mjs`, `memory.md`.
+- **Kết quả kiểm tra:**
+  - Backend: `ruff format --check .` (218 files, pass), `ruff check .` (pass), `pyright` (0 errors, 0 warnings), `pytest tests/test_template_library.py` (**20 passed, 0 failed**).
+  - Frontend: `tsc.cmd --noEmit` (0 errors), `eslint.cmd` với `NODE_OPTIONS=--max-old-space-size=6144` trên toàn bộ file sửa (0 errors, 2 pre-existing warnings ở `flow.tsx`), `corepack pnpm test` (**48 passed, 0 failed**).
+- **Việc còn mở:** Chưa `git push origin main` (đang giữ sẵn 2 commit sạch trên `main` local chờ xác nhận đẩy lên GitHub).
 
 ### 2026-12-06 (lần 9) — Sửa lỗi M2 schema `output_language` + đồng bộ ngôn ngữ cho `design-suggest` & font chữ Hán/Hindi cho Pillow canvas
 - **Nguyên nhân phát hiện khi đọc log & kiểm tra job render thật (`222a2756`, ngôn ngữ `zh`):**

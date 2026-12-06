@@ -108,9 +108,9 @@ test('estimateP1VideoTokens scales linearly with output count and clamps invalid
   assert.equal(estimateP1VideoTokens({ template: 'explainer-host', duration: 36, resolution: '1080p', count: Number.NaN }), single);
 });
 
-test('all 13 template preview entries have 5-8s clips and existing MP4 + JPG files', () => {
+test('all 18 template preview entries have 5-8s clips and existing MP4 + JPG files', () => {
   const publicDir = path.resolve(import.meta.dirname, '..', 'public');
-  assert.equal(TEMPLATE_PREVIEW_CATALOG.length, 13);
+  assert.equal(TEMPLATE_PREVIEW_CATALOG.length, 18);
   for (const item of TEMPLATE_PREVIEW_CATALOG) {
     assert.ok(item.clipDurationSec >= 5 && item.clipDurationSec <= 8, `${item.id} duration must be 5-8s`);
     assert.equal(getTemplatePreview(item.id)?.id, item.id);
