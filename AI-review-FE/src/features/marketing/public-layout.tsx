@@ -33,7 +33,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", close);
   }, [menuOpen]);
 
-  return <div className={`${editorialFont.variable} public-design`}>
+  return <div className={`${editorialFont.variable} public-design${pathname === "/" ? " is-home" : ""}`}>
     <a className="public-skip" href="#main-content">{t("Đến nội dung chính", "Skip to content")}</a>
     <header className={`public-header${pathname === "/" ? " is-overlay" : ""}`}>
       <div className="public-container public-header-inner">
