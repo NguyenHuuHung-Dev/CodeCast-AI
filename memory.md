@@ -90,6 +90,10 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-06 — Public landing design foundation
+- Add editorial design foundations and phase documentation for the public landing.
+
+
 ### 2026-12-06 (lần 9) — Sửa lỗi M2 schema `output_language` + đồng bộ ngôn ngữ cho `design-suggest` & font chữ Hán/Hindi cho Pillow canvas
 - **Nguyên nhân phát hiện khi đọc log & kiểm tra job render thật (`222a2756`, ngôn ngữ `zh`):**
   1. `worker/m2/generate.py` gắn `script["output_language"] = norm_lang` trực tiếp vào dict `script` trước khi chạy `schema_errors(SCRIPT_SCHEMA, script)` (`additionalProperties: false`).

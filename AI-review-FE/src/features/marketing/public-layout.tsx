@@ -2,12 +2,22 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Fraunces } from "next/font/google";
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowUpRight, Menu, X } from "lucide-react";
 import { useAuth } from "@/features/auth/provider";
 import { usePreferences } from "@/features/studio/preferences";
 import { LandingAccountMenu, LandingFooter, LandingSettings, usePublicAccountSummary } from "./landing-chrome";
 import "./public.css";
+import "./design-foundation.css";
+
+const editorialFont = Fraunces({
+  variable: "--font-reviewlab-display",
+  subsets: ["latin", "vietnamese"],
+  weight: ["500", "600"],
+  display: "swap",
+  fallback: ["Georgia", "serif"],
+});
 
 export function PublicLayout({ children }: { children: ReactNode }) {
   const { t } = usePreferences();
@@ -23,7 +33,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", close);
   }, [menuOpen]);
 
-  return <>
+  return <div className={`${editorialFont.variable} public-design`}>
     <a className="public-skip" href="#main-content">{t("Đến nội dung chính", "Skip to content")}</a>
     <header className={`public-header${pathname === "/" ? " is-overlay" : ""}`}>
       <div className="public-container public-header-inner">
@@ -76,5 +86,5 @@ export function PublicLayout({ children }: { children: ReactNode }) {
     </header>
     {children}
     <LandingFooter />
-  </>;
+  </div>;
 }

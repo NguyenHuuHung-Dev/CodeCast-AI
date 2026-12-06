@@ -44,7 +44,7 @@ function CreativeShowcase() {
   const [playing, setPlaying] = useState(false);
 
   return (
-    <section className="creative-showcase" data-style={style} aria-labelledby="hero-title">
+    <section className="creative-showcase rl-night" data-style={style} aria-labelledby="hero-title">
       <div className="showcase-stage">
         <h1 id="hero-title" className="showcase-title">
           {t("Creative — Sáng tạo video cùng AI", "Creative — Create videos with AI")}

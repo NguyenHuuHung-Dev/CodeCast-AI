@@ -1,0 +1,144 @@
+/* Phase 1: public surfaces only. Studio/Admin retain their existing tokens. */
+.public-app {
+  --s-bg: #F6F2EA;
+  --s-shell: #F6F2EA;
+  --s-panel: #FFFDF9;
+  --s-fg: #14131A;
+  --s-muted: #6B6760;
+  --s-line: #E3DCCD;
+  --s-soft: #EFE9DD;
+  --s-hover: #EAE3D5;
+  --s-active: #E2DAC9;
+  --s-accent: #3B3FD8;
+  --s-positive: #287353;
+  --rl-on-accent: #FFFFFF;
+  --rl-accent-hover: #2A2DB0;
+  --rl-gold: #B8924A; /* Decoration only: not a foreground on ivory. */
+  --rl-gold-text: #8A6A2B;
+  --rl-night: #0C0D14;
+  --rl-night-2: #15172B;
+  --rl-night-fg: #F3EFE6;
+  --rl-night-muted: #A5A2B5;
+  --rl-night-line: rgb(255 255 255 / .10);
+  --rl-night-accent: #8F93FF;
+  --rl-night-gold: #D9B572;
+  --rl-ease: cubic-bezier(.22, 1, .36, 1);
+  --rl-shadow: 0 2px 3px rgb(20 19 26 / .025), 0 16px 40px rgb(20 19 26 / .045);
+}
+
+.dark .public-app {
+  --s-bg: #121318;
+  --s-shell: #121318;
+  --s-panel: #1A1B22;
+  --s-fg: #F0EDE6;
+  --s-muted: #9E9BA8;
+  --s-line: #2A2B35;
+  --s-soft: #21222B;
+  --s-hover: #23242E;
+  --s-active: #2A2C38;
+  --s-accent: #9C9FFF;
+  --s-positive: #88C7A7;
+  --rl-on-accent: #14131A;
+  --rl-accent-hover: #B4B6FF;
+  --rl-gold: #D9B572;
+  --rl-gold-text: #D9B572;
+  --rl-shadow: 0 2px 3px rgb(0 0 0 / .08), 0 16px 40px rgb(0 0 0 / .12);
+}
+
+.public-app .public-design {
+  position: relative;
+  isolation: isolate;
+  min-block-size: 100vh;
+}
+
+.public-app .public-design::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  content: "";
+  opacity: .035;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23000' filter='url(%23n)' opacity='.6' d='M0 0h180v180H0z'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+}
+
+.public-app .public-design :is(h1, h2) {
+  font-family: var(--font-reviewlab-display), Georgia, serif;
+  font-weight: 500;
+  font-optical-sizing: auto;
+  letter-spacing: -.02em;
+  text-wrap: balance;
+  overflow-wrap: break-word;
+}
+
+.public-app .rl-night {
+  --s-bg: var(--rl-night);
+  --s-panel: var(--rl-night-2);
+  --s-fg: var(--rl-night-fg);
+  --s-muted: var(--rl-night-muted);
+  --s-line: var(--rl-night-line);
+  --s-soft: #21243B;
+  --s-hover: #292C46;
+  --s-accent: var(--rl-night-accent);
+  --rl-on-accent: #0C0D14;
+  --rl-accent-hover: #B4B6FF;
+  background: var(--rl-night);
+  color: var(--rl-night-fg);
+}
+
+.public-app .primary-button {
+  border-color: var(--s-accent);
+  border-radius: 14px;
+  background: var(--s-accent);
+  color: var(--rl-on-accent);
+}
+
+.public-app .primary-button:hover {
+  border-color: var(--rl-accent-hover);
+  background: var(--rl-accent-hover);
+  color: var(--rl-on-accent);
+}
+
+.public-app .secondary-button {
+  border-color: var(--s-line);
+  border-radius: 14px;
+  background: var(--s-panel);
+  color: var(--s-fg);
+}
+
+.public-app .secondary-button:hover { background: var(--s-hover); }
+
+.public-app :is(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--s-accent);
+  outline-offset: 4px;
+}
+
+.public-app :is(.rl-step-minimal, .landing-price-card, .rl-cta-box, .credits-card) {
+  border-radius: 18px;
+  box-shadow: var(--rl-shadow);
+}
+
+.public-app :is(.showcase-choice, .showcase-preview-button, .showcase-start) { border-radius: 14px; }
+.public-app .showcase-start { border-color: var(--s-accent); background: var(--s-accent); color: var(--rl-on-accent); }
+.public-app .showcase-start:hover { background: var(--rl-accent-hover); color: var(--rl-on-accent); }
+.public-app .creative-showcase { border-block-end-color: var(--rl-gold); }
+.public-app .showcase-copy h2 { font-size: clamp(1.5rem, 2.6vw, 2rem); line-height: 1.45; }
+
+/* Reveal is progressive enhancement: SSR/no-JS and reduced-motion show content. */
+.public-app .rl-reveal { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .public-app .rl-reveal[data-reveal="pending"] { opacity: 0; transform: translateY(16px); }
+  .public-app .rl-reveal[data-reveal="visible"] {
+    transition: opacity 700ms var(--rl-ease), transform 700ms var(--rl-ease);
+    transition-delay: var(--rl-delay, 0ms);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .public-app *, .public-app *::before, .public-app *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  .public-app .rl-reveal { opacity: 1 !important; transform: none !important; }
+}
