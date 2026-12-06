@@ -40,6 +40,7 @@ dist/
 
 # Local runtime outputs
 AI-review-BE/services/worker/data/
+AI-review-FE/.data/
 supabase/snippets/
 
 # Local AI tool configs

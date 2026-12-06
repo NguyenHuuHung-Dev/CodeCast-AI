@@ -476,7 +476,7 @@
 .video-view-list .output-card-footer { grid-column:2; grid-row:2; align-items:flex-start; flex-direction:column; justify-content:center; padding:6px 16px 16px; }
 @media(min-width:641px) { .sidebar-collapsed .studio-sidebar { display:none; } .sidebar-collapsed .studio-topbar,.sidebar-collapsed .studio-main { margin-left:0; } }
 @media(max-width:1150px) { .header-tokens { display:none; } .studio-topbar { grid-template-columns:minmax(80px,.6fr) minmax(150px,1fr) auto; gap:16px; } }
-@media(max-width:760px) and (min-width:641px) { .header-user-name,.preference-shortcut { display:none; } .studio-topbar { grid-template-columns:minmax(60px,.5fr) minmax(130px,1fr) auto; } }
+@media(max-width:760px) and (min-width:641px) { .header-user-meta,.header-user-name,.preference-shortcut { display:none; } .studio-topbar { grid-template-columns:minmax(60px,.5fr) minmax(130px,1fr) auto; } }
 @media(max-width:640px) {
   .studio-topbar { grid-template-columns:minmax(0,1fr) auto; gap:14px; }
   .topbar-start { display:none; }
@@ -973,8 +973,8 @@
 .studio-app .account-menu-button {
   display:flex;
   align-items:center;
-  gap:8px;
-  padding:3px 9px 3px 4px;
+  gap:9px;
+  padding:4px 12px 4px 5px;
   border-radius:999px;
   transition:background-color .14s ease;
 }
@@ -982,19 +982,169 @@
   background:var(--s-hover);
 }
 .studio-app .avatar {
-  width:28px;
-  height:28px;
+  flex:none;
+  width:30px;
+  height:30px;
   background:var(--s-panel);
   border:1px solid var(--s-line);
   font-size:11px;
   font-weight:600;
 }
+.studio-app .header-user-meta {
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  justify-content:center;
+  gap:1px;
+  min-width:0;
+  text-align:left;
+}
 .studio-app .header-user-name {
   font-size:12.5px;
+  font-weight:550;
+  line-height:1.18;
+}
+.studio-app .header-user-plan {
+  max-width:140px;
+  font-size:10.5px;
   font-weight:500;
+  line-height:1.15;
+  color:var(--s-accent);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.studio-app .header-user-plan.is-paused {
+  color:var(--s-muted);
+}
+
+/* Dropdown menu directly below the avatar for quick language & light/dark theme */
+.account-menu-wrap {
+  position:relative;
+}
+.account-popover {
+  position:absolute;
+  top:calc(100% + 8px);
+  right:0;
+  z-index:45;
+  width:min(312px, calc(100vw - 24px));
+  padding:14px;
+  border:1px solid var(--s-line);
+  border-radius:14px;
+  background:var(--s-panel);
+  color:var(--s-fg);
+  box-shadow:0 18px 44px rgb(15 23 42 / .14), 0 4px 12px rgb(15 23 42 / .06);
+  display:flex;
+  flex-direction:column;
+  gap:13px;
+}
+.dark .account-popover {
+  box-shadow:0 20px 50px rgb(0 0 0 / .48);
+}
+.account-popover-head {
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:10px;
+  padding-bottom:11px;
+  border-bottom:1px solid var(--s-line);
+}
+.account-popover-identity {
+  display:grid;
+  gap:2px;
+  min-width:0;
+}
+.account-popover-identity strong {
+  font-size:13.5px;
+  font-weight:600;
+  line-height:1.25;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.account-popover-identity small {
+  font-size:11.5px;
+  color:var(--s-muted);
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.account-popover-metrics {
+  flex:none;
+  display:flex;
+  flex-direction:column;
+  align-items:flex-end;
+  gap:2px;
+  font-size:11px;
+  color:var(--s-muted);
+  font-variant-numeric:tabular-nums;
+}
+.account-popover-metrics b {
+  font-size:11px;
+  font-weight:600;
+  color:var(--s-accent);
+}
+.account-popover-section {
+  display:grid;
+  gap:7px;
+}
+.account-popover-label {
+  font-size:11.5px;
+  font-weight:550;
+  color:var(--s-muted);
+}
+.account-lang-grid {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+}
+.account-lang-btn {
+  padding:5px 10px;
+  border:1px solid var(--s-line);
+  border-radius:8px;
+  background:var(--s-bg);
+  color:var(--s-fg);
+  font-size:12px!important;
+  font-weight:500;
+  line-height:1.25;
+  transition:border-color .14s ease,background-color .14s ease,color .14s ease;
+}
+.account-lang-btn:hover {
+  border-color:color-mix(in oklab,var(--s-accent) 45%,var(--s-line));
+}
+.account-lang-btn.active {
+  border-color:var(--s-accent);
+  background:color-mix(in oklab,var(--s-accent) 12%,var(--s-panel));
+  color:var(--s-accent);
+  font-weight:600;
+}
+.account-popover-row {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+}
+.account-popover-seg button {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  padding:5px 10px;
+  font-size:11.5px!important;
+}
+.account-popover-footer {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding-top:10px;
+  border-top:1px solid var(--s-line);
+}
+.account-popover-signout {
+  margin-left:auto;
 }
 
 .studio-app:is(.creator-app,.admin-app) .studio-main {
+  position:relative;
   grid-area:main;
   margin-left:0;
   min-width:0;

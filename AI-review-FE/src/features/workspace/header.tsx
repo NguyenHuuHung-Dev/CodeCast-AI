@@ -2,12 +2,15 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Search, PanelLeftClose, PanelLeftOpen, LayoutGrid, List, ArrowUpRight, Trash2, Plus, Workflow } from "lucide-react";
+import { Search, PanelLeftClose, PanelLeftOpen, LayoutGrid, List, ArrowUpRight, Trash2, Plus, Workflow, Sun, Moon } from "lucide-react";
 import { usePreferences } from "@/features/studio/preferences";
+import { UI_LANGUAGES } from "@/features/studio/i18n";
 import { useStudio } from "@/features/studio/provider";
 import { emptyDraft, initialStudio } from "@/features/studio/model";
 import { projectHistory, requestDraft } from "@/features/studio/projects";
-import { Modal } from "@/features/studio/common";
+import { fetchAdminFeedbacks } from "@/features/feedback/client";
+import { FEEDBACK_CHANGED_EVENT } from "@/features/feedback/model";
+import "@/features/feedback/feedback.css";
 import { useAuth } from "@/features/auth/provider";
 import { useWorkspace } from "@/features/content-factory/workspace-provider";
 import { P1_INTAKE_KEY, P1_OPEN_EVENT, P1_PENDING_OPEN_KEY, P1_SESSIONS_EVENT, P1_SESSION_KEY, P1_SESSION_HISTORY_KEY, P1_TITLE_EVENT, p1DisplayTitle, readP1Sessions, type P1Session } from "@/features/p1-local/sessions";
@@ -42,12 +45,14 @@ export function Header() {
   const user = users.find(item => item.id === "demo") ?? users[0] ?? initialStudio.users[0];
   const plan = plans.find(item => item.id === user.planId);
   const [settings, setSettings] = useState(false);
+  const [unreadFeedbackCount, setUnreadFeedbackCount] = useState(0);
   const [sidebar, setSidebar] = useState(false);
   const [mobile, setMobile] = useState(false);
   const [query, setQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
   const [activeSearchIndex, setActiveSearchIndex] = useState(0);
   const searchRef = useRef<HTMLDivElement>(null);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const [p1Projects, setP1Projects] = useState<P1Session[]>([]);
   const [activeP1Id, setActiveP1Id] = useState("");
@@ -58,8 +63,18 @@ export function Header() {
     queueMicrotask(() => { if (alive) setMobile(media.matches); });
     const resize = () => setMobile(media.matches);
     media.addEventListener("change", resize);
-    const outside = (event: PointerEvent) => { if (!searchRef.current?.contains(event.target as Node)) setSearchFocused(false); };
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setSidebar(false); setSearchFocused(false); } };
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!searchRef.current?.contains(target)) setSearchFocused(false);
+      if (!accountMenuRef.current?.contains(target)) setSettings(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSidebar(false);
+        setSearchFocused(false);
+        setSettings(false);
+      }
+    };
     document.addEventListener("pointerdown", outside); document.addEventListener("keydown", escape);
     return () => { alive = false; media.removeEventListener("change", resize); document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
   }, []);
@@ -144,11 +159,30 @@ export function Header() {
       window.removeEventListener("storage", handleNewOrStorage);
     };
   }, [account?.id]);
+  useEffect(() => {
+    if (!admin) return;
+    let alive = true;
+    const syncUnread = () => {
+      void fetchAdminFeedbacks().then(res => {
+        if (alive) setUnreadFeedbackCount(res.unreadCount);
+      });
+    };
+    syncUnread();
+    window.addEventListener(FEEDBACK_CHANGED_EVENT, syncUnread);
+    window.addEventListener("storage", syncUnread);
+    return () => {
+      alive = false;
+      window.removeEventListener(FEEDBACK_CHANGED_EVENT, syncUnread);
+      window.removeEventListener("storage", syncUnread);
+    };
+  }, [admin, pathname]);
+
   const navigation = [
     { label: t("Người dùng", "Users"), href: "/admin/users" },
     { label: "Token", href: "/admin/tokens" },
     { label: t("Gói đăng ký", "Plans"), href: "/admin/plans" },
     { label: "PKB", href: "/admin/pkb" },
+    { label: t("Phản hồi", "Feedback"), href: "/admin/feedback", badge: unreadFeedbackCount },
   ];
   const projects = projectHistory(requests);
   const needle = normalizeSearch(query);
@@ -350,10 +384,10 @@ export function Header() {
     {mobile && sidebar && <button type="button" className="sidebar-backdrop" aria-label={t("Đóng menu", "Close menu")} onClick={() => setSidebar(false)} />}
     <aside id="workspace-sidebar" className={`studio-sidebar ${!admin ? "project-sidebar" : ""} ${sidebar ? "sidebar-open" : ""}`}>
       <div className="sidebar-head">
-        <Link className="studio-brand" href={admin ? "/admin/users" : "/creator/create"}>reviewlab<span>.</span></Link>
+        <Link className="studio-brand" href="/" onClick={() => setSidebar(false)}>reviewlab<span>.</span></Link>
         {expanded && collapseButton}
       </div>
-      {admin ? <nav className="sidebar-nav" aria-label={t("Điều hướng", "Navigation")}>{navigation.map(item => <Link key={item.href} href={item.href} className={pathname.startsWith(item.href) ? "active" : ""} aria-current={pathname.startsWith(item.href) ? "page" : undefined} onClick={() => setSidebar(false)}>{item.label}</Link>)}</nav> : <>
+      {admin ? <nav className="sidebar-nav" aria-label={t("Điều hướng", "Navigation")}>{navigation.map(item => <Link key={item.href} href={item.href} className={`admin-nav-link-row${pathname.startsWith(item.href) ? " active" : ""}`} aria-current={pathname.startsWith(item.href) ? "page" : undefined} onClick={() => setSidebar(false)}><span>{item.label}</span>{item.badge ? <span className="admin-nav-badge">{item.badge}</span> : null}</Link>)}</nav> : <>
         <div className="sidebar-actions">
           <button className="new-project-button" type="button" disabled={!ready} onClick={newProject}><Plus size={16} aria-hidden="true" /><span>{t("Tạo dự án mới", "New project")}</span></button>
           <Link className={`pipeline-link${pathname.startsWith("/creator/pipeline") ? " active" : ""}`} href="/creator/pipeline" aria-current={pathname.startsWith("/creator/pipeline") ? "page" : undefined} onClick={() => setSidebar(false)}><Workflow size={15} aria-hidden="true" /><span>{t("Pipeline thật", "Live pipeline")}</span></Link>
@@ -459,23 +493,103 @@ export function Header() {
       </div>
       <div className="topbar-user">
         {!admin && <span className="header-tokens">{number(user.tokens)} token</span>}
-        <button type="button" className="preference-shortcut" aria-label={t("Cài đặt", "Settings")} onClick={() => setSettings(true)}>{language.toUpperCase()} · {theme === "light" ? t("Sáng", "Light") : t("Tối", "Dark")}</button>
-        <button type="button" className="account-menu-button" aria-label={t("Cài đặt tài khoản", "Account settings")} onClick={() => setSettings(true)}><span className="avatar">{initials}</span><span className="header-user-name">{displayName}</span></button>
+        <div className="account-menu-wrap" ref={accountMenuRef}>
+          <button
+            type="button"
+            className="account-menu-button"
+            aria-label={t("Cài đặt tài khoản", "Account settings")}
+            aria-expanded={settings}
+            onClick={() => setSettings(prev => !prev)}
+          >
+            <span className="avatar">{initials}</span>
+            <span className="header-user-meta">
+              <span className="header-user-name">{displayName}</span>
+              {!admin && plan && (
+                <span className={`header-user-plan${plan.active ? "" : " is-paused"}`}>
+                  {plan.name}
+                </span>
+              )}
+              {admin && <span className="header-user-plan">Admin</span>}
+            </span>
+          </button>
+
+          {settings && (
+            <div className="account-popover" role="region" aria-label={t("Cài đặt tài khoản", "Account settings")}>
+              <div className="account-popover-head">
+                <div className="account-popover-identity">
+                  <strong>{displayName}</strong>
+                  <small>{account?.role === "creator" ? user.email : account?.email}</small>
+                </div>
+                <div className="account-popover-metrics">
+                  <span>{number(user.tokens)} token</span>
+                  {plan && <b>{plan.name}</b>}
+                </div>
+              </div>
+
+              <div className="account-popover-section">
+                <span className="account-popover-label">{t("Ngôn ngữ", "Language")}</span>
+                <div className="account-lang-grid" role="group" aria-label={t("Ngôn ngữ", "Language")}>
+                  {UI_LANGUAGES.map(item => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      lang={item.id}
+                      className={`account-lang-btn${language === item.id ? " active" : ""}`}
+                      aria-pressed={language === item.id}
+                      onClick={() => setLanguage(item.id)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="account-popover-row">
+                <span className="account-popover-label">{t("Giao diện", "Appearance")}</span>
+                <div className="segmented account-popover-seg">
+                  <button type="button" aria-pressed={theme === "light"} onClick={() => setTheme("light")}>
+                    <Sun size={13} aria-hidden="true" />
+                    {t("Sáng", "Light")}
+                  </button>
+                  <button type="button" aria-pressed={theme === "dark"} onClick={() => setTheme("dark")}>
+                    <Moon size={13} aria-hidden="true" />
+                    {t("Tối", "Dark")}
+                  </button>
+                </div>
+              </div>
+
+              <div className="account-popover-row">
+                <span className="account-popover-label">{t("Kiểu xem video", "Video layout")}</span>
+                <div className="segmented account-popover-seg">
+                  <button type="button" aria-pressed={videoView === "grid"} onClick={() => setVideoView("grid")}>
+                    <LayoutGrid size={13} aria-hidden="true" />
+                    {t("Lưới", "Grid")}
+                  </button>
+                  <button type="button" aria-pressed={videoView === "list"} onClick={() => setVideoView("list")}>
+                    <List size={13} aria-hidden="true" />
+                    {t("Liệt kê", "List")}
+                  </button>
+                </div>
+              </div>
+
+              <div className="account-popover-footer">
+                {account?.role === "admin" && (
+                  <Link
+                    className="text-button"
+                    onClick={() => setSettings(false)}
+                    href={admin ? "/creator/create" : "/admin/users"}
+                  >
+                    {admin ? t("Mở Creator", "Open Creator") : t("Mở Admin", "Open Admin")}
+                  </Link>
+                )}
+                <button type="button" className="text-button account-popover-signout" onClick={logout}>
+                  {t("Đăng xuất", "Sign out")}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </header>
-    {settings && <Modal title={t("Cài đặt", "Settings")} close={() => setSettings(false)}>
-      <section className="settings-account" aria-label={t("Tài khoản mẫu", "Demo account")}>
-        <div className="settings-account-heading"><strong>{displayName}</strong><span>{t("Tài khoản mẫu", "Demo account")}</span></div>
-        <p className="field-hint">{account?.role === "creator" ? user.email : account?.email}</p>
-        <div className="settings-account-values">
-          <div><span>{t("Token hiện có", "Available tokens")}</span><strong>{number(user.tokens)} <small>token</small></strong></div>
-          <div><span>{t("Gói đăng ký", "Subscription plan")}</span><strong>{plan?.name ?? "—"}</strong>{plan && !plan.active && <small>{t("Gói tạm dừng", "Plan paused")}</small>}</div>
-        </div>
-      </section>
-      <div className="settings-row"><div><strong>{t("Ngôn ngữ", "Language")}</strong><p>{t("Ngôn ngữ hiển thị giao diện", "Interface language")}</p></div><div className="segmented"><button type="button" aria-pressed={language === "vi"} onClick={() => setLanguage("vi")}>Tiếng Việt</button><button type="button" aria-pressed={language === "en"} onClick={() => setLanguage("en")}>English</button></div></div>
-      <div className="settings-row"><div><strong>{t("Giao diện", "Appearance")}</strong><p>{t("Chọn chế độ hiển thị", "Choose a color theme")}</p></div><div className="segmented"><button type="button" aria-pressed={theme === "light"} onClick={() => setTheme("light")}>{t("Sáng", "Light")}</button><button type="button" aria-pressed={theme === "dark"} onClick={() => setTheme("dark")}>{t("Tối", "Dark")}</button></div></div>
-      <div className="settings-row"><div><strong>{t("Kiểu xem video", "Video layout")}</strong><p>{t("Cách sắp xếp video trong dự án", "Arrange videos in your project")}</p></div><div className="segmented"><button type="button" aria-pressed={videoView === "grid"} onClick={() => setVideoView("grid")}><LayoutGrid size={14} />{t("Lưới", "Grid")}</button><button type="button" aria-pressed={videoView === "list"} onClick={() => setVideoView("list")}><List size={14} />{t("Liệt kê", "List")}</button></div></div>
-      <div className="settings-footer">{account?.role === "admin" && <Link className="text-button" onClick={() => setSettings(false)} href={admin ? "/creator/create" : "/admin/users"}>{admin ? t("Mở Creator", "Open Creator") : t("Mở Admin", "Open Admin")}</Link>}<button type="button" className="text-button" onClick={logout}>{t("Đăng xuất", "Sign out")}</button></div>
-    </Modal>}
   </>;
 }
