@@ -221,6 +221,41 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
     usesSharedScript: false,
     usesSceneEditor: false,
   },
+  "dem-nguoc": {
+    ...CLASSIC_CAPABILITY,
+    usesGenericColors: false,
+    usesTransition: false,
+    usesCaptionStyle: false,
+    usesSceneEditor: false,
+  },
+  "ban-tin": {
+    ...CLASSIC_CAPABILITY,
+    usesGenericColors: false,
+    usesTransition: false,
+    usesCaptionStyle: false,
+    usesSceneEditor: false,
+  },
+  "neon": {
+    ...CLASSIC_CAPABILITY,
+    usesGenericColors: false,
+    usesTransition: false,
+    usesCaptionStyle: false,
+    usesSceneEditor: false,
+  },
+  "pixel": {
+    ...CLASSIC_CAPABILITY,
+    usesGenericColors: false,
+    usesTransition: false,
+    usesCaptionStyle: false,
+    usesSceneEditor: false,
+  },
+  "chia-doi": {
+    ...CLASSIC_CAPABILITY,
+    usesGenericColors: false,
+    usesTransition: false,
+    usesCaptionStyle: false,
+    usesSceneEditor: false,
+  },
 };
 
 export function templateCapability(templateId: string): TemplateCapability {

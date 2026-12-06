@@ -151,6 +151,11 @@ const TEMPLATE_DEFAULT_COLORS: Record<string, { bg: string; accent: string; card
   "explainer-host": { bg: "#F9F7F2", accent: "#E85D2A", card: "#FFFFFF" },
   "brand-ribbon": { bg: "#F5F4F2", accent: "#FF3008", card: "#4B0436" },
   "light-grunge": { bg: "#F6F5F1", accent: "#E03A2E", card: "#141414" },
+  "dem-nguoc": { bg: "#1F3A93", accent: "#FFD60A", card: "#FFFFFF" },
+  "ban-tin": { bg: "#0A1530", accent: "#FF4B55", card: "#0A1530" },
+  "neon": { bg: "#07040F", accent: "#FF2BD6", card: "#100628" },
+  "pixel": { bg: "#14142B", accent: "#FFCC00", card: "#1D1D3F" },
+  "chia-doi": { bg: "#0E1116", accent: "#B8F13A", card: "#1B212C" },
   "short-countdown": { bg: "#FACC15", accent: "#111827", card: "#FFFFFF" },
   "reels-aurora": { bg: "#160D35", accent: "#FF9A3D", card: "#30205F" },
   "reels-editorial": { bg: "#EFE9DF", accent: "#E6372F", card: "#FFFFFF" },
@@ -175,6 +180,11 @@ const TEMPLATE_DEFAULT_EFFECTS: Record<string, { transition: string; captionStyl
   "explainer-host": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "upbeat-social", sfxPreset: "ui-minimal" },
   "brand-ribbon": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "kinetic-funk", sfxPreset: "dramatic" },
   "light-grunge": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "kinetic-funk", sfxPreset: "dramatic" },
+  "dem-nguoc": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "kinetic-funk", sfxPreset: "ui-minimal" },
+  "ban-tin": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "corporate-clean", sfxPreset: "none" },
+  "neon": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "minimal-tech", sfxPreset: "ui-minimal" },
+  "pixel": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "upbeat-social", sfxPreset: "ui-minimal" },
+  "chia-doi": { transition: "none", captionStyle: "clean-minimal", bgmPreset: "lofi-tech", sfxPreset: "none" },
 };
 const DEFAULT_VIDEO_PREFS: VideoPreferences = {
   template: "offset-shadow",
@@ -189,6 +199,8 @@ const DEFAULT_VIDEO_PREFS: VideoPreferences = {
   accentColor: "#E44332",
   cardColor: "#FFFFFF",
 };
+// Thư viện template preset (HTML/CSS + scene_renderer): dùng kịch bản M2 chung, giọng đọc TTS, màu cố định theo preset.
+const PRESET_LIBRARY_TEMPLATES = new Set<string>(["dem-nguoc", "ban-tin", "neon", "pixel", "chia-doi"]);
 const TEMPLATE_CATALOG = [
   { id: "offset-shadow", name: "Offset Shadow", use: "Thẻ viền đậm, bóng cứng lệch góc, tự phối màu theo web", badge: "OFFSET" },
   { id: "offset-shadow-lite", name: "Offset Shadow Lite", use: "Số lớn rỗng viền, 1 thẻ trắng tâm điểm bóng cứng hút mắt", badge: "LITE" },
@@ -203,6 +215,11 @@ const TEMPLATE_CATALOG = [
   { id: "explainer-host", name: "Explainer Host 2D", use: "Nhân vật Host 2D biến hóa độc nhất mỗi video (nam/nữ, tóc, kính, phụ kiện) + nền giấy hạt, chữ nhấn nghiêng & chuỗi thẻ UI nổi (9:16 & 16:9)", badge: "HOST 2D" },
   { id: "brand-ribbon", name: "Brand Ribbon Anthem", use: "Phim thương hiệu ruy-băng đa sắc: tự đổi 6 bảng màu, họa tiết nền, khung thẻ, hướng quét & xoay 12 phân cảnh kinetic mỗi video (16:9 & 9:16)", badge: "RIBBON" },
   { id: "light-grunge", name: "Light Grunge Editorial", use: "Giấy grunge stop-motion, chữ Serif báo chí, nét cọ sơn, khung [ ] quét cọ & ảnh cắt mảnh — hỗ trợ 1 giọng đọc TTS hoặc nhạc nhịp nhanh (9:16 & 16:9)", badge: "GRUNGE" },
+  { id: "dem-nguoc", name: "Đếm ngược", use: "Top N kiểu đếm ngược: nền màu phẳng đổi mỗi cảnh, thẻ viền đen bóng cứng, chữ Anton, quét chéo & tiếng pop (9:16 & 16:9)", badge: "COUNTDOWN" },
+  { id: "ban-tin", name: "Bản tin", use: "Kiểu thời sự: nền navy, khối đỏ chéo, nhãn TIN NHANH, thẻ vuông gạch đỏ, từ khoá tô vàng (9:16 & 16:9)", badge: "NEWS" },
+  { id: "neon", name: "Neon Synthwave", use: "Synthwave: sàn lưới hồng–lục lam, mặt trời vạch ngang, viền neon phát sáng, chuyển cảnh nhiễu hình & tiếng pop (9:16 & 16:9)", badge: "NEON" },
+  { id: "pixel", name: "Pixel 8-bit", use: "Kiểu game cũ: font VT323, vạch quét CRT, khung hộp thoại góc khía, mở cảnh từ giữa & tiếng pop (9:16 & 16:9)", badge: "PIXEL" },
+  { id: "chia-doi", name: "Chia đôi màn hình", use: "Split screen: nửa trên là clip/ảnh thao tác thật, nửa dưới là tiêu đề, bước đang nói và thanh giọng đọc (9:16 & 16:9)", badge: "SPLIT" },
 ] as const;
 
 const LIGHT_GRUNGE_PALETTE_OPTIONS = [
@@ -3945,10 +3962,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   }
 
   function changeTemplate(value: string) {
-    const isPro = value === "offset-shadow" || value === "offset-shadow-lite" || value === "social-media" || value === "review-pro" || value === "kinetic-promo" || value === "modular-saas" || value === "stomp-typo" || value === "swiss-lab" || value === "short-countdown" || value.startsWith("reels-");
+    const isPro = value === "offset-shadow" || value === "offset-shadow-lite" || value === "social-media" || value === "review-pro" || value === "kinetic-promo" || value === "modular-saas" || value === "stomp-typo" || value === "swiss-lab" || value === "short-countdown" || PRESET_LIBRARY_TEMPLATES.has(value) || value.startsWith("reels-");
     const defaults = TEMPLATE_DEFAULT_COLORS[value] ?? TEMPLATE_DEFAULT_COLORS["offset-shadow"];
     const fxDefaults = TEMPLATE_DEFAULT_EFFECTS[value] ?? TEMPLATE_DEFAULT_EFFECTS["offset-shadow"];
-    const useTemplateDefaults = value === "social-media" || value === "offset-shadow-lite" || value === "review-pro" || value === "kinetic-promo" || value === "modular-saas" || value === "stomp-typo" || value === "swiss-lab";
+    const useTemplateDefaults = value === "social-media" || value === "offset-shadow-lite" || value === "review-pro" || value === "kinetic-promo" || value === "modular-saas" || value === "stomp-typo" || value === "swiss-lab" || PRESET_LIBRARY_TEMPLATES.has(value);
     const nextBg = useTemplateDefaults ? defaults.bg : (designPalettes.length ? bgColor : defaults.bg);
     const nextAccent = useTemplateDefaults ? defaults.accent : (designPalettes.length ? accentColor : defaults.accent);
     const nextCard = (value === "offset-shadow" || value === "social-media" || value === "offset-shadow-lite" || value === "kinetic-promo" || value === "modular-saas" || value === "stomp-typo" || value === "swiss-lab") ? "#FFFFFF" : (useTemplateDefaults ? defaults.card : (designPalettes.length ? cardColor : defaults.card));
