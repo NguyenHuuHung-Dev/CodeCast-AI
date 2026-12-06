@@ -2,16 +2,12 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { getSupabase } from "@/lib/supabase/client";
-import { P1_INTAKE_KEY, P1_PENDING_OPEN_KEY, P1_SESSION_KEY } from "@/features/p1-local/sessions";
+import { clearP1LocalCache } from "@/features/p1-local/sessions";
 import { accountFromUser, normalizeEmail, validateRegistration, type Account } from "./model";
 
 function clearActiveP1Workspace() {
   if (typeof window === "undefined") return;
-  try {
-    window.localStorage.removeItem(P1_SESSION_KEY);
-    window.localStorage.removeItem(P1_PENDING_OPEN_KEY);
-    window.localStorage.removeItem(P1_INTAKE_KEY);
-  } catch { /* ignore storage errors */ }
+  clearP1LocalCache(window.localStorage);
 }
 
 type Auth = {

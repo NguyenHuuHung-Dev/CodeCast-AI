@@ -3,6 +3,9 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Check, ChevronDown, Volume2, VolumeX, X } from "lucide-react";
 import { usePreferences } from "./preferences";
+import { useStudio } from "./provider";
+import { useAuth } from "@/features/auth/provider";
+import { templateRequiresUpgrade } from "@/features/billing/entitlements";
 import {
   TEMPLATE_PREVIEW_CATALOG,
   getTemplatePreview,
@@ -21,6 +24,7 @@ type ResolvedOption = {
   id: string;
   name: string;
   preview: TemplatePreviewItem | null;
+  requiresUpgrade?: boolean;
 };
 
 function subscribeReducedMotion(onChange: () => void) {
@@ -251,6 +255,10 @@ function TemplatePreviewTile({
         </span>
       )}
 
+      {item.requiresUpgrade && !shouldPlay && (
+        <span className="tpl-tile-tier">Creator+</span>
+      )}
+
       {shouldPlay && (
         <button
           type="button"
@@ -286,6 +294,11 @@ export function TemplatePickerTray({
   onClose: () => void;
 }) {
   const { t, language } = usePreferences();
+  const { users } = useStudio();
+  const { account } = useAuth();
+  const currentUser = users.find(u => u.id === "demo") ?? users[0];
+  const isAdmin = account?.role === "admin";
+  const currentPlanId = isAdmin ? "pro" : (currentUser?.planId ?? "free");
   const trayRef = useRef<HTMLDivElement>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [muted, setMuted] = useState(true);
@@ -301,14 +314,16 @@ export function TemplatePickerTray({
         id: p.id,
         name: language === "vi" ? p.name : p.nameEn,
         preview: p,
+        requiresUpgrade: templateRequiresUpgrade(p.id, currentPlanId),
       }));
     }
     return options.map(opt => ({
       id: opt.id,
       name: opt.name,
       preview: getTemplatePreview(opt.id) ?? null,
+      requiresUpgrade: templateRequiresUpgrade(opt.id, currentPlanId),
     }));
-  }, [options, language]);
+  }, [options, language, currentPlanId]);
 
   useEffect(() => {
     if (!open) return;

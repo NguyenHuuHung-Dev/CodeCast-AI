@@ -9,7 +9,7 @@ import { getP1AccessToken, p1AuthHeaders, p1MediaUrl, recoverOrClearStaleP1Sessi
 import { getSupabase } from "@/lib/supabase/client";
 import { ensureMerchant } from "@/lib/api/pipeline-data";
 import { useAuth } from "@/features/auth/provider";
-import { P1_OPEN_EVENT, P1_PENDING_OPEN_KEY, P1_SESSIONS_EVENT, P1_SESSION_HISTORY_KEY, P1_SESSION_KEY, P1_TITLE_EVENT, readP1Sessions, type P1Session } from "./sessions";
+import { P1_OPEN_EVENT, P1_PENDING_OPEN_KEY, P1_SESSIONS_EVENT, P1_SESSION_HISTORY_KEY, P1_SESSION_KEY, P1_TITLE_EVENT, ensureP1StorageOwner, readP1Sessions, type P1Session } from "./sessions";
 import { bgmPresets, captionStylePresets, estimateP1VideoTokens, normalizeSource, p1AspectRatios, sceneLayoutOptions, sfxPresets, transitionPresets, videoTemplates, videoVoices } from "@/features/studio/model";
 import { usePreferences } from "@/features/studio/preferences";
 import {
@@ -22,6 +22,12 @@ import {
 } from "@/features/studio/i18n";
 import { useStudio } from "@/features/studio/provider";
 import { TemplatePickerTray, TemplatePickerTrigger, TemplateSummaryCard } from "@/features/studio/template-picker-modal";
+import {
+  DEFAULT_FREE_TEMPLATE,
+  checkExportEntitlement,
+  type EntitlementViolation,
+} from "@/features/billing/entitlements";
+import { UpgradeGateModal } from "@/features/billing/upgrade-gate-modal";
 import {
   MODULAR_FORMAT_LENGTHS,
   MODULAR_INTRO_STYLES,
@@ -835,6 +841,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const { users: studioUsers, ready: studioReady, commit: commitStudio, syncAction: syncStudioAction } = useStudio();
   const studioUser = studioUsers.find(item => item.id === "demo");
   const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [upgradeGate, setUpgradeGate] = useState<{
+    requiredPlan: "creator" | "pro";
+    violations: EntitlementViolation[];
+  } | null>(null);
   const [stage, setStage] = useState<Stage>("intake");
   const [autoRunning, setAutoRunning] = useState(false);
   const [autoPhase, setAutoPhase] = useState<AutoPhase>("product");
@@ -1110,6 +1120,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   useEffect(() => {
     queueMicrotask(() => {
       try {
+        ensureP1StorageOwner(localStorage, account?.id);
         const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as Session;
         const history = readP1Sessions(localStorage);
         const sessions = saved.productId
@@ -3696,6 +3707,20 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       return;
     }
     const manualDuration = resolveTemplateDuration(template, requestedDuration);
+    const manualCap = templateCapability(template);
+    const manualSfxSource = (!manualCap.usesTtsVoice || (manualCap.audioModeToggle && kineticAudioMode === "music-sfx")) ? sfxSource : undefined;
+    const manualEnt = checkExportEntitlement(studioUser?.planId, {
+      template,
+      resolution,
+      count: 1,
+      voice,
+      sfxSource: manualSfxSource,
+      isAdmin: account?.role === "admin",
+    });
+    if (!manualEnt.allowed) {
+      setUpgradeGate({ requiredPlan: manualEnt.requiredPlan, violations: manualEnt.violations });
+      return;
+    }
     const manualCost = estimateP1VideoTokens({ template, duration: manualDuration, resolution });
     const manualTplLabel = TEMPLATE_CATALOG.find(item => item.id === template)?.name ?? template;
     clearError();
@@ -4058,6 +4083,19 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       return;
     }
     const cap = templateCapability(template);
+    const autoSfxSource = (!cap.usesTtsVoice || (cap.audioModeToggle && kineticAudioMode === "music-sfx")) ? sfxSource : undefined;
+    const autoEnt = checkExportEntitlement(studioUser?.planId, {
+      template,
+      resolution,
+      count: effectiveAutoCount,
+      voice,
+      sfxSource: autoSfxSource,
+      isAdmin: account?.role === "admin",
+    });
+    if (!autoEnt.allowed) {
+      setUpgradeGate({ requiredPlan: autoEnt.requiredPlan, violations: autoEnt.violations });
+      return;
+    }
     void runAutomationPipeline({
       targetUrl: normalized,
       targetTemplate: template,
@@ -7700,5 +7738,17 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         </div>
       </details>
     </section>}
+    {upgradeGate && (
+      <UpgradeGateModal
+        requiredPlan={upgradeGate.requiredPlan}
+        violations={upgradeGate.violations}
+        templateName={selectedTemplateName}
+        onSwitchToFreeTemplate={() => {
+          changeTemplate(DEFAULT_FREE_TEMPLATE);
+          setResolution("720p");
+        }}
+        onClose={() => setUpgradeGate(null)}
+      />
+    )}
   </div>;
 }

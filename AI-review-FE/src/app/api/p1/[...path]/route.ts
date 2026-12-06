@@ -1,3 +1,11 @@
+import { resolveBillingCaller } from "@/features/billing/auth";
+import {
+  DEFAULT_FREE_EDGE_VOICE,
+  checkExportEntitlement,
+  normalizePlanTier,
+} from "@/features/billing/entitlements";
+import { getUserBillingSnapshot } from "@/features/billing/store";
+
 const allowed = [
   /^products\/by-url$/i,
   /^products(?:\/[0-9a-f-]+)?(?:\/(?:history|crawl|discovery\/preflight|login\/(?:browser|finish|recording|snapshot|ai-tour|clips\/[^/]+|record\/(?:start|stop))|pkb\/\d+(?:\/(?:review|revise|research))?|scripts(?:\/generate|\/\d+(?:\/(?:review|design-suggest))?)?|modular-script|kinetic-script|stomp-script|swiss-script|composer-script|music-mv-script|music-mv-audio|explainer-host-script|brand-ribbon-script|light-grunge-script|videos))?$/i,
@@ -16,6 +24,10 @@ function serviceOperation(method: string, path: string) {
     /^products\/[0-9a-f-]+\/scripts\/generate$/i.test(path) ||
     /^products\/[0-9a-f-]+\/videos$/i.test(path)
   );
+}
+
+function isVideoExportPost(method: string, path: string) {
+  return method === "POST" && /^products\/[0-9a-f-]+\/videos$/i.test(path);
 }
 
 function isMediaGet(method: string, path: string) {
@@ -52,7 +64,59 @@ async function forward(request: Request, context: { params: Promise<{ path: stri
       headers.set("authorization", "Bearer local-demo");
     }
 
-    const body = ["GET", "HEAD"].includes(request.method) ? undefined : await request.arrayBuffer();
+    let body: BodyInit | undefined = ["GET", "HEAD"].includes(request.method)
+      ? undefined
+      : await request.arrayBuffer();
+
+    // Kiểm tra quyền xuất video theo gói (chống lách qua DevTools/API; không chặn phần cào dữ liệu)
+    if (isVideoExportPost(request.method, path) && body instanceof ArrayBuffer) {
+      const authRes = await resolveBillingCaller(request);
+      const caller = authRes.caller;
+      if (caller && !caller.isAdmin) {
+        const snap = await getUserBillingSnapshot(caller.userId, {
+          supabaseAdmin: caller.supabaseAdmin,
+        });
+        const planTier = normalizePlanTier(snap.account.planId);
+        try {
+          const decoded = new TextDecoder().decode(body);
+          const parsed = JSON.parse(decoded) as { options?: Record<string, unknown> };
+          const opts = parsed && typeof parsed.options === "object" && parsed.options ? parsed.options : {};
+          const check = checkExportEntitlement(planTier, {
+            template: typeof opts.template === "string" ? opts.template : undefined,
+            resolution: typeof opts.resolution === "string" ? opts.resolution : undefined,
+            voice: typeof opts.tts_voice === "string" ? opts.tts_voice : undefined,
+            sfxSource: typeof opts.sfx_source === "string" ? opts.sfx_source : undefined,
+            count: 1,
+          });
+          if (!check.allowed) {
+            return Response.json(
+              {
+                code: "UPGRADE_REQUIRED",
+                requiredPlan: check.requiredPlan,
+                violations: check.violations,
+                detail: check.violations[0]?.detailVi ?? "Cần nâng gói để xuất video với cấu hình này.",
+              },
+              { status: 402 },
+            );
+          }
+          // Gói Free mặc định dùng Edge TTS 0đ thay vì ElevenLabs khi chọn "auto"
+          if (planTier === "free") {
+            const nextOpts = { ...opts };
+            if (!nextOpts.tts_voice || nextOpts.tts_voice === "auto") {
+              nextOpts.tts_voice = DEFAULT_FREE_EDGE_VOICE;
+            }
+            if (nextOpts.resolution !== "720p") {
+              nextOpts.resolution = "720p";
+            }
+            body = JSON.stringify({ ...parsed, options: nextOpts });
+            headers.set("content-type", "application/json");
+          }
+        } catch {
+          // Không cản trở nếu payload không phải JSON chuẩn
+        }
+      }
+    }
+
     const search = incomingUrl.search;
     const upstream = await fetch(`${base}/${path}${search}`, { method: request.method, headers, body, cache: "no-store" });
     const responseHeaders = new Headers();

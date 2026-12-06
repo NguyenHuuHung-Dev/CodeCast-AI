@@ -13,7 +13,7 @@ import { FEEDBACK_CHANGED_EVENT } from "@/features/feedback/model";
 import "@/features/feedback/feedback.css";
 import { useAuth } from "@/features/auth/provider";
 import { useWorkspace } from "@/features/content-factory/workspace-provider";
-import { P1_INTAKE_KEY, P1_OPEN_EVENT, P1_PENDING_OPEN_KEY, P1_SESSIONS_EVENT, P1_SESSION_KEY, P1_SESSION_HISTORY_KEY, P1_TITLE_EVENT, p1DisplayTitle, readP1Sessions, type P1Session } from "@/features/p1-local/sessions";
+import { P1_INTAKE_KEY, P1_OPEN_EVENT, P1_PENDING_OPEN_KEY, P1_SESSIONS_EVENT, P1_SESSION_KEY, P1_SESSION_HISTORY_KEY, P1_TITLE_EVENT, ensureP1StorageOwner, p1DisplayTitle, readP1Sessions, type P1Session } from "@/features/p1-local/sessions";
 import { fetchP1ProjectsFromServer, p1AuthHeaders } from "@/features/p1-local/auth";
 
 function normalizeSearch(value: string): string {
@@ -107,6 +107,7 @@ export function Header() {
       }
       setActiveP1Title(nextTitle);
     };
+    ensureP1StorageOwner(localStorage, account?.id);
     const syncFromCacheOnly = () => {
       syncState(readP1Sessions(localStorage));
     };
@@ -114,24 +115,29 @@ export function Header() {
       const seq = ++fetchSeq;
       void fetchP1ProjectsFromServer().then(remote => {
         if (!alive || seq !== fetchSeq || !remote) return;
-        // Đọc cache MỚI NHẤT tại thời điểm server trả về để không làm mất dự án mới tạo cục bộ
+        // Danh sách từ server (RLS theo user đang đăng nhập) là nguồn sự thật:
+        // không giữ lại projectId mồ côi từ tài khoản khác hoặc đã xóa.
         const latestCached = readP1Sessions(localStorage);
         const cachedById = new Map(latestCached.map(item => [item.productId, item]));
-        const remoteIds = new Set(remote.map(item => item.productId));
-        const localOnly = latestCached.filter(item => item.productId && !remoteIds.has(item.productId));
-        const merged = [
-          ...localOnly,
-          ...remote.map(item => {
+        const merged = remote
+          .map(item => {
             const c = cachedById.get(item.productId);
             return {
               ...c,
               ...item,
               projectName: item.projectName || c?.projectName,
             };
-          }),
-        ].slice(0, 50);
+          })
+          .slice(0, 50);
         try {
           localStorage.setItem(P1_SESSION_HISTORY_KEY, JSON.stringify(merged));
+          const activeRaw = localStorage.getItem(P1_SESSION_KEY);
+          if (activeRaw) {
+            const activeObj = JSON.parse(activeRaw) as P1Session | null;
+            if (activeObj?.productId && !merged.some(item => item.productId === activeObj.productId)) {
+              localStorage.removeItem(P1_SESSION_KEY);
+            }
+          }
         } catch { /* ignore storage quota */ }
         syncState(merged);
       });
@@ -181,6 +187,7 @@ export function Header() {
     { label: t("Người dùng", "Users"), href: "/admin/users" },
     { label: "Token", href: "/admin/tokens" },
     { label: t("Gói đăng ký", "Plans"), href: "/admin/plans" },
+    { label: t("Đơn hàng", "Orders"), href: "/admin/orders" },
     { label: "PKB", href: "/admin/pkb" },
     { label: t("Phản hồi", "Feedback"), href: "/admin/feedback", badge: unreadFeedbackCount },
   ];
@@ -492,7 +499,24 @@ export function Header() {
         )}
       </div>
       <div className="topbar-user">
-        {!admin && <span className="header-tokens">{number(user.tokens)} token</span>}
+        {!admin && user.planId === "free" && (
+          <Link
+            href="/billing/checkout?kind=plan_upgrade&itemId=pro"
+            className="header-upgrade-pro"
+          >
+            <span>{t("Trải nghiệm Pro", "Try Pro")}</span>
+          </Link>
+        )}
+        {!admin && (
+          <Link
+            href="/billing"
+            className="header-tokens"
+            title={t("Gói & Mua thêm Token", "Plans & Buy Tokens")}
+          >
+            <span>{number(user.tokens)} token</span>
+            <Plus size={13} aria-hidden="true" />
+          </Link>
+        )}
         <div className="account-menu-wrap" ref={accountMenuRef}>
           <button
             type="button"
@@ -573,6 +597,15 @@ export function Header() {
               </div>
 
               <div className="account-popover-footer">
+                {!admin && (
+                  <Link
+                    className="text-button"
+                    onClick={() => setSettings(false)}
+                    href="/billing"
+                  >
+                    {t("Gói & Mua thêm Token", "Plans & Buy Tokens")}
+                  </Link>
+                )}
                 {account?.role === "admin" && (
                   <Link
                     className="text-button"

@@ -257,6 +257,23 @@
   pointer-events: none;
 }
 
+.tpl-tile-tier {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  z-index: 4;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgb(15 23 42 / 0.72);
+  border: 1px solid rgb(255 255 255 / 0.2);
+  color: #f8fafc;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+}
+
 .tpl-tile-sound {
   position: absolute;
   top: 9px;

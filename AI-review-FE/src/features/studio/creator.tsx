@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent, type ChangeEvent } from "react";
 import { Plus, Play, Mic, AudioLines, Zap } from "lucide-react";
@@ -19,6 +20,12 @@ import { useAuth } from "@/features/auth/provider";
 import { RequirementsReview } from "./requirements-review";
 import { resolveTemplateDuration, templateCapability } from "@/features/p1-local/modular-config";
 import { TemplatePickerTray, TemplatePickerTrigger } from "./template-picker-modal";
+import {
+  DEFAULT_FREE_TEMPLATE,
+  checkExportEntitlement,
+  type EntitlementViolation,
+} from "@/features/billing/entitlements";
+import { UpgradeGateModal } from "@/features/billing/upgrade-gate-modal";
 
 export type P1StartExtra = {
   audioMode?: "music-sfx" | "voiceover";
@@ -55,6 +62,10 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
   const scriptLanguageOptions = getScriptLanguageOptions(language);
   const effectiveScriptLang = resolveEffectiveScriptLanguage(p1ScriptLangChoice, language);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
+  const [upgradeGate, setUpgradeGate] = useState<{
+    requiredPlan: "creator" | "pro";
+    violations: EntitlementViolation[];
+  } | null>(null);
   const user = users.find(u => u.id === "demo")!;
   const validSource = (() => { try { normalizeSource(draft.sourceUrl); return true; } catch { return false; } })();
   const template = templateForStyle(draft.style);
@@ -161,6 +172,21 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
       if (!validCountInput) {
         setError(t(`Số lượng video xuất ra phải từ 1 đến ${MAX_P1_VIDEO_COUNT}.`, `Video count must be between 1 and ${MAX_P1_VIDEO_COUNT}.`));
         return;
+      }
+      if (workflowMode === "automation") {
+        const autoSfxSource = (!p1Cap?.usesTtsVoice || (p1Cap?.audioModeToggle && p1AudioMode === "music-sfx")) ? p1SfxSource : undefined;
+        const entCheck = checkExportEntitlement(user.planId, {
+          template: template.id,
+          resolution: draft.resolution,
+          count: effectiveP1Count,
+          voice: draft.voice,
+          sfxSource: autoSfxSource,
+          isAdmin: account?.role === "admin",
+        });
+        if (!entCheck.allowed) {
+          setUpgradeGate({ requiredPlan: entCheck.requiredPlan, violations: entCheck.violations });
+          return;
+        }
       }
       if (workflowMode === "automation" && estimate > user.tokens) {
         setError(t(`Không đủ token (cần ${number(estimate)}, hiện còn ${number(user.tokens)} token).`, `Insufficient tokens (need ${number(estimate)}, have ${number(user.tokens)}).`));
@@ -367,7 +393,14 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
         </fieldset>
       </form>
       {error && <p role="alert" className="studio-error">{error}</p>}
-      {estimate > user.tokens && <p className="studio-error">{t("Không đủ token mẫu. Giảm số lượng hoặc độ dài.", "Insufficient sample tokens. Reduce the count or duration.")}</p>}
+      {estimate > user.tokens && (
+        <p className="studio-error">
+          {t("Không đủ token.", "Insufficient tokens.")}{" "}
+          <Link href="/billing" style={{ textDecoration: "underline", fontWeight: 600 }}>
+            {t("Mua thêm Token", "Buy Tokens")}
+          </Link>
+        </p>
+      )}
       {!user.active && <p className="studio-error">{t("Tài khoản mẫu đang tạm dừng.", "The demo account is paused.")}</p>}
     </div>
     {requirementsOpen && draft.productReview && <Modal title={t("Duyệt yêu cầu video", "Review video requirements")} close={() => { setRequirementsOpen(false); setError(""); }}><RequirementsReview draft={draft} busy={uploading} error={error} changeDescription={notes => update({ notes })} confirm={createSample} /></Modal>}
@@ -399,5 +432,14 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
         <div className="dialog-actions"><button type="button" className="primary-button" onClick={closeDetails}>{t("Xong", "Done")}</button></div>
       </div>
     </ProjectDetails></Modal>}
+    {upgradeGate && (
+      <UpgradeGateModal
+        requiredPlan={upgradeGate.requiredPlan}
+        violations={upgradeGate.violations}
+        templateName={t(template.vi, template.en)}
+        onSwitchToFreeTemplate={() => update({ style: DEFAULT_FREE_TEMPLATE, resolution: "720p", count: 1 })}
+        onClose={() => setUpgradeGate(null)}
+      />
+    )}
   </div>;
 }

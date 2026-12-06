@@ -40,8 +40,11 @@ dist/
 
 # Local runtime outputs
 AI-review-BE/services/worker/data/
+AI-review-BE/services/worker/src/worker/render/assets/elevenlabs_cache/
 AI-review-FE/.data/
 supabase/snippets/
+preview-aistudio-*/
+template review/
 
 # Local AI tool configs
 CLAUDE.local.md

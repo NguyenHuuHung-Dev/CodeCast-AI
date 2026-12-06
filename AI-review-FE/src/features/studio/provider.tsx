@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { initialStudio, STUDIO_KEY, type Plan, type StudioState, type Transaction, type User } from "./model";
 import { persistStudio, restoreStudio } from "./storage";
 import { useAuth } from "@/features/auth/provider";
+import { BILLING_CHANGED_EVENT } from "@/features/billing/model";
 import { getP1AccessToken, recoverOrClearStaleP1Session } from "@/features/p1-local/auth";
 
 export type StudioSyncAction =
@@ -146,17 +147,22 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const onFocus = () => {
       void refreshFromServer();
     };
+    const onBillingChanged = () => {
+      void refreshFromServer();
+    };
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void refreshFromServer();
     }, 10_000);
     window.addEventListener("storage", sync);
     window.addEventListener("focus", onFocus);
+    window.addEventListener(BILLING_CHANGED_EVENT, onBillingChanged);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       alive = false;
       window.clearInterval(timer);
       window.removeEventListener("storage", sync);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener(BILLING_CHANGED_EVENT, onBillingChanged);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [account, storageKey, refreshFromServer]);
