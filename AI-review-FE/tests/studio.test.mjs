@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { emptyDraft, initialStudio, parseStudio, estimateTokens, estimateP1VideoTokens, productIsConfirmed, approveRequirements, requirementsAreConfirmed, prepareAutomaticDraft } from '../src/features/studio/model.ts';
+import { TEMPLATE_PREVIEW_CATALOG, getTemplatePreview } from '../src/features/studio/template-previews.ts';
 
 test('existing history migrates into individual projects without losing settings or balances', () => {
   const state = structuredClone(initialStudio);
@@ -103,4 +106,19 @@ test('estimateP1VideoTokens scales linearly with output count and clamps invalid
   assert.equal(estimateP1VideoTokens({ template: 'explainer-host', duration: 36, resolution: '1080p', count: 0 }), single);
   assert.equal(estimateP1VideoTokens({ template: 'explainer-host', duration: 36, resolution: '1080p', count: -2 }), single);
   assert.equal(estimateP1VideoTokens({ template: 'explainer-host', duration: 36, resolution: '1080p', count: Number.NaN }), single);
+});
+
+test('all 13 template preview entries have 5-8s clips and existing MP4 + JPG files', () => {
+  const publicDir = path.resolve(import.meta.dirname, '..', 'public');
+  assert.equal(TEMPLATE_PREVIEW_CATALOG.length, 13);
+  for (const item of TEMPLATE_PREVIEW_CATALOG) {
+    assert.ok(item.clipDurationSec >= 5 && item.clipDurationSec <= 8, `${item.id} duration must be 5-8s`);
+    assert.equal(getTemplatePreview(item.id)?.id, item.id);
+    const mp4Path = path.join(publicDir, item.videoUrl.replace(/^\//, ''));
+    const jpgPath = path.join(publicDir, item.posterUrl.replace(/^\//, ''));
+    assert.ok(fs.existsSync(mp4Path), `missing preview mp4: ${mp4Path}`);
+    assert.ok(fs.existsSync(jpgPath), `missing preview poster: ${jpgPath}`);
+    assert.ok(fs.statSync(mp4Path).size > 10_000, `preview mp4 too small: ${mp4Path}`);
+    assert.ok(fs.statSync(jpgPath).size > 2_000, `preview poster too small: ${jpgPath}`);
+  }
 });
