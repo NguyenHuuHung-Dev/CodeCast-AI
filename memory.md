@@ -90,6 +90,12 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-06 — Làm rõ các bước trên landing page
+- Đổi phần giới thiệu quy trình sang lời dễ hiểu: thu thập thông tin từ website và kiểm tra thông tin sản phẩm; cập nhật bản dịch các ngôn ngữ landing.
+- Tệp: `AI-review-FE/src/features/marketing/landing.tsx`, `landing-translations.json`.
+- Kiểm tra ESLint và cấu trúc JSON thành công. Đây là cải tiến nội dung bước đầu từ tham khảo Luma; chưa thay thiết kế landing.
+
+
 ### 2026-12-06 — Khôi phục ảnh tĩnh trang Giới thiệu
 - Khôi phục ảnh nhân vật gốc, bỏ Creative, video và hiệu ứng chuyển trong minh họa; giữ bố cục và ngôn ngữ hiện có.
 - Tệp: `AI-review-FE/src/features/marketing/about.tsx`, `AI-review-FE/src/features/marketing/public.css`.

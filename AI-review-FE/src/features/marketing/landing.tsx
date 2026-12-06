@@ -100,11 +100,11 @@ function LandingPageContent() {
     {
       num: "01",
       title: t("Dán link sản phẩm", "Paste product link"),
-      text: t("Thu thập nội dung và ảnh giao diện thật từ website qua Crawl4AI.", "Crawl real copy and interface captures via Crawl4AI."),
+      text: t("Thu thập thông tin sản phẩm và hình ảnh từ website.", "Gather product information and screenshots from its website."),
     },
     {
       num: "02",
-      title: t("Kiểm tra PKB", "Verify PKB"),
+      title: t("Kiểm tra thông tin sản phẩm", "Review product details"),
       text: t("Chuẩn hóa tính năng, bảng giá và nguồn trích dẫn trước khi viết kịch bản.", "Review extracted features, pricing, and citations before scripting."),
     },
     {
