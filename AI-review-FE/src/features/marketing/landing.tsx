@@ -9,6 +9,7 @@ import { useLandingPreferences as usePreferences } from "./landing-language";
 import { PublicLayout } from "./public-layout";
 import { LandingLanguageProvider } from "./landing-language";
 import { PricingCards } from "./pricing";
+import { TemplateGallery } from "./template-gallery";
 
 type StudioMode = "automation" | "manual";
 
@@ -221,6 +222,8 @@ function LandingPageContent() {
             </div>
           </div>
         </section>
+
+        <TemplateGallery />
 
         <section id="price" className="landing-pricing public-container" aria-labelledby="price-title">
           <div className="rl-section-header">

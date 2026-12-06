@@ -21,6 +21,7 @@ test('account comes from the Supabase user; role is trusted only from app_metada
 
 test('login return paths remain internal and role-aware', () => {
   assert.equal(loginDestination('/creator/project/saved', 'creator'), '/creator/project/saved');
+  assert.equal(loginDestination('/creator/create?template=modular-saas', 'creator'), '/creator/create?template=modular-saas');
   assert.equal(loginDestination('/admin/pkb', 'creator'), '/creator/create');
   assert.equal(loginDestination('/admin/pkb', 'admin'), '/admin/pkb');
   assert.equal(loginDestination('https://evil.example', 'creator'), '/creator/create');

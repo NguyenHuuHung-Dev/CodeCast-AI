@@ -4,7 +4,7 @@ import fs from "node:fs";
 import ts from "typescript";
 
 const translations = JSON.parse(fs.readFileSync("src/features/marketing/landing-translations.json", "utf8"));
-const files = ["landing.tsx", "about.tsx", "landing-chrome.tsx", "public-layout.tsx", "pricing.tsx"];
+const files = ["landing.tsx", "about.tsx", "landing-chrome.tsx", "public-layout.tsx", "pricing.tsx", "template-gallery.tsx"];
 
 test("every static landing phrase has a translation for each supported additional language", () => {
   const phrases = new Set();

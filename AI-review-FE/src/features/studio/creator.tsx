@@ -39,6 +39,7 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
   const uploadRef = useRef<HTMLInputElement>(null);
   const conversationRef = useRef<HTMLDivElement>(null);
   const loadedProject = useRef<string | null>(null);
+  const appliedTemplateLink = useRef(false);
   const [custom, setCustom] = useState(false);
   const [requirementsOpen, setRequirementsOpen] = useState(false);
   const submitting = useRef(false);
@@ -72,6 +73,20 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
     : estimateTokens(draft);
   const activeProjectId = projectId ?? draft.projectId;
   const generations = activeProjectId ? requests.filter(r => (r.projectId ?? r.id) === activeProjectId).slice().reverse() : [];
+
+  useEffect(() => {
+    if (!ready || !account || projectId || appliedTemplateLink.current) return;
+    const url = new URL(window.location.href);
+    const id = url.searchParams.get("template");
+    const selectedTemplate = videoTemplates.find(item => item.id === id);
+    if (!selectedTemplate) return;
+    try {
+      commit(state => ({ ...state, draft: { ...state.draft, style: selectedTemplate.id } }));
+      appliedTemplateLink.current = true;
+      url.searchParams.delete("template");
+      router.replace(`${url.pathname}${url.search}${url.hash}`);
+    } catch { /* Keep the URL so the selection can be retried. */ }
+  }, [ready, account, projectId, commit, router]);
 
   useEffect(() => {
     if (!projectId) { loadedProject.current = null; return; }
