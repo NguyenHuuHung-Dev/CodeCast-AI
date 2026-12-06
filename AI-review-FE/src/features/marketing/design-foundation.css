@@ -307,21 +307,21 @@
 
 
 /* Homepage: neutral, cinematic palette with accessible contrast in both themes. */
-.public-app .public-design.is-home {
+.public-app .public-design:is(.is-home, .is-about) {
   --s-bg:#fafafa; --s-shell:#fafafa; --s-panel:#fff; --s-fg:#151515;
   --s-muted:#616161; --s-line:#dedede; --s-soft:#f1f1f1; --s-hover:#e9e9e9;
   --s-active:#dedede; --s-accent:#242424; --rl-on-accent:#fff;
   --rl-accent-hover:#454545; --rl-shadow:0 12px 40px rgb(0 0 0 / .045);
   background:var(--s-bg); color:var(--s-fg);
 }
-.dark .public-app .public-design.is-home {
+.dark .public-app .public-design:is(.is-home, .is-about) {
   --s-bg:#101010; --s-shell:#101010; --s-panel:#191919; --s-fg:#f7f7f7;
   --s-muted:#b8b8b8; --s-line:#373737; --s-soft:#242424; --s-hover:#303030;
   --s-active:#383838; --s-accent:#f3f3f3; --rl-on-accent:#111;
   --rl-accent-hover:#d1d1d1;
 }
-.public-app .is-home::before { opacity:0; }
-.public-app .is-home :is(h1,h2) { font-family:var(--font-geist-sans),Arial,sans-serif; font-weight:650; letter-spacing:-.045em; }
+.public-app :is(.is-home, .is-about)::before { opacity:0; }
+.public-app :is(.is-home, .is-about) :is(h1,h2) { font-family:var(--font-geist-sans),Arial,sans-serif; font-weight:650; letter-spacing:-.045em; }
 .public-app .is-home .editorial-hero { background:#151515; color:#fafafa; }
 .public-app .is-home .editorial-hero::before { opacity:.06; mask-image:linear-gradient(90deg,transparent,#000); }
 .is-home .editorial-hero-glow-one { background:radial-gradient(circle,rgb(255 255 255 / .10),transparent 66%); }

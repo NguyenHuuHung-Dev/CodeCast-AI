@@ -90,6 +90,12 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-06 — Đồng bộ màu trang Giới thiệu
+- Áp dụng bảng màu trung tính sáng/tối và kiểu chữ trang chủ cho trang Giới thiệu, giữ nguyên ảnh nhân vật tĩnh.
+- Tệp: `AI-review-FE/src/features/marketing/public-layout.tsx`, `design-foundation.css`.
+- Đã xem trang local ở chế độ sáng/tối, ESLint thành công.
+
+
 ### 2026-12-06 — Kiểm tra landing và cải tiến khung bắt đầu
 - Thiết kế lại khung kêu gọi hành động cuối landing bằng nền tối, chữ và nút tương phản, lời dẫn ngắn; thích ứng màn hình nhỏ và giữ các liên kết hiện có.
 - Tệp: `AI-review-FE/src/features/marketing/landing.tsx`, `design-foundation.css`.
