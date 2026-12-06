@@ -57,7 +57,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    document.documentElement.lang = language;
+    if (!document.documentElement.hasAttribute("data-landing-language")) document.documentElement.lang = language;
     document.documentElement.classList.toggle("dark", theme === "dark");
   }, [language, theme]);
 

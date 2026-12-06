@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowUpRight, Plus } from "lucide-react";
-import { usePreferences } from "@/features/studio/preferences";
+import { LandingLanguageProvider, useLandingPreferences as usePreferences } from "./landing-language";
 import {
   BILLING_PLANS,
   CUSTOM_TOKEN_MAX,
@@ -55,6 +55,14 @@ export function PricingCards() {
 }
 
 export function PricePage() {
+  return (
+    <LandingLanguageProvider>
+      <PricePageContent />
+    </LandingLanguageProvider>
+  );
+}
+
+function PricePageContent() {
   const { t, number } = usePreferences();
   const router = useRouter();
   const [tokenInput, setTokenInput] = useState<string>("2500");

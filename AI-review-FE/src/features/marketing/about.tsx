@@ -3,10 +3,14 @@
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowUpRight, FileCheck2, Film, Lightbulb } from "lucide-react";
-import { usePreferences } from "@/features/studio/preferences";
+import { LandingLanguageProvider, useLandingPreferences as usePreferences } from "./landing-language";
 import { PublicLayout } from "./public-layout";
 
 export function AboutPage() {
+  return <LandingLanguageProvider><AboutPageContent /></LandingLanguageProvider>;
+}
+
+function AboutPageContent() {
   const { t } = usePreferences();
   const values = [
     { icon: FileCheck2, title: t("Hiểu đúng sản phẩm", "Know your product"), text: t("Tập hợp và kiểm tra thông tin từ nguồn trước khi phát triển nội dung.", "Gather and review source information before developing your story.") },
@@ -21,7 +25,10 @@ export function AboutPage() {
         <p>{t("Reviewlab là không gian sáng tạo video giới thiệu sản phẩm cùng AI. Từ một đường link, tìm hiểu sản phẩm và phát triển câu chuyện theo cách của bạn.", "Reviewlab is a space to create product videos with AI. Start with a link, get to know your product and develop a story in your own way.")}</p>
         <Link className="feature-link" href="/signup">{t("Bắt đầu câu chuyện của bạn", "Start your own story")}<ArrowUpRight size={16} aria-hidden="true" /></Link>
       </div>
-      <div className="public-about-art" aria-hidden="true"><span className="public-about-orbit" /><Image src="/images/auth-ai-video.png" alt="" fill sizes="(max-width: 760px) 90vw, 450px" className="public-about-image" /></div>
+      <div className="public-about-art" aria-hidden="true">
+        <span className="public-about-orbit" />
+        <Image src="/images/auth-ai-video.png" alt="" fill sizes="(max-width: 760px) 90vw, 450px" className="public-about-image" />
+      </div>
     </section>
     <section className="public-about-values" aria-labelledby="about-values-title">
       <h2 id="about-values-title">{t("Đơn giản để bắt đầu. Tự do để sáng tạo.", "Simple to start. Free to explore.")}</h2>

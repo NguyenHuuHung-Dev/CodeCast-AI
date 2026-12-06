@@ -21,6 +21,9 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const [pending, setPending] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
+  const [nextPath, setNextPath] = useState("");
+
+  useEffect(() => { queueMicrotask(() => setNextPath(new URLSearchParams(window.location.search).get("next") ?? "")); }, []);
 
   useEffect(() => {
     if (account) router.replace(loginDestination(new URLSearchParams(window.location.search).get("next"), account.role));
@@ -81,7 +84,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           <button className="primary-button" type="submit">{pending ? t("Đang xử lý…", "Please wait…") : signup ? t("Tạo tài khoản", "Create account") : t("Đăng nhập", "Sign in")}</button>
         </fieldset>
       </form>
-      <p className="auth-switch">{signup ? t("Đã có tài khoản?", "Already have an account?") : t("Chưa có tài khoản?", "New here?")} <Link href={signup ? "/login" : "/signup"}>{signup ? t("Đăng nhập", "Sign in") : t("Đăng ký", "Sign up")}</Link></p>
+      <p className="auth-switch">{signup ? t("Đã có tài khoản?", "Already have an account?") : t("Chưa có tài khoản?", "New here?")} <Link href={`${signup ? "/login" : "/signup"}${nextPath ? `?next=${encodeURIComponent(nextPath)}` : ""}`}>{signup ? t("Đăng nhập", "Sign in") : t("Đăng ký", "Sign up")}</Link></p>
       </section>
     </div>
   </main>;
