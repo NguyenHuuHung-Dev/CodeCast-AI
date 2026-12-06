@@ -90,6 +90,12 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-06 — Lối tắt khám phá mẫu
+- Thêm liên kết Xem mẫu ở đầu trang để đi trực tiếp đến thư viện; tiêu đề không bị thanh điều hướng che.
+- Tệp: `AI-review-FE/src/features/marketing/landing.tsx`, kiểu liên kết trong `design-foundation.css`.
+- Kiểm tra: thử liên kết trên trình duyệt, ESLint và TypeScript thành công.
+
+
 ### 2026-12-06 — Tông màu trang chủ Reviewlab
 - Tham khảo Luma: tông đen trắng xám, chữ sans-serif, khoảng trắng và nút nổi bật; áp dụng riêng trang chủ với bảng màu sáng/tối, giữ nội dung và tài nguyên của Reviewlab.
 - Tệp: `AI-review-FE/src/features/marketing/design-foundation.css`, `public-layout.tsx`.

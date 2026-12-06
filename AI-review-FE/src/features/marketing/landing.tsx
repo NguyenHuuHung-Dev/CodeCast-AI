@@ -56,6 +56,7 @@ function CreativeShowcase() {
               <span>{account ? t("Mở Studio", "Open Studio") : t("Bắt đầu sáng tạo", "Start creating")}</span><ArrowUpRight size={18} aria-hidden="true" />
             </Link>
             <a className="editorial-secondary" href="#quy-trinh"><span className="editorial-play"><Play size={13} fill="currentColor" aria-hidden="true" /></span>{t("Khám phá cách hoạt động", "Discover how it works")}</a>
+            <a className="editorial-gallery-link" href="#template-gallery-title">{t("Xem mẫu", "Preview template")} <ArrowUpRight size={15} aria-hidden="true" /></a>
           </div>
           <div className="editorial-proof"><span><Check size={14} /> {t("Từ website của bạn", "From your website")}</span><span><Check size={14} /> {t("Giọng đọc AI", "AI voiceover")}</span><span><Check size={14} /> 9:16 & 16:9</span></div>
         </div>
