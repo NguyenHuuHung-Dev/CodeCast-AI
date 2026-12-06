@@ -353,3 +353,33 @@
 @media(max-width:680px) { .public-app .is-home .editorial-copy h1 { font-size:clamp(43px,11vw,64px); } }
 
 .is-home #template-gallery-title { scroll-margin-top: 105px; }
+
+
+/* Final invitation: a calm, high-contrast finish that scales to small screens. */
+.public-app .is-home .rl-cta-box {
+  position:relative; isolation:isolate; overflow:hidden; min-height:290px;
+  padding:clamp(30px,5vw,64px); border:1px solid #333; border-radius:24px;
+  background:radial-gradient(ellipse at 72% 120%,#444 0,transparent 47%),linear-gradient(120deg,#151515,#222 65%,#101010);
+  color:#fff; box-shadow:0 20px 60px rgb(0 0 0 / .12);
+}
+.is-home .rl-cta-box::after {
+  content:""; position:absolute; z-index:-1; pointer-events:none; width:340px; height:340px;
+  right:23%; top:50%; transform:translateY(-50%); border:1px solid rgb(255 255 255 / .11);
+  border-radius:50%; box-shadow:0 0 0 40px rgb(255 255 255 / .025),0 0 0 80px rgb(255 255 255 / .018);
+}
+.is-home .rl-cta-copy { max-width:560px; }
+.is-home .rl-cta-kicker { display:inline-flex; gap:8px; align-items:center; margin:0 0 20px; color:#c4c4c4; font-size:10px; font-weight:700; letter-spacing:.14em; }
+.is-home .rl-cta-kicker::before { content:""; width:7px; height:7px; background:#eee; border-radius:50%; }
+.public-app .is-home .rl-cta-copy h2 { color:#fff; font-size:clamp(36px,4.5vw,60px); line-height:1.08; }
+.is-home .rl-cta-copy h2 span { color:#bdbdbd; }
+.is-home .rl-cta-description { margin:18px 0 0; color:#d5d5d5; font-size:14px; line-height:1.7; }
+.public-app .is-home .rl-cta-actions .primary-button { min-height:52px; padding:12px 22px; border-radius:999px; border-color:#fff; background:#fff; color:#151515; }
+.public-app .is-home .rl-cta-actions .primary-button:hover { background:#ddd; border-color:#ddd; }
+.public-app .is-home .rl-cta-login { color:#e0e0e0; }
+.public-app .is-home .rl-cta-login:hover { color:#fff; text-decoration:underline; }
+.public-app .is-home .rl-cta-box :is(a,button):focus-visible { outline-color:#fff; }
+@media(max-width:680px) {
+  .public-app .is-home .rl-cta-box { min-height:0; gap:28px; padding:30px 24px; }
+  .is-home .rl-cta-box::after { width:200px; height:200px; right:-70px; top:25%; }
+  .is-home .rl-cta-actions { align-items:flex-start; }
+}

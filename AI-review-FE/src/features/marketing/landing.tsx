@@ -246,11 +246,13 @@ function LandingPageContent() {
         <section className="rl-cta-section public-container" aria-labelledby="cta-title">
           <div className="rl-cta-box">
             <div className="rl-cta-copy">
+              <p className="rl-cta-kicker">{t("TỪ ĐƯỜNG LINK ĐẾN VIDEO", "FROM LINK TO VIDEO")}</p>
               <h2 id="cta-title">
                 {t("Đưa sản phẩm", "Bring your product")}
                 <br />
                 <span>{t("lên khung hình.", "into the frame.")}</span>
               </h2>
+              <p className="rl-cta-description">{t("Bắt đầu nhỏ, với một sản phẩm và một ý tưởng.", "Start small, with one product and one idea.")}</p>
             </div>
             <div className="rl-cta-actions">
               <Link className="primary-button" href={account ? "/creator/create" : "/signup"}>
