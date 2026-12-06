@@ -90,6 +90,10 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-06 — Public landing, demo and languages
+- Refine landing and About, add responsive demo and language selector while retaining existing Studio language support; generated translations need review.
+
+
 ### 2026-12-06 — Public landing design foundation
 - Add editorial design foundations and phase documentation for the public landing.
 

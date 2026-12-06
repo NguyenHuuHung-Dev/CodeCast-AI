@@ -3,185 +3,97 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, ArrowUpRight, Pause, Play } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, Globe, Link2, Play } from "lucide-react";
 import { useAuth } from "@/features/auth/provider";
-import { usePreferences } from "@/features/studio/preferences";
+import { useLandingPreferences as usePreferences } from "./landing-language";
 import { PublicLayout } from "./public-layout";
+import { LandingLanguageProvider } from "./landing-language";
 import { PricingCards } from "./pricing";
 
-type DemoRatio = "9:16" | "16:9";
 type StudioMode = "automation" | "manual";
 
-const DEMO_VIDEOS: Record<DemoRatio, { src: string; poster: string; width: number; height: number }> = {
-  "9:16": {
-    src: "/video-template/s03-centered/9x16.mp4",
-    poster: "/video-template/s03-centered/9x16.png",
-    width: 1080,
-    height: 1920,
-  },
-  "16:9": {
-    src: "/video-template/s03-centered/16x9.mp4",
-    poster: "/video-template/s03-centered/16x9.png",
-    width: 1920,
-    height: 1080,
-  },
-};
-
-const TEMPLATES = [
-  "Swiss Motion Lab",
-  "Kinetic Promo",
-  "Modular SaaS",
-  "Stomp Typo",
-  "Offset Shadow",
-  "Review Pro",
-];
+const SHOWCASE_VIDEO = "/video-template/reviewlab-showcase.mp4";
+const SHOWCASE_POSTER = "/video-template/reviewlab-showcase.jpg";
 
 function CreativeShowcase() {
   const { t } = usePreferences();
   const { account } = useAuth();
-  const [ratio, setRatio] = useState("16:9");
-  const [style, setStyle] = useState("minimal");
-  const [playing, setPlaying] = useState(false);
+  const artworkRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [playIntro, setPlayIntro] = useState(false);
+  const [videoStarted, setVideoStarted] = useState(false);
+
+  const startVideo = () => {
+    setVideoStarted(true);
+    void videoRef.current?.play().catch(() => { /* The video controls remain available. */ });
+  };
+
+  useEffect(() => {
+    const artwork = artworkRef.current;
+    if (!artwork || !window.matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setPlayIntro(true);
+        observer.disconnect();
+      }
+    }, { threshold: 0.25 });
+    observer.observe(artwork);
+    return () => observer.disconnect();
+  }, []);
 
   return (
-    <section className="creative-showcase rl-night" data-style={style} aria-labelledby="hero-title">
-      <div className="showcase-stage">
-        <h1 id="hero-title" className="showcase-title">
-          {t("Creative — Sáng tạo video cùng AI", "Creative — Create videos with AI")}
-        </h1>
-        <div
-          className={`showcase-film${ratio === "9:16" ? " is-portrait" : ""}${playing ? " is-playing" : ""}`}
-          onContextMenu={event => event.preventDefault()}
-        >
-          <Image
-            src="/images/creative-ai-transparent.png"
-            alt={t(
-              "Chữ Creative bằng bạc và trắng, biểu tượng phát video cùng dải phim uốn lượn",
-              "Pearl-white Creative lettering, silver play symbol and flowing filmstrip",
-            )}
-            fill
-            sizes="(max-width: 760px) 80vw, 928px"
-            loading="eager"
-            className="showcase-product"
-            draggable={false}
-            onDragStart={event => event.preventDefault()}
-          />
+    <section className="editorial-hero rl-night" aria-labelledby="hero-title">
+      <div className="editorial-hero-glow editorial-hero-glow-one" aria-hidden="true" />
+      <div className="editorial-hero-glow editorial-hero-glow-two" aria-hidden="true" />
+      <div className="editorial-hero-inner public-container">
+        <div className="editorial-copy">
+          <div className="editorial-kicker"><span className="editorial-kicker-dot" /> {t("TỪ ĐƯỜNG LINK ĐẾN VIDEO", "FROM LINK TO VIDEO")}</div>
+          <h1 id="hero-title">{t("Một đường link.", "One link.")}<br /><em>{t("Một câu chuyện", "A story")}</em><br />{t("đáng xem.", "worth watching.")}</h1>
+          <p className="editorial-description">{t("Biến mọi URL sản phẩm của bạn thành video giới thiệu sản phẩm. Thu thập thông tin, tạo kịch bản và chọn phong cách trong cùng một nơi.", "Turn your website into a product video. Gather information, create a script and choose your style in one place.")}</p>
+          <div className="editorial-actions">
+            <Link className="editorial-primary" href={account ? "/creator/create" : "/signup"}>
+              <span>{account ? t("Mở Studio", "Open Studio") : t("Bắt đầu sáng tạo", "Start creating")}</span><ArrowUpRight size={18} aria-hidden="true" />
+            </Link>
+            <a className="editorial-secondary" href="#quy-trinh"><span className="editorial-play"><Play size={13} fill="currentColor" aria-hidden="true" /></span>{t("Khám phá cách hoạt động", "Discover how it works")}</a>
+          </div>
+          <div className="editorial-proof"><span><Check size={14} /> {t("Từ website của bạn", "From your website")}</span><span><Check size={14} /> {t("Giọng đọc AI", "AI voiceover")}</span><span><Check size={14} /> 9:16 & 16:9</span></div>
+        </div>
+        <div ref={artworkRef} data-intro={playIntro ? "playing" : undefined} className="editorial-art">
+          <div className="editorial-orbit editorial-orbit-one" /><div className="editorial-orbit editorial-orbit-two" />
+          <div className="editorial-link-card"><span className="editorial-link-icon"><Link2 size={16} /></span><div><small>{t("BẮT ĐẦU TỪ MỘT LINK", "IT STARTS WITH A LINK")}</small><strong>reviewAIlab.com</strong></div><span className="editorial-card-check"><Check size={14} /></span></div>
+          <div className="editorial-phone" data-video-started={videoStarted}>
+            <div className="editorial-phone-intro" aria-hidden="true"><Image src="/images/creative-ai-transparent.png" alt="" width={1625} height={968} sizes="(max-width: 900px) 200px, 225px" priority className="editorial-phone-intro-image" /><span>REVIEWLAB STUDIO</span></div>
+            <video ref={videoRef} className="editorial-hero-video" controls playsInline preload="metadata" poster={SHOWCASE_POSTER} aria-label={t("Phát video mẫu Reviewlab", "Play Reviewlab sample video")}><source src={SHOWCASE_VIDEO} type="video/mp4" /></video>
+            {!videoStarted && <button type="button" className="editorial-video-cover" onClick={startVideo} aria-label={t("Phát video mẫu Reviewlab", "Play Reviewlab sample video")}>
+              <span className="editorial-cover-url" aria-hidden="true"><Globe size={18} /><span>reviewAIlab.com</span><ArrowRight size={19} /></span>
+              <span className="editorial-cover-connector" aria-hidden="true"><span><Link2 size={18} /></span></span>
+              <span className="editorial-cover-screen" aria-hidden="true"><span className="editorial-cover-screen-image" /><span className="editorial-cover-play"><Play size={23} fill="currentColor" /></span></span>
+            </button>}
+          </div>
+          <Image src="/images/creative-ai-transparent.png" alt="" width={1625} height={968} sizes="(max-width: 680px) 70vw, (max-width: 1100px) 30vw, 320px" className="editorial-creative-mark" aria-hidden="true" />
         </div>
       </div>
-
-      <div className="showcase-copy">
-        <h2>{t("Sản phẩm của bạn. Sáng tạo cùng AI.", "Your product. Reimagined with AI.")}</h2>
-        <p>
-          {t(
-            "Từ một đường link đến video review chuẩn 9:16 và 16:9. Chọn phong cách, khung hình và bắt đầu ngay trong Studio.",
-            "From a single product link to a 9:16 or 16:9 review video. Pick your style, set the format, and create in the Studio.",
-          )}
-        </p>
-      </div>
-
-      <div className="showcase-controls">
-        <label className="showcase-choice">
-          <span>{t("Phong cách", "Style")}</span>
-          <select
-            aria-label={t("Phong cách minh họa", "Illustration style")}
-            value={style}
-            onChange={event => setStyle(event.target.value)}
-          >
-            <option value="minimal">{t("Tối giản", "Minimal")}</option>
-            <option value="cinema">{t("Điện ảnh", "Cinema")}</option>
-            <option value="editorial">{t("Tạp chí", "Editorial")}</option>
-          </select>
-        </label>
-        <label className="showcase-choice">
-          <span>{t("Khung hình", "Format")}</span>
-          <select
-            aria-label={t("Khung hình minh họa", "Illustration format")}
-            value={ratio}
-            onChange={event => setRatio(event.target.value)}
-          >
-            <option value="16:9">16:9</option>
-            <option value="9:16">9:16</option>
-          </select>
-        </label>
-        <button
-          className="showcase-preview-button"
-          type="button"
-          aria-label={t(
-            playing ? "Dừng chuyển động minh họa" : "Xem chuyển động minh họa",
-            playing ? "Pause illustration animation" : "Play illustration animation",
-          )}
-          onClick={() => setPlaying(!playing)}
-        >
-          {playing ? <Pause size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
-          <span>{t(playing ? "Tạm dừng" : "Xem minh họa", playing ? "Pause" : "Preview")}</span>
-        </button>
-        <Link className="showcase-start" href={account ? "/creator/create" : "/signup"}>
-          {account ? t("Mở Studio", "Open Studio") : t("Bắt đầu sáng tạo", "Start creating")}
-          <ArrowUpRight size={15} aria-hidden="true" />
-        </Link>
-      </div>
+      <div className="editorial-bottom public-container"><span>{t("Ý TƯỞNG CỦA BẠN, CHUYỂN ĐỘNG.", "YOUR IDEAS, IN MOTION.")}</span><span>{t("KHÁM PHÁ BÊN DƯỚI", "SCROLL TO DISCOVER")} <span aria-hidden="true">↓</span></span></div>
     </section>
   );
 }
 
-function MinimalVideoPreview({ ratio }: { ratio: DemoRatio }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const media = DEMO_VIDEOS[ratio];
-
-  useEffect(() => {
-    const el = videoRef.current;
-    if (!el) return;
-    if (Object.hasOwn(HTMLMediaElement.prototype, "loading")) return;
-
-    const savedPoster = el.getAttribute("poster");
-    if (savedPoster) {
-      el.dataset.poster = savedPoster;
-      el.removeAttribute("poster");
-    }
-    el.preload = "none";
-
-    const observer = new IntersectionObserver(
-      (entries, obs) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          if (el.dataset.poster) {
-            el.poster = el.dataset.poster;
-            delete el.dataset.poster;
-          }
-          el.preload = "metadata";
-          obs.unobserve(el);
-        }
-      },
-      { rootMargin: "200px 0px" },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [ratio]);
-
-  return (
-    <div className={`rl-minimal-video-frame${ratio === "9:16" ? " is-portrait" : " is-landscape"}`}>
-      <video
-        key={ratio}
-        ref={videoRef}
-        controls
-        playsInline
-        preload="none"
-        poster={media.poster}
-        width={media.width}
-        height={media.height}
-        {...({ loading: "lazy" } as Record<string, string>)}
-      >
-        <source src={media.src} type="video/mp4" />
-      </video>
-    </div>
-  );
+function MinimalVideoPreview() {
+  return <div className="rl-minimal-video-frame is-landscape">
+    <video controls playsInline preload="none" poster={SHOWCASE_POSTER} width={1920} height={1080}>
+      <source src={SHOWCASE_VIDEO} type="video/mp4" />
+    </video>
+  </div>;
 }
 
 export function LandingPage() {
+  return <LandingLanguageProvider><LandingPageContent /></LandingLanguageProvider>;
+}
+
+function LandingPageContent() {
   const { t } = usePreferences();
   const { account } = useAuth();
   const [mode, setMode] = useState<StudioMode>("automation");
-  const [demoRatio, setDemoRatio] = useState<DemoRatio>("9:16");
 
   const steps = [
     {
@@ -295,12 +207,6 @@ export function LandingPage() {
                 )}
               </div>
 
-              <ul className="rl-template-list" aria-label={t("Các template hỗ trợ", "Supported templates")}>
-                {TEMPLATES.map(name => (
-                  <li key={name}>{name}</li>
-                ))}
-              </ul>
-
               <Link className="rl-inline-cta" href="/creator/create">
                 <span>{t("Mở không gian sáng tạo", "Open Creator Studio")}</span>
                 <ArrowUpRight size={15} aria-hidden="true" />
@@ -309,27 +215,9 @@ export function LandingPage() {
 
             <div className="rl-studio-preview">
               <div className="rl-preview-bar">
-                <span className="rl-preview-label">pdfcraft.app · 1080p</span>
-                <div className="rl-ratio-switch" role="group" aria-label={t("Chọn tỷ lệ video mẫu", "Choose sample ratio")}>
-                  <button
-                    type="button"
-                    className={demoRatio === "9:16" ? "is-active" : undefined}
-                    aria-pressed={demoRatio === "9:16"}
-                    onClick={() => setDemoRatio("9:16")}
-                  >
-                    9:16
-                  </button>
-                  <button
-                    type="button"
-                    className={demoRatio === "16:9" ? "is-active" : undefined}
-                    aria-pressed={demoRatio === "16:9"}
-                    onClick={() => setDemoRatio("16:9")}
-                  >
-                    16:9
-                  </button>
-                </div>
+                <span className="rl-preview-label">{t("Video giới thiệu", "Showcase video")} · 1080p</span>
               </div>
-              <MinimalVideoPreview ratio={demoRatio} />
+              <MinimalVideoPreview />
             </div>
           </div>
         </section>

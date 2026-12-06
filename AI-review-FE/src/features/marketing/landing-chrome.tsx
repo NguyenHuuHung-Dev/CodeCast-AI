@@ -4,10 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Menu } from "@base-ui/react/menu";
-import { ArrowUpRight, Check } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, Globe, Moon, Sun } from "lucide-react";
 import { useAuth } from "@/features/auth/provider";
-import { usePreferences } from "@/features/studio/preferences";
-import { UI_LANGUAGES, normalizeUiLanguage } from "@/features/studio/i18n";
+import { LANDING_LANGUAGES, useLandingPreferences as usePreferences } from "./landing-language";
+import { UI_LANGUAGES } from "@/features/studio/i18n";
 import { initialStudio, type Plan, type User } from "@/features/studio/model";
 import { restoreStudio } from "@/features/studio/storage";
 import { getP1AccessToken } from "@/features/p1-local/auth";
@@ -160,35 +160,32 @@ export function LandingAccountMenu({ summary }: { summary: PublicAccountSummary 
 }
 
 export function LandingSettings() {
-  const { t, language, theme, setLanguage, setTheme } = usePreferences();
-  return <Menu.Root modal={false}>
-    <Menu.Trigger className="public-settings-trigger">{t("Cài đặt", "Settings")}</Menu.Trigger>
+  const { t, language, theme, setLanguage, setTheme, isLanding } = usePreferences();
+  return <>
+  <Menu.Root modal={false}>
+    <Menu.Trigger className="public-settings-trigger public-language-trigger" aria-label={t("Chọn ngôn ngữ", "Choose language")}>
+      <Globe size={16} aria-hidden="true" /><span>{LANDING_LANGUAGES.find(([code]) => code === language)?.[1] ?? UI_LANGUAGES.find(option => option.id === language)?.label ?? "English"}</span><ChevronDown size={13} aria-hidden="true" />
+    </Menu.Trigger>
     <Menu.Portal>
-      <Menu.Positioner align="end" sideOffset={12} className="public-settings-positioner">
-        <Menu.Popup className="public-settings-menu studio-dialog" aria-label={t("Cài đặt", "Settings")}>
+      <Menu.Positioner align="end" sideOffset={10} className="public-settings-positioner">
+        <Menu.Popup className="public-settings-menu public-language-menu studio-dialog" aria-label={t("Ngôn ngữ", "Language")}>
           <Menu.Group>
-            <Menu.GroupLabel className="public-settings-label">{t("Ngôn ngữ", "Language")}</Menu.GroupLabel>
-            <Menu.RadioGroup value={language} onValueChange={value => setLanguage(normalizeUiLanguage(String(value)))}>
-              {UI_LANGUAGES.map(lang => (
-                <Menu.RadioItem key={lang.id} className="public-settings-item" value={lang.id} lang={lang.id}>
-                  {lang.label}
-                  <Menu.RadioItemIndicator><Check size={14} aria-hidden="true" /></Menu.RadioItemIndicator>
+            <Menu.RadioGroup value={language} onValueChange={value => setLanguage(value)}>
+              {(isLanding ? LANDING_LANGUAGES : UI_LANGUAGES.map(option => [option.id, option.label] as const)).map(([code, label]) => (
+                <Menu.RadioItem key={code} className="public-settings-item" value={code} lang={code}>
+                  {label}<Menu.RadioItemIndicator><Check size={14} aria-hidden="true" /></Menu.RadioItemIndicator>
                 </Menu.RadioItem>
               ))}
-            </Menu.RadioGroup>
-          </Menu.Group>
-          <Menu.Separator className="public-settings-separator" />
-          <Menu.Group>
-            <Menu.GroupLabel className="public-settings-label">{t("Giao diện", "Appearance")}</Menu.GroupLabel>
-            <Menu.RadioGroup value={theme} onValueChange={value => setTheme(value)}>
-              <Menu.RadioItem className="public-settings-item" value="light">{t("Sáng", "Light")}<Menu.RadioItemIndicator><Check size={14} aria-hidden="true" /></Menu.RadioItemIndicator></Menu.RadioItem>
-              <Menu.RadioItem className="public-settings-item" value="dark">{t("Tối", "Dark")}<Menu.RadioItemIndicator><Check size={14} aria-hidden="true" /></Menu.RadioItemIndicator></Menu.RadioItem>
             </Menu.RadioGroup>
           </Menu.Group>
         </Menu.Popup>
       </Menu.Positioner>
     </Menu.Portal>
-  </Menu.Root>;
+  </Menu.Root>
+  <button type="button" className="public-settings-trigger public-theme-trigger" aria-label={t("Giao diện", "Appearance")} aria-pressed={theme === "dark"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+      {theme === "dark" ? <Moon size={18} aria-hidden="true" /> : <Sun size={18} aria-hidden="true" />}
+  </button>
+  </>;
 }
 
 export function LandingFooter() {
@@ -197,7 +194,7 @@ export function LandingFooter() {
     <div className="public-container">
       <div className="landing-footer-columns">
         <div className="landing-footer-brand">
-          <Link className="public-brand" href="/" aria-label={t("Reviewlab — Trang chủ", "Reviewlab — Home")}>reviewlab<span>.</span></Link>
+          <Link className="public-brand" href="/" aria-label={`Reviewlab — ${t("Trang chủ", "Home")}`}>reviewlab<span>.</span></Link>
           <p>{t("Hiểu sản phẩm. Tìm góc nhìn.\nKể câu chuyện của bạn.", "Know the product. Find your angle.\nTell your own story.")}</p>
         </div>
         <nav aria-label={t("Liên kết sản phẩm", "Product links")}>

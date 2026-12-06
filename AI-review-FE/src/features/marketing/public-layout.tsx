@@ -6,7 +6,7 @@ import { Fraunces } from "next/font/google";
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowUpRight, Menu, X } from "lucide-react";
 import { useAuth } from "@/features/auth/provider";
-import { usePreferences } from "@/features/studio/preferences";
+import { useLandingPreferences as usePreferences } from "./landing-language";
 import { LandingAccountMenu, LandingFooter, LandingSettings, usePublicAccountSummary } from "./landing-chrome";
 import "./public.css";
 import "./design-foundation.css";
@@ -37,7 +37,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
     <a className="public-skip" href="#main-content">{t("Đến nội dung chính", "Skip to content")}</a>
     <header className={`public-header${pathname === "/" ? " is-overlay" : ""}`}>
       <div className="public-container public-header-inner">
-        <Link className="public-brand" href="/" onClick={() => setMenuOpen(false)} aria-label={t("Reviewlab — Trang chủ", "Reviewlab — Home")}>reviewlab<span>.</span></Link>
+        <Link className="public-brand" href="/" onClick={() => setMenuOpen(false)} aria-label={`Reviewlab — ${t("Trang chủ", "Home")}`}>reviewlab<span>.</span></Link>
         <nav className="public-nav" aria-label={t("Điều hướng chính", "Main navigation")}>
           <Link href="/" aria-current={pathname === "/" ? "page" : undefined}>{t("Trang chủ", "Home")}</Link>
           <Link href="/creator/create">{t("Sáng tạo", "Create")}</Link>
@@ -54,7 +54,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
               <Link className="primary-button nav-start" href="/signup">{t("Bắt đầu", "Get started")}<ArrowUpRight size={15} aria-hidden="true" /></Link>
             </>
           )}
-          <button className="public-menu-toggle" type="button" aria-expanded={menuOpen} aria-controls="public-mobile-menu" aria-label={t(menuOpen ? "Đóng menu" : "Mở menu", menuOpen ? "Close menu" : "Open menu")} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={21} /> : <Menu size={21} />}</button>
+          <button className="public-menu-toggle" type="button" aria-expanded={menuOpen} aria-controls="public-mobile-menu" aria-label={menuOpen ? t("Đóng menu", "Close menu") : t("Mở menu", "Open menu")} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={21} /> : <Menu size={21} />}</button>
         </div>
       </div>
       {menuOpen && <nav id="public-mobile-menu" className="public-mobile-menu public-container" aria-label={t("Điều hướng di động", "Mobile navigation")} onClick={() => setMenuOpen(false)}>
