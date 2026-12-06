@@ -67,6 +67,7 @@ def test_generates_and_stores_revision(client: TestClient, db: FakeDb, gen: Fake
     args = db.last("rpc:create_script_revision")
     assert args["p_content"] == {"scenes": []} and args["p_report"] == {
         "ok": True,
+        "output_language": "vi",
         # input không suy ra được từ PKB được lưu để runner video dựng lại đúng input đã dùng
         "input": {
             "permitted_assets": [{"asset_id": "a1"}],

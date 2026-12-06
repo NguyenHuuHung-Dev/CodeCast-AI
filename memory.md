@@ -92,6 +92,11 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-06 (lần 17) — Vá 7 test cũ ở Worker (`test_gemini_generator.py`, `test_generate_script.py`) để CI GitHub Actions xanh 100%
+- **Nguyên nhân:** Sau đợt bổ sung đa ngôn ngữ (`1bbd3c1`), `GeminiScriptGenerator` truyền thêm `language` vào `generate_script` và gắn `output_language: "vi"` vào `report`, khiến 6 test mock `fake()` ở [test_gemini_generator.py](AI-review-BE/services/worker/tests/api/test_gemini_generator.py) và 1 assertion `p_report` ở [test_generate_script.py](AI-review-BE/services/worker/tests/api/test_generate_script.py) bị lệch chữ ký/kỳ vọng trên CI (`run 47637909512`).
+- **Cách sửa:** Bổ sung tham số `language: str = "vi", **_kwargs: Any` cho hàm mock `fake()` và cập nhật kỳ vọng `"output_language": "vi"` trong 2 file test trên.
+- **Kết quả kiểm tra:** `ruff format --check .` (218 files, pass), `ruff check .` (pass), `pyright` (**0 errors, 0 warnings**), `pytest tests/api/` (**83 passed in 0.86s**); đã commit & push lên `origin/main`.
+
 ### 2026-12-06 (lần 16) — Kiểm tra production build Next.js (`pnpm build`), dọn `.gitignore` & đẩy toàn bộ lên `origin/main`
 - **Tóm tắt:**
   - Chạy production build đầy đủ `corepack pnpm build` (`AI-review-FE`): biên dịch Turbopack thành công trong 6.5s, TypeScript 0 lỗi, tạo đủ 34/34 route tĩnh/động (gồm `/billing`, `/billing/checkout`, `/admin/orders`, `/api/billing/*`).

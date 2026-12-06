@@ -19,7 +19,14 @@ seen: list[Any] = []
 
 
 def patch(monkeypatch: pytest.MonkeyPatch, result: ScriptResult) -> None:
-    async def fake(inp: dict[str, Any], llm: object, *, qa_feedback: Any = None) -> ScriptResult:
+    async def fake(
+        inp: dict[str, Any],
+        llm: object,
+        *,
+        qa_feedback: Any = None,
+        language: str = "vi",
+        **_kwargs: Any,
+    ) -> ScriptResult:
         seen.append(qa_feedback)
         return result
 
@@ -40,7 +47,7 @@ def test_success_maps_content_report_cost(monkeypatch: pytest.MonkeyPatch) -> No
     )
     out = run()
     assert out.content == {"scenes": [1]} and out.cost_breakdown == {"items": [1]}
-    assert out.report == {"warnings": ["w"], "stages": {"initial": {}}}
+    assert out.report == {"warnings": ["w"], "stages": {"initial": {}}, "output_language": "vi"}
 
 
 @pytest.mark.parametrize(
