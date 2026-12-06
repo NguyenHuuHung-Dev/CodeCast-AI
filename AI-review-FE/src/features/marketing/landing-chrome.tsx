@@ -7,6 +7,7 @@ import { Menu } from "@base-ui/react/menu";
 import { ArrowUpRight, Check } from "lucide-react";
 import { useAuth } from "@/features/auth/provider";
 import { usePreferences } from "@/features/studio/preferences";
+import { UI_LANGUAGES, normalizeUiLanguage } from "@/features/studio/i18n";
 import { initialStudio, type Plan, type User } from "@/features/studio/model";
 import { restoreStudio } from "@/features/studio/storage";
 import { getP1AccessToken } from "@/features/p1-local/auth";
@@ -167,9 +168,13 @@ export function LandingSettings() {
         <Menu.Popup className="public-settings-menu studio-dialog" aria-label={t("Cài đặt", "Settings")}>
           <Menu.Group>
             <Menu.GroupLabel className="public-settings-label">{t("Ngôn ngữ", "Language")}</Menu.GroupLabel>
-            <Menu.RadioGroup value={language} onValueChange={value => setLanguage(value)}>
-              <Menu.RadioItem className="public-settings-item" value="vi" lang="vi">Tiếng Việt<Menu.RadioItemIndicator><Check size={14} aria-hidden="true" /></Menu.RadioItemIndicator></Menu.RadioItem>
-              <Menu.RadioItem className="public-settings-item" value="en" lang="en">English<Menu.RadioItemIndicator><Check size={14} aria-hidden="true" /></Menu.RadioItemIndicator></Menu.RadioItem>
+            <Menu.RadioGroup value={language} onValueChange={value => setLanguage(normalizeUiLanguage(String(value)))}>
+              {UI_LANGUAGES.map(lang => (
+                <Menu.RadioItem key={lang.id} className="public-settings-item" value={lang.id} lang={lang.id}>
+                  {lang.label}
+                  <Menu.RadioItemIndicator><Check size={14} aria-hidden="true" /></Menu.RadioItemIndicator>
+                </Menu.RadioItem>
+              ))}
             </Menu.RadioGroup>
           </Menu.Group>
           <Menu.Separator className="public-settings-separator" />

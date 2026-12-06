@@ -1,6 +1,8 @@
+import type { UiLanguage } from "@/features/studio/i18n";
+
 export type StompStoryAngle = "launch-punch" | "pain-fix" | "feature-stomp" | "offer-proof";
 export type StompFormatLength = "teaser" | "ads" | "showcase";
-export type StompLanguage = "en" | "vi";
+export type StompLanguage = UiLanguage;
 export type StompPalettePresetId =
   | "cyber-mint"
   | "crimson-pop"
@@ -10,8 +12,11 @@ export type StompPalettePresetId =
 export type StompTempo = 116 | 128 | 138;
 
 export const STOMP_LANGUAGES: ReadonlyArray<{ id: StompLanguage; label: string; desc: string }> = [
-  { id: "en", label: "English (Chuẩn gốc)", desc: "Từ khóa tiếng Anh ngắn gọn sắc nét như video gốc" },
+  { id: "en", label: "English", desc: "Từ khóa tiếng Anh ngắn gọn sắc nét như video gốc" },
   { id: "vi", label: "Tiếng Việt", desc: "Từ khóa ngắn tiếng Việt IN HOA từ dữ liệu PKB" },
+  { id: "zh", label: "中文", desc: "短促有力的中文关键词" },
+  { id: "hi", label: "हिन्दी", desc: "संक्षिप्त और दमदार हिन्दी कीवर्ड" },
+  { id: "es", label: "Español", desc: "Palabras clave cortas en español" },
 ];
 
 export type StompSceneItem = {

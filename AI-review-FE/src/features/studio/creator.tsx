@@ -7,6 +7,7 @@ import { useWorkspace } from "@/features/content-factory/workspace-provider";
 import { latestKnowledge } from "@/features/content-factory/model";
 import { useStudio } from "./provider";
 import { usePreferences } from "./preferences";
+import { getScriptLanguageOptions, resolveEffectiveScriptLanguage, type UiLanguage } from "./i18n";
 import { Modal } from "./common";
 import { p1AspectRatios, p1Durations, videoVoices, estimateTokens, estimateP1VideoTokens, normalizeSource, productIsConfirmed, requirementsSnapshot, requirementsAreConfirmed, approveRequirements, videoTemplates, templateForStyle, prepareAutomaticDraft, type Draft, type Request, type ProductReview } from "./model";
 import { requestDraft } from "./projects";
@@ -17,11 +18,12 @@ import { useProductProcessing } from "./product-progress";
 import { useAuth } from "@/features/auth/provider";
 import { RequirementsReview } from "./requirements-review";
 import { resolveTemplateDuration, templateCapability } from "@/features/p1-local/modular-config";
+import { TemplatePickerTray, TemplatePickerTrigger } from "./template-picker-modal";
 
 export type P1StartExtra = {
   audioMode?: "music-sfx" | "voiceover";
   sfxSource?: "elevenlabs-fresh" | "default";
-  scriptLanguage?: "en" | "vi";
+  scriptLanguage?: UiLanguage;
 };
 
 const MAX_P1_VIDEO_COUNT = 10;
@@ -49,7 +51,10 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
   const [countInput, setCountInput] = useState<string | null>(null);
   const [p1AudioMode, setP1AudioMode] = useState<"music-sfx" | "voiceover">("music-sfx");
   const [p1SfxSource, setP1SfxSource] = useState<"elevenlabs-fresh" | "default">("elevenlabs-fresh");
-  const [p1ScriptLang, setP1ScriptLang] = useState<"en" | "vi">("en");
+  const [p1ScriptLangChoice, setP1ScriptLangChoice] = useState<UiLanguage | null>(null);
+  const scriptLanguageOptions = getScriptLanguageOptions(language);
+  const effectiveScriptLang = resolveEffectiveScriptLanguage(p1ScriptLangChoice, language);
+  const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const user = users.find(u => u.id === "demo")!;
   const validSource = (() => { try { normalizeSource(draft.sourceUrl); return true; } catch { return false; } })();
   const template = templateForStyle(draft.style);
@@ -166,7 +171,7 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
         {
           audioMode: p1Cap?.audioModeToggle ? p1AudioMode : undefined,
           sfxSource: (!p1Cap?.usesTtsVoice || (p1Cap?.audioModeToggle && p1AudioMode === "music-sfx")) ? p1SfxSource : undefined,
-          scriptLanguage: p1Cap?.supportsLanguage ? p1ScriptLang : undefined,
+          scriptLanguage: effectiveScriptLang,
         },
       );
       return;
@@ -198,7 +203,7 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
   return <div className={`chat-workspace ${!generations.length ? "chat-start" : ""}`} ref={conversationRef}>
     <div className="chat-conversation" aria-label={t("Nội dung dự án", "Project conversation")}>
       <div className="conversation-content">
-        {!generations.length && <div className="chat-empty"><p>{t("Biến đường link thành video.", "Turn a link into a video.")}</p><span>{localP1Start ? (workflowMode === "automation" ? t("Chế độ Automation · Chỉ cần dán link, hệ thống tự động phân tích và xuất video trong một lần.", "Automation mode · Paste a link and the system automatically generates the video in one run.") : t("Chế độ Thủ công · Dán link rồi tùy chỉnh từng bước (6 bước) trước khi xuất video.", "Manual mode · Paste a link and review each of the 6 steps before rendering.")) : t("Dán link và mô tả video bạn muốn tạo.", "Paste a link and describe the video you want.")}</span><button type="button" className="text-button sample-link-button" onClick={() => update({ sourceUrl: "https://aisoeasy.com", productReview: null, notes: t("Giới thiệu AISoEasy cho nhân viên văn phòng, tập trung việc học AI để ứng dụng trong công việc, giọng thân thiện và dễ hiểu.", "Introduce AISoEasy to office workers, focusing on learning AI for work, with a friendly, clear tone."), preparedUrl: "" })}>{t("Thử với AISoEasy", "Try AISoEasy")} <span aria-hidden="true">↗</span></button></div>}
+        {!generations.length && !templatePickerOpen && <div className="chat-empty"><p>{t("Biến đường link thành video.", "Turn a link into a video.")}</p><span>{localP1Start ? (workflowMode === "automation" ? t("Chế độ Automation · Chỉ cần dán link, hệ thống tự động phân tích và xuất video trong một lần.", "Automation mode · Paste a link and the system automatically generates the video in one run.") : t("Chế độ Thủ công · Dán link rồi tùy chỉnh từng bước (6 bước) trước khi xuất video.", "Manual mode · Paste a link and review each of the 6 steps before rendering.")) : t("Dán link và mô tả video bạn muốn tạo.", "Paste a link and describe the video you want.")}</span><button type="button" className="text-button sample-link-button" onClick={() => update({ sourceUrl: "https://aisoeasy.com", productReview: null, notes: t("Giới thiệu AISoEasy cho nhân viên văn phòng, tập trung việc học AI để ứng dụng trong công việc, giọng thân thiện và dễ hiểu.", "Introduce AISoEasy to office workers, focusing on learning AI for work, with a friendly, clear tone."), preparedUrl: "" })}>{t("Thử với AISoEasy", "Try AISoEasy")} <span aria-hidden="true">↗</span></button></div>}
         {generations.map(request => <section className="conversation-turn" key={request.id}>
           <div className="user-message"><a href={request.sourceUrl} target="_blank" rel="noreferrer">{request.sourceUrl}</a>{request.notes && <p>{request.notes}</p>}<ReferenceFiles files={request.references} /></div>
           <div className={`assistant-result video-view-${videoView}`}>
@@ -216,6 +221,25 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
       </div>
     </div>
     <div className="chat-dock">
+      <TemplatePickerTray
+        open={templatePickerOpen}
+        value={template.id}
+        options={(localP1Start ? videoTemplates.slice(0, 13) : videoTemplates).map(item => ({
+          id: item.id,
+          name: t(item.vi, item.en),
+        }))}
+        onSelect={nextId => {
+          const nextStyle = nextId as Draft["style"];
+          const cap = localP1Start ? templateCapability(nextStyle) : null;
+          const nextRatio = cap?.lockedRatio ?? cap?.defaultRatio;
+          update({
+            style: nextStyle,
+            ...(nextRatio ? { ratio: nextRatio } : {}),
+            ...(cap ? { duration: cap.defaultDuration } : {}),
+          });
+        }}
+        onClose={() => setTemplatePickerOpen(false)}
+      />
       <form ref={formRef} onSubmit={generate} className={`chat-composer ${localP1Start ? "local-p1-quick-intake" : ""}`} aria-label={t("Tạo video", "Create video")}>
         <fieldset disabled={!ready || uploading}>
           <div className="composer-top-strip">
@@ -287,19 +311,18 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
                 </select>
               </label>
             )}
-            {p1Cap?.supportsLanguage && (
-              <label className="composer-strip-control">
-                <span>{t("Ngôn ngữ", "Language")}</span>
-                <select
-                  aria-label={t("Ngôn ngữ kịch bản", "Script language")}
-                  value={p1ScriptLang}
-                  onChange={e => setP1ScriptLang(e.target.value as "en" | "vi")}
-                >
-                  <option value="en">English</option>
-                  <option value="vi">Tiếng Việt</option>
-                </select>
-              </label>
-            )}
+            <label className="composer-strip-control">
+              <span>{t("Ngôn ngữ", "Language")}</span>
+              <select
+                aria-label={t("Ngôn ngữ kịch bản", "Script language")}
+                value={effectiveScriptLang}
+                onChange={e => setP1ScriptLangChoice(e.target.value as UiLanguage)}
+              >
+                {scriptLanguageOptions.map(opt => (
+                  <option key={opt.id} value={opt.id}>{opt.label}</option>
+                ))}
+              </select>
+            </label>
             <span className="composer-strip-cost" aria-live="polite" title={t("Token dự kiến (mẫu)", "Estimated tokens (sample)")}>{number(estimate)} <span>token</span></span>
           </div>
           <div className="composer-input-surface">
@@ -320,17 +343,16 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
           </div>
           </div>
           <div className="composer-bottom-strip">
-            <label className="composer-strip-control composer-count-control" title={localP1Start ? t(`Số lượng biến thể video tạo lần lượt (1–${MAX_P1_VIDEO_COUNT})`, `Number of sequential video variants (1–${MAX_P1_VIDEO_COUNT})`) : undefined}><span>{t("Số lượng", "Count")}</span><input type="number" inputMode="numeric" min={1} max={localP1Start ? MAX_P1_VIDEO_COUNT : undefined} step={1} required aria-label={t("Số lượng", "Video count")} value={countInput ?? displayedCount} onFocus={() => setCountInput(String(displayedCount))} onBlur={() => setCountInput(null)} onChange={e => { const text = e.target.value; const count = Number(text); setCountInput(text); if (localP1Start) { if (Number.isSafeInteger(count) && count >= 1 && count <= MAX_P1_VIDEO_COUNT) update({ count }); } else if (Number.isSafeInteger(count) && count > 0 && Number.isSafeInteger(estimateTokens({ ...draft, count }))) update({ count }); }} /><span>video</span></label>
-            <label className="composer-strip-control"><span>Template</span><select aria-label="Template" value={template.id} onChange={e => {
-              const nextStyle = e.target.value as Draft["style"];
-              const cap = localP1Start ? templateCapability(nextStyle) : null;
-              const nextRatio = cap?.lockedRatio ?? cap?.defaultRatio;
-              update({
-                style: nextStyle,
-                ...(nextRatio ? { ratio: nextRatio } : {}),
-                ...(cap ? { duration: cap.defaultDuration } : {}),
-              });
-            }}>{videoTemplates.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
+            <label className="composer-strip-control composer-count-control" title={localP1Start ? t(`Số lượng biến thể video tạo lần lượt (1–${MAX_P1_VIDEO_COUNT})`, `Number of sequential video variants (1–${MAX_P1_VIDEO_COUNT})`) : undefined}><span>{t("Số lượng", "Count")}</span><input type="number" inputMode="numeric" min={1} max={localP1Start ? MAX_P1_VIDEO_COUNT : undefined} step={1} required aria-label={t("Số lượng", "Video count")} value={countInput ?? displayedCount} onFocus={() => setCountInput(String(displayedCount))} onBlur={() => setCountInput(null)} onChange={e => { const text = e.target.value; const count = Number(text); setCountInput(text); if (localP1Start) { if (Number.isSafeInteger(count) && count >= 1 && count <= MAX_P1_VIDEO_COUNT) update({ count }); } else if (Number.isSafeInteger(count) && count > 0 && Number.isSafeInteger(estimateTokens({ ...draft, count }))) update({ count }); }} /><span>{t("video", "video")}</span></label>
+            <label className="composer-strip-control">
+              <span>{t("Template", "Template")}</span>
+              <TemplatePickerTrigger
+                templateName={t(template.vi, template.en)}
+                open={templatePickerOpen}
+                ariaLabel={t("Template", "Template")}
+                onClick={() => setTemplatePickerOpen(prev => !prev)}
+              />
+            </label>
             <label className="composer-strip-control">
               <span>{t("Thời gian", "Duration")}</span>
               <select aria-label={t("Thời gian", "Duration")} value={effectiveDuration} onChange={e => update({ duration: Number(e.target.value) })}>

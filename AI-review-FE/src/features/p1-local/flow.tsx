@@ -10,9 +10,18 @@ import { getSupabase } from "@/lib/supabase/client";
 import { ensureMerchant } from "@/lib/api/pipeline-data";
 import { useAuth } from "@/features/auth/provider";
 import { P1_OPEN_EVENT, P1_PENDING_OPEN_KEY, P1_SESSIONS_EVENT, P1_SESSION_HISTORY_KEY, P1_SESSION_KEY, P1_TITLE_EVENT, readP1Sessions, type P1Session } from "./sessions";
-import { bgmPresets, captionStylePresets, estimateP1VideoTokens, normalizeSource, p1AspectRatios, sceneLayoutOptions, sfxPresets, transitionPresets, videoVoices } from "@/features/studio/model";
+import { bgmPresets, captionStylePresets, estimateP1VideoTokens, normalizeSource, p1AspectRatios, sceneLayoutOptions, sfxPresets, transitionPresets, videoTemplates, videoVoices } from "@/features/studio/model";
 import { usePreferences } from "@/features/studio/preferences";
+import {
+  getScriptLanguageOptions,
+  getUiLanguageLabel,
+  normalizeUiLanguage,
+  resolveEffectiveScriptLanguage,
+  scriptLanguagePromptDirective,
+  type UiLanguage,
+} from "@/features/studio/i18n";
 import { useStudio } from "@/features/studio/provider";
+import { TemplatePickerTray, TemplatePickerTrigger, TemplateSummaryCard } from "@/features/studio/template-picker-modal";
 import {
   MODULAR_FORMAT_LENGTHS,
   MODULAR_INTRO_STYLES,
@@ -247,8 +256,11 @@ const MUSIC_MV_GENRE_OPTIONS = [
 ] as const;
 const MUSIC_MV_LANG_OPTIONS = [
   { id: "bilingual", label: "Song ngữ Anh–Việt" },
-  { id: "en", label: "100% Tiếng Anh" },
-  { id: "vi", label: "100% Tiếng Việt" },
+  { id: "en", label: "English" },
+  { id: "vi", label: "Tiếng Việt" },
+  { id: "zh", label: "中文" },
+  { id: "hi", label: "हिन्दी" },
+  { id: "es", label: "Español" },
 ] as const;
 const MUSIC_MV_LEN_OPTIONS = [
   { id: "short", label: "Nhanh 30s (~480 credits)" },
@@ -566,13 +578,13 @@ function fallbackSceneHeadline(scene: Json, scriptContent: Json): string {
   const words = raw.trim().split(/\s+/u).filter(Boolean);
   return words.slice(0, 8).join(" ").slice(0, 56);
 }
-const stages: Array<[Stage, string]> = [
-  ["intake", "Sản phẩm"],
-  ["crawl", "Thu thập"],
-  ["pkb", "Thông tin"],
-  ["script", "Kịch bản"],
-  ["production", "Giao diện"],
-  ["done", "Tải video"],
+const stages: Array<[Stage, string, string]> = [
+  ["intake", "Sản phẩm", "Product"],
+  ["crawl", "Thu thập", "Collect"],
+  ["pkb", "Thông tin", "Info"],
+  ["script", "Kịch bản", "Script"],
+  ["production", "Giao diện", "Style"],
+  ["done", "Tải video", "Export"],
 ];
 
 const P1_DURATION_INSTRUCTION =
@@ -745,13 +757,13 @@ function idempotency(prefix: string): string {
 const MAX_AUTO_VIDEO_COUNT = 10;
 
 type AutoPhase = "product" | "crawl" | "pkb" | "script" | "render" | "done";
-const AUTO_PHASE_META: Record<AutoPhase, { range: readonly [number, number]; caption: string }> = {
-  product: { range: [8, 16], caption: "Đang khởi tạo không gian dựng video…" },
-  crawl: { range: [18, 44], caption: "Đang phân tích sản phẩm và hình ảnh thực tế…" },
-  pkb: { range: [46, 56], caption: "Đang tổng hợp điểm nổi bật của sản phẩm…" },
-  script: { range: [58, 74], caption: "Đang sáng tạo kịch bản và phối cảnh…" },
-  render: { range: [76, 96], caption: "Đang tạo giọng đọc và kết xuất video MP4…" },
-  done: { range: [100, 100], caption: "Video đã sẵn sàng." },
+const AUTO_PHASE_META: Record<AutoPhase, { range: readonly [number, number]; captionVi: string; captionEn: string }> = {
+  product: { range: [8, 16], captionVi: "Đang khởi tạo không gian dựng video…", captionEn: "Initializing video workspace…" },
+  crawl: { range: [18, 44], captionVi: "Đang phân tích sản phẩm và hình ảnh thực tế…", captionEn: "Analyzing product & capturing real visuals…" },
+  pkb: { range: [46, 56], captionVi: "Đang tổng hợp điểm nổi bật của sản phẩm…", captionEn: "Summarizing product highlights…" },
+  script: { range: [58, 74], captionVi: "Đang sáng tạo kịch bản và phối cảnh…", captionEn: "Writing script & scene plan…" },
+  render: { range: [76, 96], captionVi: "Đang tạo giọng đọc và kết xuất video MP4…", captionEn: "Generating voiceover & rendering MP4 video…" },
+  done: { range: [100, 100], captionVi: "Video đã sẵn sàng.", captionEn: "Video is ready." },
 };
 
 type TourPlaybookId = "auto" | "ai-workspace" | "saas-dashboard" | "creative-editor" | "landing-product";
@@ -799,7 +811,10 @@ function formatClock(totalSeconds: number): string {
 export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   void onReset;
   const { account } = useAuth();
-  const { workflowMode, setWorkflowMode, theme } = usePreferences();
+  const { t, number, language: uiLanguage, workflowMode, setWorkflowMode, theme } = usePreferences();
+  const [scriptLanguageChoice, setScriptLanguageChoice] = useState<UiLanguage | null>(null);
+  const scriptLanguageOptions = getScriptLanguageOptions(uiLanguage);
+  const effectiveScriptLanguage = resolveEffectiveScriptLanguage(scriptLanguageChoice, uiLanguage);
   const { users: studioUsers, ready: studioReady, commit: commitStudio, syncAction: syncStudioAction } = useStudio();
   const studioUser = studioUsers.find(item => item.id === "demo");
   const [accessToken, setAccessToken] = useState<string | null>(null);
@@ -863,6 +878,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const [script, setScript] = useState<Json | null>(null);
   const [feedback, setFeedback] = useState("");
   const [template, setTemplate] = useState(DEFAULT_VIDEO_PREFS.template);
+  const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const [ratio, setRatio] = useState(DEFAULT_VIDEO_PREFS.ratio);
   const [resolution, setResolution] = useState(DEFAULT_VIDEO_PREFS.resolution);
   const [transition, setTransition] = useState(DEFAULT_VIDEO_PREFS.transition);
@@ -950,7 +966,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const [musicMvSource, setMusicMvSource] = useState<"elevenlabs" | "upload">("elevenlabs");
   const [musicMvGenre, setMusicMvGenre] = useState<string>("street-pop-rap");
   const [musicMvCustomPrompt, setMusicMvCustomPrompt] = useState<string>("");
-  const [musicMvLanguage, setMusicMvLanguage] = useState<"bilingual" | "en" | "vi">("bilingual");
+  const [musicMvLanguage, setMusicMvLanguage] = useState<"bilingual" | UiLanguage>("bilingual");
   const [musicMvLength, setMusicMvLength] = useState<"short" | "full">("short");
   const [musicMvSeed, setMusicMvSeed] = useState<number>(1);
   const [musicMvScript, setMusicMvScript] = useState<MusicMvScriptDraft | null>(null);
@@ -963,21 +979,21 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const [musicMvPreferAudioLyrics, setMusicMvPreferAudioLyrics] = useState<boolean>(false);
   const [explainerHostGender, setExplainerHostGender] = useState<"auto" | "female" | "male" | "neutral">("auto");
   const [explainerHostLength, setExplainerHostLength] = useState<"short" | "standard" | "full">("standard");
-  const [explainerHostLanguage, setExplainerHostLanguage] = useState<"vi" | "en">("vi");
+  const [explainerHostLanguage, setExplainerHostLanguage] = useState<UiLanguage>("vi");
   const [explainerHostSeed, setExplainerHostSeed] = useState<number>(1);
   const [explainerHostScript, setExplainerHostScript] = useState<ExplainerHostScriptDraft | null>(null);
   const [explainerHostBrandColor, setExplainerHostBrandColor] = useState<string>("");
   const [explainerHostLoading, setExplainerHostLoading] = useState<boolean>(false);
   const [brandRibbonPalette, setBrandRibbonPalette] = useState<string>("auto");
   const [brandRibbonLength, setBrandRibbonLength] = useState<"short" | "standard" | "full">("standard");
-  const [brandRibbonLanguage, setBrandRibbonLanguage] = useState<"vi" | "en">("vi");
+  const [brandRibbonLanguage, setBrandRibbonLanguage] = useState<UiLanguage>("vi");
   const [brandRibbonSeed, setBrandRibbonSeed] = useState<number>(1);
   const [brandRibbonScript, setBrandRibbonScript] = useState<BrandRibbonScriptDraft | null>(null);
   const [brandRibbonBrandColor, setBrandRibbonBrandColor] = useState<string>("");
   const [brandRibbonLoading, setBrandRibbonLoading] = useState<boolean>(false);
   const [lightGrungePalette, setLightGrungePalette] = useState<string>("auto");
   const [lightGrungeLength, setLightGrungeLength] = useState<"short" | "standard" | "full">("standard");
-  const [lightGrungeLanguage, setLightGrungeLanguage] = useState<"vi" | "en">("vi");
+  const [lightGrungeLanguage, setLightGrungeLanguage] = useState<UiLanguage>("vi");
   const [lightGrungeSeed, setLightGrungeSeed] = useState<number>(1);
   const [lightGrungeScript, setLightGrungeScript] = useState<LightGrungeScriptDraft | null>(null);
   const [lightGrungeBrandColor, setLightGrungeBrandColor] = useState<string>("");
@@ -1100,7 +1116,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             voice?: string;
             audioMode?: KineticAudioMode;
             sfxSource?: SfxSourceMode;
-            scriptLanguage?: "en" | "vi";
+            scriptLanguage?: UiLanguage;
             autoRun?: boolean;
           } | null;
           if (intake?.url) {
@@ -1118,10 +1134,15 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             if (intake.sfxSource === "elevenlabs-fresh" || intake.sfxSource === "default") {
               setSfxSource(intake.sfxSource);
             }
-            if (intake.scriptLanguage) {
-              if (resolvedTpl === "swiss-lab") setSwissLanguage(intake.scriptLanguage);
-              else if (resolvedTpl === "stomp-typo") setStompLanguage(intake.scriptLanguage);
-              else if (resolvedTpl === "light-grunge") setLightGrungeLanguage(intake.scriptLanguage);
+            const resolvedIntakeLang = intake.scriptLanguage ? normalizeUiLanguage(intake.scriptLanguage) : undefined;
+            if (resolvedIntakeLang) {
+              setScriptLanguageChoice(resolvedIntakeLang);
+              setSwissLanguage(resolvedIntakeLang);
+              setStompLanguage(resolvedIntakeLang);
+              setBrandRibbonLanguage(resolvedIntakeLang);
+              setLightGrungeLanguage(resolvedIntakeLang);
+              setExplainerHostLanguage(resolvedIntakeLang);
+              if (resolvedTpl === "music-mv") setMusicMvLanguage(resolvedIntakeLang);
             }
             localStorage.setItem(VIDEO_PREFS_KEY, JSON.stringify({ template: resolvedTpl, ratio: resolvedRatio, resolution: resolvedRes, transition: DEFAULT_VIDEO_PREFS.transition, voice: resolvedVoice }));
             if (intake.autoRun && !autoRunStartedRef.current) {
@@ -1137,7 +1158,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 targetVoice: resolvedVoice,
                 targetAudioMode: intake.audioMode,
                 targetSfxSource: intake.sfxSource,
-                targetScriptLanguage: intake.scriptLanguage,
+                targetScriptLanguage: resolvedIntakeLang,
               });
             }
           }
@@ -1328,6 +1349,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       const result = await post<Json>(`products/${productId}/scripts/${revision}/design-suggest`, {
         template: targetTemplate,
         crawl_job_id: crawlJobId ?? null,
+        language: effectiveScriptLanguage,
       });
       const aiScenes = list(result.scenes);
       const byId = new Map(aiScenes.map(item => [text(item.scene_id), item]));
@@ -1429,7 +1451,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     targetVoice: string;
     targetAudioMode?: KineticAudioMode;
     targetSfxSource?: SfxSourceMode;
-    targetScriptLanguage?: "en" | "vi";
+    targetScriptLanguage?: UiLanguage;
     targetGoal?: string;
     targetAudience?: string;
     targetOwnerContext?: string;
@@ -1462,8 +1484,9 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         : swissLength;
     const resolvedAudioMode: KineticAudioMode = opts.targetAudioMode ?? kineticAudioMode;
     const resolvedSfxSource: SfxSourceMode = opts.targetSfxSource ?? sfxSource;
-    const resolvedStompLang: StompLanguage = opts.targetScriptLanguage ?? stompLanguage;
-    const resolvedSwissLang: SwissLanguage = opts.targetScriptLanguage ?? swissLanguage;
+    const resolvedScriptLang: UiLanguage = opts.targetScriptLanguage ?? effectiveScriptLanguage;
+    const resolvedStompLang: StompLanguage = resolvedScriptLang;
+    const resolvedSwissLang: SwissLanguage = resolvedScriptLang;
     const tplDefaults = TEMPLATE_DEFAULT_COLORS[tpl] ?? TEMPLATE_DEFAULT_COLORS["offset-shadow"];
     const goal = opts.targetGoal ?? videoGoal;
     const aud = (opts.targetAudience ?? audience).trim();
@@ -1515,11 +1538,13 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     if (tpl === "stomp-typo") setStompLength(resolvedStompLen);
     if (tpl === "swiss-lab") setSwissLength(resolvedSwissLen);
     if (opts.targetAudioMode) setKineticAudioMode(opts.targetAudioMode);
-    if (opts.targetScriptLanguage) {
-      if (tpl === "swiss-lab") setSwissLanguage(opts.targetScriptLanguage);
-      else if (tpl === "stomp-typo") setStompLanguage(opts.targetScriptLanguage);
-      else if (tpl === "light-grunge") setLightGrungeLanguage(opts.targetScriptLanguage);
-    }
+    setScriptLanguageChoice(resolvedScriptLang);
+    setSwissLanguage(resolvedScriptLang);
+    setStompLanguage(resolvedScriptLang);
+    setBrandRibbonLanguage(resolvedScriptLang);
+    setLightGrungeLanguage(resolvedScriptLang);
+    setExplainerHostLanguage(resolvedScriptLang);
+    if (tpl === "music-mv") setMusicMvLanguage(resolvedScriptLang);
     setBgColor(tplDefaults.bg);
     setAccentColor(tplDefaults.accent);
     setCardColor(tplDefaults.card);
@@ -1721,6 +1746,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           idempotency_key: idempotency("script"),
           parent_revision: null,
           permitted_assets: permitted,
+          language: resolvedScriptLang,
           content_context: {
             platform: "shorts",
             intent: scriptIntent(goal),
@@ -1729,8 +1755,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             video_description: boundedVideoDescription([
               ownerNote ? `Thông tin chủ sở hữu cung cấp để định hướng, không tự xem là fact: ${ownerNote}` : "",
               captured.length >= 2 ? "Dùng tối thiểu hai permitted_assets khác nhau ở các cảnh để video thật sự giới thiệu sản phẩm; không lặp một ảnh cho toàn video." : "",
-              tpl === "short-countdown" ? "Phong cách short đếm ngược: mở bằng vấn đề thật của sản phẩm, chọn tối đa ba điểm nổi bật có nguồn trong PKB, mỗi cảnh một ý và một thao tác/tư liệu phù hợp. Lời đọc tiếng Việt ngắn, tự nhiên, giàu nhịp, không thêm tính năng hay con số chưa xác minh; kết bằng lời mời hành động. Không đưa số thứ tự vào lời đọc." : "",
-              "Dù website và tư liệu gốc viết bằng tiếng Anh hay ngôn ngữ khác, concept, hook, headline, phụ đề, CTA và toàn bộ narration_segments gửi TTS phải bằng tiếng Việt tự nhiên có dấu để người xem Việt hiểu cách dùng sản phẩm. Giữ nguyên tên thương hiệu, nhãn nút thật và thuật ngữ không nên dịch; diễn đạt lại đúng nghĩa, không thêm claim ngoài PKB.",
+              tpl === "short-countdown" ? "Phong cách short đếm ngược: mở bằng vấn đề thật của sản phẩm, chọn tối đa ba điểm nổi bật có nguồn trong PKB, mỗi cảnh một ý và một thao tác/tư liệu phù hợp. Lời đọc ngắn, tự nhiên, giàu nhịp, không thêm tính năng hay con số chưa xác minh; kết bằng lời mời hành động. Không đưa số thứ tự vào lời đọc." : "",
+              scriptLanguagePromptDirective(resolvedScriptLang),
               P1_DURATION_INSTRUCTION,
               `Thời lượng người dùng chọn lúc bắt đầu: khoảng ${opts.targetDuration} giây; đây là mục tiêu biên tập, video hoàn chỉnh vẫn phải dưới 60 giây và không được thêm claim để kéo dài.`,
               extraInstruction ?? "",
@@ -1836,6 +1862,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             pkb_version: version,
             story_angle: kineticAngle,
             format_length: resolvedKineticLen,
+            language: resolvedScriptLang,
             variation_seed: (kineticSeed || 1) + variantIdx,
             previous_summary: prevVariantSummary,
             crawl_job_id: crawlJobId,
@@ -1887,6 +1914,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             pkb_version: version,
             story_angle: modularAngle,
             format_length: resolvedModularLen,
+            language: resolvedScriptLang,
             variation_seed: (modularSeed || 1) + variantIdx,
             previous_summary: prevVariantSummary,
             crawl_job_id: crawlJobId,
@@ -2056,6 +2084,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             pkb_version: version,
             format_length: compFmt,
             aspect_ratio: resolvedTargetRatio,
+            language: resolvedScriptLang,
             variation_seed: Math.max(1, ((Date.now() + variantIdx * 31) % 97) + 1),
             previous_summary: prevVariantSummary,
             crawl_job_id: crawlJobId,
@@ -2075,7 +2104,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         try {
           setStatus(`Automation: ${batchPrefix}Đang biên đạo dải ruy-băng & kịch bản Brand Ribbon Anthem…`);
           const brFmt = resolvedFmtLen === "short" || resolvedFmtLen === "full" ? resolvedFmtLen : "standard";
-          const brLang = opts.targetScriptLanguage === "en" ? "en" : brandRibbonLanguage;
+          const brLang = resolvedScriptLang;
           const res: Json = await post<Json>(`products/${productId}/brand-ribbon-script`, {
             pkb_version: version,
             format_length: brFmt,
@@ -2102,7 +2131,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         try {
           setStatus(`Automation: ${batchPrefix}Đang biên đạo kịch bản tạp chí giấy Light Grunge Editorial…`);
           const lgFmt = resolvedFmtLen === "short" || resolvedFmtLen === "full" ? resolvedFmtLen : "standard";
-          const lgLang = opts.targetScriptLanguage === "en" ? "en" : lightGrungeLanguage;
+          const lgLang = resolvedScriptLang;
           const res: Json = await post<Json>(`products/${productId}/light-grunge-script`, {
             pkb_version: version,
             format_length: lgFmt,
@@ -2130,7 +2159,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         try {
           setStatus(`Automation: ${batchPrefix}Đang tạo nhân vật Host 2D độc nhất & kịch bản Explainer Host…`);
           const ehFmt = resolvedFmtLen === "short" || resolvedFmtLen === "full" ? resolvedFmtLen : "standard";
-          const ehLang = opts.targetScriptLanguage === "en" ? "en" : explainerHostLanguage;
+          const ehLang = resolvedScriptLang;
           const res: Json = await post<Json>(`products/${productId}/explainer-host-script`, {
             pkb_version: version,
             format_length: ehFmt,
@@ -2162,7 +2191,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             music_genre: musicMvGenre,
             custom_music_prompt: musicMvCustomPrompt.trim() || null,
             format_length: mvFmt,
-            language: musicMvLanguage,
+            language: resolvedScriptLang,
             variation_seed: Math.max(1, ((Date.now() + variantIdx * 29) % 97) + 1),
             previous_summary: prevVariantSummary,
             crawl_job_id: crawlJobId,
@@ -2193,6 +2222,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           const design = await post<Json>(`products/${productId}/scripts/${revision}/design-suggest`, {
             template: tpl,
             crawl_job_id: crawlJobId,
+            language: resolvedScriptLang,
           });
           const aiScenes = list(design.scenes);
           const byId = new Map(aiScenes.map(item => [text(item.scene_id), item]));
@@ -2283,6 +2313,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         n8n_execution_id: "local-direct-runner",
         options: {
           template: tpl,
+          language: resolvedScriptLang,
           transition: cap.usesTransition ? tplFx.transition : "none",
           caption_style: cap.usesCaptionStyle ? tplFx.captionStyle : "clean-minimal",
           aspect_ratio: effectiveAutoRatio,
@@ -2311,21 +2342,21 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           ...(tpl === "light-grunge" ? {
             audio_mode: resolvedAudioMode,
             format_length: resolvedFmtLen === "short" || resolvedFmtLen === "full" ? resolvedFmtLen : "standard",
-            language: opts.targetScriptLanguage === "en" ? "en" : lightGrungeLanguage,
+            language: resolvedScriptLang,
             palette_preset: lightGrungePalette,
             brand_accent: autoBrandAccent || undefined,
           } : {}),
           ...(tpl === "brand-ribbon" ? {
             audio_mode: resolvedAudioMode,
             format_length: resolvedFmtLen === "short" || resolvedFmtLen === "full" ? resolvedFmtLen : "standard",
-            language: opts.targetScriptLanguage === "en" ? "en" : brandRibbonLanguage,
+            language: resolvedScriptLang,
             palette_preset: brandRibbonPalette,
             brand_accent: autoBrandAccent || undefined,
           } : {}),
           ...(tpl === "explainer-host" ? {
             audio_mode: resolvedAudioMode,
             format_length: resolvedFmtLen === "short" || resolvedFmtLen === "full" ? resolvedFmtLen : "standard",
-            language: opts.targetScriptLanguage === "en" ? "en" : explainerHostLanguage,
+            language: resolvedScriptLang,
             host_gender: explainerHostGender,
             brand_accent: autoBrandAccent || undefined,
           } : {}),
@@ -2334,7 +2365,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             music_genre: musicMvGenre,
             custom_music_prompt: musicMvCustomPrompt.trim() || undefined,
             format_length: resolvedFmtLen === "full" ? "full" : "short",
-            language: musicMvLanguage,
+            language: resolvedScriptLang,
             custom_audio_path: musicMvAudioPath || undefined,
             prefer_uploaded_lyrics_from_audio: musicMvPreferAudioLyrics,
             use_elevenlabs_audio: musicMvSource === "elevenlabs",
@@ -3019,6 +3050,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         idempotency_key: idempotency("script"),
         parent_revision: null,
         permitted_assets: permitted,
+        language: effectiveScriptLanguage,
         content_context: {
           platform: "shorts",
           intent: scriptIntent(videoGoal),
@@ -3028,8 +3060,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             ownerContext.trim() ? `Thông tin chủ sở hữu cung cấp để định hướng, không tự xem là fact: ${ownerContext.trim()}` : "",
             preferences.trim() ? `Mong muốn sáng tạo: ${preferences.trim()}` : "",
             assets.length >= 2 ? "Dùng tối thiểu hai permitted_assets khác nhau ở các cảnh để video thật sự giới thiệu sản phẩm; không lặp một ảnh cho toàn video." : "",
-            template === "short-countdown" ? "Phong cách short đếm ngược: mở bằng vấn đề thật của sản phẩm, chọn tối đa ba điểm nổi bật có nguồn trong PKB, mỗi cảnh một ý và một thao tác/tư liệu phù hợp. Lời đọc tiếng Việt ngắn, tự nhiên, giàu nhịp, không thêm tính năng hay con số chưa xác minh; kết bằng lời mời hành động. Không đưa số thứ tự vào lời đọc." : "",
-            "Dù website và tư liệu gốc viết bằng tiếng Anh hay ngôn ngữ khác, concept, hook, headline, phụ đề, CTA và toàn bộ narration_segments gửi TTS phải bằng tiếng Việt tự nhiên có dấu để người xem Việt hiểu cách dùng sản phẩm. Giữ nguyên tên thương hiệu, nhãn nút thật và thuật ngữ không nên dịch; diễn đạt lại đúng nghĩa, không thêm claim ngoài PKB.",
+            template === "short-countdown" ? "Phong cách short đếm ngược: mở bằng vấn đề thật của sản phẩm, chọn tối đa ba điểm nổi bật có nguồn trong PKB, mỗi cảnh một ý và một thao tác/tư liệu phù hợp. Lời đọc ngắn, tự nhiên, giàu nhịp, không thêm tính năng hay con số chưa xác minh; kết bằng lời mời hành động. Không đưa số thứ tự vào lời đọc." : "",
+            scriptLanguagePromptDirective(effectiveScriptLanguage),
             P1_DURATION_INSTRUCTION,
             `Thời lượng người dùng chọn lúc bắt đầu: khoảng ${requestedDuration} giây; đây là mục tiêu biên tập, video hoàn chỉnh vẫn phải dưới 60 giây và không được thêm claim để kéo dài.`,
           ]) || "Tạo video giới thiệu sản phẩm trung thực, dễ hiểu.",
@@ -3053,6 +3085,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         knowledge_version: session.pkbVersion,
         idempotency_key: idempotency("script-revision"),
         parent_revision: session.scriptRevision,
+        language: effectiveScriptLanguage,
         permitted_assets: assets.map(asset => ({
           asset_id: asset.asset_id,
           product_id: session.productId,
@@ -3065,7 +3098,12 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           intent: scriptIntent(videoGoal),
           audience: audience.trim() || null,
           ...(ctaContext ? { cta: ctaContext } : {}),
-          video_description: boundedVideoDescription([`Phản hồi bắt buộc cho revision tiếp theo: ${feedback.trim()}`, P1_DURATION_INSTRUCTION, "Nếu có từ hai permitted_assets, phải dùng tối thiểu hai tư liệu khác nhau."]),
+          video_description: boundedVideoDescription([
+            `Phản hồi bắt buộc cho revision tiếp theo: ${feedback.trim()}`,
+            scriptLanguagePromptDirective(effectiveScriptLanguage),
+            P1_DURATION_INSTRUCTION,
+            "Nếu có từ hai permitted_assets, phải dùng tối thiểu hai tư liệu khác nhau.",
+          ]),
         },
       });
       const revision = Number(generated.revision);
@@ -3111,6 +3149,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         pkb_version: session.pkbVersion,
         story_angle: nextAngle,
         format_length: nextLength,
+        language: effectiveScriptLanguage,
         variation_seed: nextSeed,
         previous_summary: opts?.nextVariation && modularSummary ? modularSummary : null,
         crawl_job_id: session.crawlJobId || null,
@@ -3171,6 +3210,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         pkb_version: session.pkbVersion,
         story_angle: nextAngle,
         format_length: nextLength,
+        language: effectiveScriptLanguage,
         variation_seed: nextSeed,
         previous_summary: opts?.nextVariation && kineticSummary ? kineticSummary : null,
         crawl_job_id: session.crawlJobId || null,
@@ -3397,13 +3437,13 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   async function generateBrandRibbonAiScript(opts?: {
     palette?: string;
     length?: "short" | "standard" | "full";
-    language?: "vi" | "en";
+    language?: UiLanguage;
     nextVariation?: boolean;
   }) {
     if (!session.productId || !session.pkbVersion) return;
     const palette = opts?.palette ?? brandRibbonPalette;
     const length = opts?.length ?? brandRibbonLength;
-    const language = opts?.language ?? brandRibbonLanguage;
+    const language = opts?.language ?? resolveEffectiveScriptLanguage(brandRibbonLanguage, uiLanguage);
     const nextSeed = opts?.nextVariation ? brandRibbonSeed + 1 : brandRibbonSeed;
     setBrandRibbonPalette(palette);
     setBrandRibbonLength(length);
@@ -3439,14 +3479,14 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   async function generateLightGrungeAiScript(opts?: {
     palette?: string;
     length?: "short" | "standard" | "full";
-    language?: "vi" | "en";
+    language?: UiLanguage;
     audioMode?: KineticAudioMode;
     nextVariation?: boolean;
   }) {
     if (!session.productId || !session.pkbVersion) return;
     const palette = opts?.palette ?? lightGrungePalette;
     const length = opts?.length ?? lightGrungeLength;
-    const language = opts?.language ?? lightGrungeLanguage;
+    const language = opts?.language ?? resolveEffectiveScriptLanguage(lightGrungeLanguage, uiLanguage);
     const audioMode = opts?.audioMode ?? kineticAudioMode;
     const nextSeed = opts?.nextVariation ? lightGrungeSeed + 1 : lightGrungeSeed;
     setLightGrungePalette(palette);
@@ -3484,13 +3524,13 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   async function generateExplainerHostAiScript(opts?: {
     gender?: "auto" | "female" | "male" | "neutral";
     length?: "short" | "standard" | "full";
-    language?: "vi" | "en";
+    language?: UiLanguage;
     nextVariation?: boolean;
   }) {
     if (!session.productId || !session.pkbVersion) return;
     const gender = opts?.gender ?? explainerHostGender;
     const length = opts?.length ?? explainerHostLength;
-    const language = opts?.language ?? explainerHostLanguage;
+    const language = opts?.language ?? resolveEffectiveScriptLanguage(explainerHostLanguage, uiLanguage);
     const nextSeed = opts?.nextVariation ? explainerHostSeed + 1 : explainerHostSeed;
     setExplainerHostGender(gender);
     setExplainerHostLength(length);
@@ -3528,7 +3568,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     genre?: string;
     customPrompt?: string;
     length?: "short" | "full";
-    language?: "bilingual" | "en" | "vi";
+    language?: "bilingual" | UiLanguage;
     nextVariation?: boolean;
   }) {
     if (!session.productId || !session.pkbVersion) return;
@@ -3688,6 +3728,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         n8n_execution_id: "local-direct-runner",
         options: {
           template,
+          language: effectiveScriptLanguage,
           transition: cap.usesTransition ? transition : "none",
           caption_style: cap.usesCaptionStyle ? captionStyle : "clean-minimal",
           aspect_ratio: effectiveRatio,
@@ -3715,21 +3756,21 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           ...(template === "light-grunge" ? {
             audio_mode: kineticAudioMode,
             format_length: lightGrungeLength,
-            language: lightGrungeLanguage,
+            language: resolveEffectiveScriptLanguage(lightGrungeLanguage, uiLanguage),
             palette_preset: lightGrungePalette,
             brand_accent: lightGrungeBrandColor || detectedColors[0] || undefined,
           } : {}),
           ...(template === "brand-ribbon" ? {
             audio_mode: kineticAudioMode,
             format_length: brandRibbonLength,
-            language: brandRibbonLanguage,
+            language: resolveEffectiveScriptLanguage(brandRibbonLanguage, uiLanguage),
             palette_preset: brandRibbonPalette,
             brand_accent: brandRibbonBrandColor || detectedColors[0] || undefined,
           } : {}),
           ...(template === "explainer-host" ? {
             audio_mode: kineticAudioMode,
             format_length: explainerHostLength,
-            language: explainerHostLanguage,
+            language: resolveEffectiveScriptLanguage(explainerHostLanguage, uiLanguage),
             host_gender: explainerHostGender,
             brand_accent: explainerHostBrandColor || detectedColors[0] || undefined,
           } : {}),
@@ -3957,7 +3998,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   }
 
   const selectedTemplateName = TEMPLATE_CATALOG.find(item => item.id === template)?.name ?? template;
-  const selectedVoiceName = videoVoices.find(item => item.id === voice)?.vi ?? "Tự động";
+  const selectedVoiceObj = videoVoices.find(item => item.id === voice);
+  const selectedVoiceName = selectedVoiceObj ? t(selectedVoiceObj.vi, selectedVoiceObj.en) : t("Tự động", "Auto");
   const phaseMeta = AUTO_PHASE_META[autoPhase];
   const [minPct, maxPct] = phaseMeta.range;
   const autoProgressPct = autoPhase === "done"
@@ -3965,7 +4007,9 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     : Math.min(maxPct, Math.round(minPct + (maxPct - minPct) * (1 - Math.exp(-autoElapsedSec / 26))));
   const useAutoChatWorkspace = autoRunning || (workflowMode === "automation" && !session.loginRequired && stage !== "intake");
   const displayAutoUrl = autoSubmittedUrl || session.url || url;
-  const autoLiveCaption = (status ? status.replace(/^Automation:\s*/i, "") : "") || phaseMeta.caption;
+  const autoLiveCaption = uiLanguage === "vi"
+    ? ((status ? status.replace(/^Automation:\s*/i, "") : "") || phaseMeta.captionVi)
+    : t(phaseMeta.captionVi, phaseMeta.captionEn);
   const validAutoUrl = (() => {
     try {
       normalizeSource(url);
@@ -4004,7 +4048,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       targetVoice: voice,
       targetAudioMode: cap.audioModeToggle ? kineticAudioMode : undefined,
       targetSfxSource: (!cap.usesTtsVoice || (cap.audioModeToggle && kineticAudioMode === "music-sfx")) ? sfxSource : undefined,
-      targetScriptLanguage: cap.supportsLanguage ? (template === "swiss-lab" ? swissLanguage : stompLanguage) : undefined,
+      targetScriptLanguage: effectiveScriptLanguage,
       targetGoal: videoGoal,
       targetAudience: audience,
       targetOwnerContext: ownerContext,
@@ -4081,7 +4125,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     }
 
     return <div className="chat-workspace local-p1-auto-workspace" ref={autoScrollRef}>
-      <div className="chat-conversation" aria-label="Không gian tạo video tự động">
+      <div className="chat-conversation" aria-label={t("Không gian tạo video tự động", "Automatic video workspace")}>
         <div className="conversation-content local-p1-auto-canvas">
           {displayAutoUrl && (
             <div className="local-p1-auto-prompt-row">
@@ -4092,18 +4136,16 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                   <span>{selectedTemplateName}</span>
                   <span>{effectiveAutoUiRatio}</span>
                   <span>~{effectiveAutoDuration}s</span>
-                  {autoBatchTotal > 1 && <span>{autoBatchTotal} video</span>}
-                  {autoCap.supportsLanguage && (
-                    <span>{(template === "swiss-lab" ? swissLanguage : stompLanguage) === "en" ? "English" : "Tiếng Việt"}</span>
-                  )}
-                  {!autoCap.usesTtsVoice && autoCap.audioBadge && <span>{autoCap.audioBadge}</span>}
-                  {autoCap.audioModeToggle && <span>{kineticAudioMode === "voiceover" ? "Giọng đọc + Nhạc" : "Nhạc + SFX"}</span>}
+                  {autoBatchTotal > 1 && <span>{autoBatchTotal} {t("video", "video")}</span>}
+                  <span>{getUiLanguageLabel(effectiveScriptLanguage)}</span>
+                  {!autoCap.usesTtsVoice && autoCap.audioBadge && <span>{template === "music-mv" ? t("Nhạc AI / Upload", "AI / Upload Music") : t("Chỉ nhạc + SFX", "Music + SFX only")}</span>}
+                  {autoCap.audioModeToggle && <span>{kineticAudioMode === "voiceover" ? t("Giọng đọc + Nhạc", "Voiceover + Music") : t("Nhạc + SFX", "Music + SFX")}</span>}
                 </div>
               </div>
             </div>
           )}
 
-          <section className="local-p1-auto-stage-wrap" aria-label="Danh sách video tự động">
+          <section className="local-p1-auto-stage-wrap" aria-label={t("Danh sách video tự động", "Generated video list")}>
             <div className={`local-p1-auto-tile-grid ${allVertical ? "is-vertical-grid" : "is-landscape-grid"}`}>
               {galleryVideos.map(item => {
                 const vertical = item.ratio === "9:16";
@@ -4121,13 +4163,13 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                     <div className="local-p1-auto-tile-meta">
                       <span className="local-p1-auto-tile-caption">{item.templateName} · {item.ratio} · {item.duration}s</span>
                       <div className="local-p1-auto-tile-links">
-                        <a href={p1MediaUrl(`/api/p1/jobs/${item.jobId}/video`, accessToken)} download={`reviewlab-p1-${item.jobId}.mp4`} title="Tải video MP4">
+                        <a href={p1MediaUrl(`/api/p1/jobs/${item.jobId}/video`, accessToken)} download={`reviewlab-p1-${item.jobId}.mp4`} title={t("Tải video MP4", "Download MP4 video")}>
                           <Download size={12} aria-hidden="true" />
-                          Tải
+                          {t("Tải", "Download")}
                         </a>
-                        <button type="button" onClick={openManualStudio} title="Mở chế độ thủ công">
+                        <button type="button" onClick={openManualStudio} title={t("Mở chế độ thủ công", "Manual studio")}>
                           <SlidersHorizontal size={12} aria-hidden="true" />
-                          Chỉnh
+                          {t("Chỉnh", "Edit")}
                         </button>
                       </div>
                     </div>
@@ -4144,15 +4186,15 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                       type="button"
                       className="local-p1-auto-motion-btn"
                       onClick={() => setAutoMotionPaused(prev => !prev)}
-                      aria-label={autoMotionPaused ? "Phát hiệu ứng lưới sóng" : "Tạm dừng hiệu ứng lưới sóng"}
-                      title={autoMotionPaused ? "Phát hiệu ứng" : "Tạm dừng hiệu ứng"}
+                      aria-label={autoMotionPaused ? t("Phát hiệu ứng lưới sóng", "Resume wave animation") : t("Tạm dừng hiệu ứng lưới sóng", "Pause wave animation")}
+                      title={autoMotionPaused ? t("Phát hiệu ứng lưới sóng", "Resume wave animation") : t("Tạm dừng hiệu ứng lưới sóng", "Pause wave animation")}
                     >
                       {autoMotionPaused ? <Play size={11} aria-hidden="true" /> : <Pause size={11} aria-hidden="true" />}
                     </button>
 
                     <div className="local-p1-auto-minimal-foot" role="status">
                       <span className="local-p1-auto-minimal-label">
-                        {autoBatchTotal > 1 ? `Đang tạo ${autoBatchCurrent}/${autoBatchTotal}…` : "Đang tạo…"}
+                        {autoBatchTotal > 1 ? `${t("Đang tạo…", "Creating…")} ${autoBatchCurrent}/${autoBatchTotal}` : t("Đang tạo…", "Creating…")}
                       </span>
                       <span className="local-p1-auto-minimal-pct">{autoProgressPct}%</span>
                     </div>
@@ -4161,7 +4203,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                       className="local-p1-auto-progress"
                       value={autoProgressPct}
                       max={100}
-                      aria-label="Tiến độ tạo video"
+                      aria-label={t("Tiến độ tạo video", "Video generation progress")}
                     />
                   </div>
                   <div className="local-p1-auto-tile-meta">
@@ -4173,10 +4215,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                         className="local-p1-stop-btn"
                         onClick={() => void stopActiveRun()}
                         disabled={stoppingRun}
-                        title="Dừng dự án đang chạy ngay lập tức"
+                        title={t("Dừng", "Stop")}
                       >
                         <Square size={10} fill="currentColor" aria-hidden="true" />
-                        <span>{stoppingRun ? "Đang dừng…" : "Dừng"}</span>
+                        <span>{stoppingRun ? t("Đang dừng…", "Stopping…") : t("Dừng", "Stop")}</span>
                       </button>
                     </div>
                   </div>
@@ -4188,7 +4230,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                   <div className={`local-p1-auto-frame ${isActiveTileVertical ? "is-vertical" : "is-landscape"}`}>
                     <Wave3DCanvas paused theme={theme} className="local-p1-auto-wave is-dim" />
                     <div className="local-p1-auto-state-overlay" role="status" aria-live="polite">
-                      <p>{session.pkbVersion ? "Đã có dữ liệu sản phẩm. Tiếp tục dựng video ngay?" : "Phiên đã tạm dừng."}</p>
+                      <p>{session.pkbVersion ? t("Đã có dữ liệu sản phẩm. Tiếp tục dựng video ngay?", "Product data is ready. Continue rendering video now?") : t("Phiên đã tạm dừng.", "Session paused.")}</p>
                       <div className="local-p1-auto-frame-actions">
                         <button
                           type="button"
@@ -4202,15 +4244,16 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                             targetDuration: requestedDuration,
                             targetCount: effectiveAutoCount,
                             targetVoice: voice,
+                            targetScriptLanguage: effectiveScriptLanguage,
                             targetGoal: videoGoal,
                             targetAudience: audience,
                             targetOwnerContext: ownerContext,
                           })}
                         >
-                          Tiếp tục
+                          {t("Tiếp tục", "Continue")}
                         </button>
                         <button type="button" className="secondary-button local-p1-auto-mini-btn" onClick={openManualStudio} disabled={busy}>
-                          Thủ công
+                          {t("Thủ công", "Manual")}
                         </button>
                       </div>
                     </div>
@@ -4222,8 +4265,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 <article className="local-p1-auto-tile">
                   <div className={`local-p1-auto-frame ${isActiveTileVertical ? "is-vertical" : "is-landscape"}`}>
                     <div className="local-p1-auto-state-overlay is-error" role="alert">
-                      <strong>Chưa thể tạo video</strong>
-                      <p>{error || "Video chưa đạt kiểm tra đầu ra."}</p>
+                      <strong>{t("Chưa thể tạo video", "Could not create video")}</strong>
+                      <p>{error || t("Video chưa đạt kiểm tra đầu ra.", "Video did not pass output QA.")}</p>
                       <div className="local-p1-auto-frame-actions">
                         <button
                           type="button"
@@ -4237,15 +4280,16 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                             targetDuration: requestedDuration,
                             targetCount: effectiveAutoCount,
                             targetVoice: voice,
+                            targetScriptLanguage: effectiveScriptLanguage,
                             targetGoal: videoGoal,
                             targetAudience: audience,
                             targetOwnerContext: ownerContext,
                           })}
                         >
-                          Thử lại
+                          {t("Thử lại", "Retry")}
                         </button>
                         <button type="button" className="secondary-button local-p1-auto-mini-btn" onClick={openManualStudio} disabled={busy}>
-                          Thủ công
+                          {t("Thủ công", "Manual")}
                         </button>
                       </div>
                     </div>
@@ -4258,20 +4302,30 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       </div>
 
       <div className="chat-dock">
-        <form onSubmit={submitAutoChat} className="chat-composer local-p1-quick-intake" aria-label="Tạo video tự động">
+        <TemplatePickerTray
+          open={templatePickerOpen}
+          value={template}
+          options={TEMPLATE_CATALOG.map(item => ({
+            id: item.id,
+            name: item.name,
+          }))}
+          onSelect={nextId => handleAutoTemplateChange(nextId)}
+          onClose={() => setTemplatePickerOpen(false)}
+        />
+        <form onSubmit={submitAutoChat} className="chat-composer local-p1-quick-intake" aria-label={t("Tạo video tự động", "Create video")}>
           <fieldset disabled={autoRunning || busy}>
             <div className="composer-top-strip">
               <label className="composer-strip-control">
-                <span>Khung hình</span>
+                <span>{t("Khung hình", "Frame")}</span>
                 <select
-                  aria-label="Tỷ lệ khung hình"
+                  aria-label={t("Tỷ lệ khung hình", "Aspect ratio")}
                   value={effectiveAutoUiRatio}
                   disabled={Boolean(autoCap.lockedRatio)}
                   onChange={event => setRatio(event.target.value)}
                 >
                   {p1AspectRatios.map(item => (
                     <option key={item} value={item}>
-                      {autoCap.lockedRatio === item ? `${item} (cố định)` : item}
+                      {autoCap.lockedRatio === item ? `${item} (${t("cố định", "fixed")})` : item}
                     </option>
                   ))}
                 </select>
@@ -4280,9 +4334,9 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               {autoCap.audioModeToggle && (
                 <label className="composer-strip-control composer-voice-control" title="Chọn nhạc + SFX (ElevenLabs hoặc mặc định) hoặc giọng đọc + nhạc.">
                   <AudioLines size={13} aria-hidden="true" />
-                  <span>Âm thanh</span>
+                  <span>{t("Âm thanh", "Audio")}</span>
                   <select
-                    aria-label="Chế độ âm thanh"
+                    aria-label={t("Âm thanh", "Audio")}
                     value={kineticAudioMode === "voiceover" ? "voiceover" : `music-sfx:${sfxSource}`}
                     onChange={event => {
                       const val = event.target.value;
@@ -4294,9 +4348,9 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                       }
                     }}
                   >
-                    <option value="music-sfx:elevenlabs-fresh">Nhạc + SFX · ElevenLabs</option>
-                    <option value="music-sfx:default">Nhạc + SFX · Mặc định</option>
-                    <option value="voiceover">Giọng đọc + Nhạc</option>
+                    <option value="music-sfx:elevenlabs-fresh">{t("Nhạc + SFX · ElevenLabs", "Music + SFX · ElevenLabs")}</option>
+                    <option value="music-sfx:default">{t("Nhạc + SFX · Mặc định", "Music + SFX · Default")}</option>
+                    <option value="voiceover">{t("Giọng đọc + Nhạc", "Voiceover + Music")}</option>
                   </select>
                 </label>
               )}
@@ -4305,19 +4359,19 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 template === "music-mv" ? (
                   <span className="composer-strip-control composer-voice-control" title={autoCap.audioBadge}>
                     <AudioLines size={13} aria-hidden="true" />
-                    <span>Nhạc AI / Upload</span>
+                    <span>{t("Nhạc AI / Upload", "AI / Upload Music")}</span>
                   </span>
                 ) : (
                   <label className="composer-strip-control composer-voice-control" title="Chọn tạo mới hiệu ứng âm thanh bằng ElevenLabs hoặc dùng bộ âm thanh mặc định.">
                     <AudioLines size={13} aria-hidden="true" />
-                    <span>Âm thanh</span>
+                    <span>{t("Âm thanh", "Audio")}</span>
                     <select
-                      aria-label="Nguồn âm thanh"
+                      aria-label={t("Âm thanh", "Audio")}
                       value={sfxSource}
                       onChange={event => setSfxSource(event.target.value as SfxSourceMode)}
                     >
-                      <option value="elevenlabs-fresh">Nhạc + SFX · ElevenLabs</option>
-                      <option value="default">Nhạc + SFX · Mặc định</option>
+                      <option value="elevenlabs-fresh">{t("Nhạc + SFX · ElevenLabs", "Music + SFX · ElevenLabs")}</option>
+                      <option value="default">{t("Nhạc + SFX · Mặc định", "Music + SFX · Default")}</option>
                     </select>
                   </label>
                 )
@@ -4326,49 +4380,53 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               {autoCap.usesTtsVoice && (!autoCap.audioModeToggle || kineticAudioMode === "voiceover") && (
                 <label className="composer-strip-control composer-voice-control">
                   <AudioLines size={13} aria-hidden="true" />
-                  <span>Giọng đọc</span>
-                  <select aria-label="Giọng đọc" value={voice} onChange={event => setVoice(event.target.value)}>
-                    {videoVoices.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                  <span>{t("Giọng đọc", "Voice")}</span>
+                  <select aria-label={t("Giọng đọc", "Voice")} value={voice} onChange={event => setVoice(event.target.value)}>
+                    {videoVoices.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}
                   </select>
                 </label>
               )}
 
-              {autoCap.supportsLanguage && (
-                <label className="composer-strip-control">
-                  <span>Ngôn ngữ</span>
-                  <select
-                    aria-label="Ngôn ngữ kịch bản"
-                    value={template === "swiss-lab" ? swissLanguage : stompLanguage}
-                    onChange={event => {
-                      const nextLang = event.target.value as SwissLanguage;
-                      if (template === "swiss-lab") setSwissLanguage(nextLang);
-                      else setStompLanguage(nextLang);
-                    }}
-                  >
-                    <option value="en">English</option>
-                    <option value="vi">Tiếng Việt</option>
-                  </select>
-                </label>
-              )}
+              <label className="composer-strip-control">
+                <span>{t("Ngôn ngữ", "Language")}</span>
+                <select
+                  aria-label={t("Ngôn ngữ kịch bản", "Script language")}
+                  value={effectiveScriptLanguage}
+                  onChange={event => {
+                    const nextLang = normalizeUiLanguage(event.target.value);
+                    setScriptLanguageChoice(nextLang);
+                    setSwissLanguage(nextLang);
+                    setStompLanguage(nextLang);
+                    setBrandRibbonLanguage(nextLang);
+                    setLightGrungeLanguage(nextLang);
+                    setExplainerHostLanguage(nextLang);
+                    setMusicMvLanguage(nextLang);
+                  }}
+                >
+                  {scriptLanguageOptions.map(opt => (
+                    <option key={opt.id} value={opt.id}>{opt.label}</option>
+                  ))}
+                </select>
+              </label>
 
-              <span className="composer-strip-cost local-p1-auto-dock-state" aria-live="polite" title={`Chi phí dự kiến: ${autoTokenCost.toLocaleString("vi-VN")} token`}>
-                {autoTokenCost.toLocaleString("vi-VN")} <span>token</span>
+              <span className="composer-strip-cost local-p1-auto-dock-state" aria-live="polite" title={`${number(autoTokenCost)} token`}>
+                {number(autoTokenCost)} <span>token</span>
               </span>
             </div>
 
             <div className="composer-input-surface">
               <div className="chat-input-area">
-                <label className="sr-only" htmlFor="auto-source-url">Link sản phẩm</label>
+                <label className="sr-only" htmlFor="auto-source-url">{t("Link sản phẩm", "Paste a product link · required")}</label>
                 <input
                   id="auto-source-url"
                   type="text"
                   inputMode="url"
                   value={url}
                   onChange={event => setUrl(event.target.value)}
-                  placeholder="Dán link sản phẩm để AI tự động tạo video…"
+                  placeholder={t("Dán link sản phẩm để AI tự động tạo video…", "Paste a product link for AI auto video…")}
                   required
                 />
-                <label className="sr-only" htmlFor="auto-note">Ghi chú thêm cho AI</label>
+                <label className="sr-only" htmlFor="auto-note">{t("Ghi chú thêm cho AI", "Optional note for AI: highlights, style, audience…")}</label>
                 <input
                   id="auto-note"
                   type="text"
@@ -4376,27 +4434,27 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                   value={ownerContext}
                   maxLength={500}
                   onChange={event => setOwnerContext(event.target.value)}
-                  placeholder="Ghi chú thêm cho AI (tùy chọn): điểm nhấn, phong cách, khán giả…"
+                  placeholder={t("Ghi chú thêm cho AI (tùy chọn): điểm nhấn, phong cách, khán giả…", "Optional note for AI: highlights, style, audience…")}
                 />
               </div>
 
               <div className="compact-composer-actions">
                 <div className="attachment-action">
                   <button type="button" className="composer-custom-button" onClick={openManualStudio} disabled={autoRunning}>
-                    Chỉnh thủ công ↗
+                    {t("Chỉnh thủ công", "Manual studio")} ↗
                   </button>
                 </div>
                 <div className="compact-build-controls">
-                  <span className="composer-auto-badge">Automation</span>
+                  <span className="composer-auto-badge">{t("Automation", "Automation")}</span>
                   <button
                     type="submit"
                     className="compact-send-button"
-                    aria-label={autoRunning ? "Đang tạo video" : effectiveAutoCount > 1 ? `Tự động tạo ${effectiveAutoCount} video (${autoTokenCost.toLocaleString("vi-VN")} token)` : `Tự động tạo video (${autoTokenCost.toLocaleString("vi-VN")} token)`}
+                    aria-label={autoRunning ? t("Đang tạo…", "Creating…") : effectiveAutoCount > 1 ? `Tự động tạo ${effectiveAutoCount} video (${autoTokenCost.toLocaleString("vi-VN")} token)` : `Tự động tạo video (${autoTokenCost.toLocaleString("vi-VN")} token)`}
                     title={effectiveAutoCount > 1 ? `Tự động tạo ${effectiveAutoCount} video · ${autoTokenCost.toLocaleString("vi-VN")} token` : `Tự động tạo video · ${autoTokenCost.toLocaleString("vi-VN")} token`}
                     disabled={autoRunning || busy || !validAutoUrl || !validAutoCount || insufficientAutoTokens || accountPaused}
                   >
                     {autoRunning ? <span className="local-p1-spinner" aria-hidden="true" /> : <Zap size={13} fill="currentColor" aria-hidden="true" />}
-                    <span>{autoRunning ? (autoBatchTotal > 1 ? `Đang tạo ${autoBatchCurrent}/${autoBatchTotal}…` : "Đang tạo…") : "Tự động"}</span>
+                    <span>{autoRunning ? (autoBatchTotal > 1 ? `${t("Đang tạo…", "Creating…")} ${autoBatchCurrent}/${autoBatchTotal}` : t("Đang tạo…", "Creating…")) : t("Tự động", "Auto run")}</span>
                   </button>
                 </div>
               </div>
@@ -4404,7 +4462,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
 
             <div className="composer-bottom-strip">
               <label className="composer-strip-control composer-count-control" title={`Số lượng biến thể video tạo lần lượt (1–${MAX_AUTO_VIDEO_COUNT})`}>
-                <span>Số lượng</span>
+                <span>{t("Số lượng", "Count")}</span>
                 <input
                   type="number"
                   inputMode="numeric"
@@ -4412,7 +4470,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                   max={MAX_AUTO_VIDEO_COUNT}
                   step={1}
                   required
-                  aria-label="Số lượng video xuất ra"
+                  aria-label={t("Số lượng", "Count")}
                   value={autoVideoCountInput ?? autoVideoCount}
                   onFocus={() => setAutoVideoCountInput(String(autoVideoCount))}
                   onBlur={() => setAutoVideoCountInput(null)}
@@ -4425,25 +4483,28 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                     }
                   }}
                 />
-                <span>video</span>
+                <span>{t("video", "video")}</span>
               </label>
               <label className="composer-strip-control">
-                <span>Template</span>
-                <select aria-label="Template" value={template} onChange={event => handleAutoTemplateChange(event.target.value)}>
-                  {TEMPLATE_CATALOG.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-                </select>
+                <span>{t("Template", "Template")}</span>
+                <TemplatePickerTrigger
+                  templateName={selectedTemplateName}
+                  open={templatePickerOpen}
+                  ariaLabel={t("Template", "Template")}
+                  onClick={() => setTemplatePickerOpen(prev => !prev)}
+                />
               </label>
               <label className="composer-strip-control">
-                <span>Thời gian</span>
-                <select aria-label="Thời gian" value={effectiveAutoDuration} onChange={event => handleAutoDurationChange(Number(event.target.value))}>
+                <span>{t("Thời gian", "Duration")}</span>
+                <select aria-label={t("Thời gian", "Duration")} value={effectiveAutoDuration} onChange={event => handleAutoDurationChange(Number(event.target.value))}>
                   {autoCap.durationOptions.map(opt => (
-                    <option key={opt.seconds} value={opt.seconds}>{opt.labelVi}</option>
+                    <option key={opt.seconds} value={opt.seconds}>{t(opt.labelVi, opt.labelEn)}</option>
                   ))}
                 </select>
               </label>
               <label className="composer-strip-control">
-                <span>Chất lượng</span>
-                <select aria-label="Chất lượng" value={resolution} onChange={event => setResolution(event.target.value)}>
+                <span>{t("Chất lượng", "Quality")}</span>
+                <select aria-label={t("Chất lượng", "Quality")} value={resolution} onChange={event => setResolution(event.target.value)}>
                   <option value="1080p">1080p</option>
                   <option value="720p">720p</option>
                 </select>
@@ -4453,17 +4514,17 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         </form>
         {!validAutoCount && (
           <p role="alert" className="studio-error">
-            Số lượng video xuất ra phải từ 1 đến {MAX_AUTO_VIDEO_COUNT}.
+            {t(`Số lượng video xuất ra phải từ 1 đến ${MAX_AUTO_VIDEO_COUNT}.`, `Video count must be between 1 and ${MAX_AUTO_VIDEO_COUNT}.`)}
           </p>
         )}
         {insufficientAutoTokens && studioUser && (
           <p role="alert" className="studio-error">
-            Không đủ token (cần {autoTokenCost.toLocaleString("vi-VN")} token, hiện còn {studioUser.tokens.toLocaleString("vi-VN")} token).
+            {t(`Không đủ token (cần ${number(autoTokenCost)} token, hiện còn ${number(studioUser.tokens)} token).`, `Insufficient tokens (need ${number(autoTokenCost)}, have ${number(studioUser.tokens)}).`)}
           </p>
         )}
         {accountPaused && (
           <p role="alert" className="studio-error">
-            Tài khoản đang tạm dừng, không thể tạo video.
+            {t("Tài khoản đang tạm dừng, không thể tạo video.", "Account is paused and cannot create videos.")}
           </p>
         )}
       </div>
@@ -4478,22 +4539,22 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           className="secondary-button local-p1-icon-btn local-p1-reload-btn"
           onClick={() => void resume()}
           disabled={busy}
-          title={`Đồng bộ phiên ${session.productId.slice(0, 8)}`}
+          title={`${t("Tải lại trạng thái", "Reload status")} (${session.productId.slice(0, 8)})`}
         >
           <RotateCcw size={13} strokeWidth={2} aria-hidden="true" />
-          Tải lại trạng thái
+          {t("Tải lại trạng thái", "Reload status")}
         </button>
       </div>
     )}
 
-    <nav className="local-p1-stepper-nav" aria-label="Tiến trình tạo video">
+    <nav className="local-p1-stepper-nav" aria-label={t("Tiến trình tạo video", "Video creation steps")}>
       <ol className="local-p1-steps">
-        {stages.map(([key, label], index) => {
+        {stages.map(([key, labelVi, labelEn], index) => {
           const isDone = index < stageIndex;
           const isActive = index === stageIndex;
           return <li key={key} className={isDone ? "done" : isActive ? "active" : ""} aria-current={isActive ? "step" : undefined}>
             <span aria-hidden="true">{isDone ? <Check size={12} strokeWidth={2.7} /> : index + 1}</span>
-            <small>{label}</small>
+            <small>{t(labelVi, labelEn)}</small>
           </li>;
         })}
       </ol>
@@ -4501,7 +4562,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
 
     {status && <p className="local-p1-status" role="status" aria-live="polite">{busy && <span className="local-p1-spinner" aria-hidden="true" />} {status}</p>}
     {error && <div className="local-p1-error" role="alert">
-      <strong>Chưa thể tiếp tục</strong><p>{error}</p>
+      <strong>{t("Chưa thể tiếp tục", "Cannot continue")}</strong><p>{error}</p>
       <div className="local-p1-error-actions">
         {workflowMode === "automation" && url.trim() && stage !== "done" && (
           <button
@@ -4515,17 +4576,18 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               targetDuration: requestedDuration,
               targetCount: effectiveAutoCount,
               targetVoice: voice,
+              targetScriptLanguage: effectiveScriptLanguage,
               targetGoal: videoGoal,
               targetAudience: audience,
               targetOwnerContext: ownerContext,
             })}
             disabled={busy}
           >
-            Thử chạy Automation lại
+            {t("Thử chạy Automation lại", "Retry Automation")}
           </button>
         )}
-        {stage === "production" && session.videoJobId && error.includes("icon Lucide") && <button type="button" className="secondary-button" onClick={retryProduction} disabled={busy}>Thử dựng lại video</button>}
-        {stage === "production" && session.scriptRevision && <button type="button" className="secondary-button" onClick={() => void returnToScript()} disabled={busy}>Quay lại sửa kịch bản</button>}
+        {stage === "production" && session.videoJobId && error.includes("icon Lucide") && <button type="button" className="secondary-button" onClick={retryProduction} disabled={busy}>{t("Thử dựng lại video", "Retry video render")}</button>}
+        {stage === "production" && session.scriptRevision && <button type="button" className="secondary-button" onClick={() => void returnToScript()} disabled={busy}>{t("Quay lại sửa kịch bản", "Back to edit script")}</button>}
       </div>
     </div>}
 
@@ -4533,8 +4595,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       <div className="local-p1-card-title">
         <span aria-hidden="true">1</span>
         <div>
-          <h2 ref={stepHeadingRef} tabIndex={-1}>Cấu hình thu thập sản phẩm</h2>
-          <p>Xác nhận quyền truy cập và định hướng nội dung để AI tạo kịch bản chính xác nhất.</p>
+          <h2 ref={stepHeadingRef} tabIndex={-1}>{t("Cấu hình thu thập sản phẩm", "Product discovery setup")}</h2>
+          <p>{t("Xác nhận quyền truy cập và định hướng nội dung để AI tạo kịch bản chính xác nhất.", "Confirm website access and content direction so AI writes an accurate script.")}</p>
         </div>
       </div>
       <form className="local-p1-form" onSubmit={start}>
@@ -4546,18 +4608,19 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               <span>{selectedTemplateName}</span>
               <span>{templateCapability(template).lockedRatio ?? ratio}</span>
               <span>~{requestedDuration}s</span>
+              <span>{getUiLanguageLabel(effectiveScriptLanguage)}</span>
               <span>
                 {!templateCapability(template).usesTtsVoice
-                  ? (templateCapability(template).audioBadge || "Chỉ nhạc + SFX")
+                  ? (template === "music-mv" ? t("Nhạc AI / Upload", "AI / Upload Music") : t("Chỉ nhạc + SFX", "Music + SFX only"))
                   : templateCapability(template).audioModeToggle && kineticAudioMode === "music-sfx"
-                    ? "Nhạc + SFX"
+                    ? t("Nhạc + SFX", "Music + SFX")
                     : selectedVoiceName}
               </span>
             </div>
           </div>
         ) : (
           <label className="local-p1-field">
-            <span>Link website sản phẩm <b aria-hidden="true">*</b></span>
+            <span>{t("Link website sản phẩm", "Product website link")} <b aria-hidden="true">*</b></span>
             <input
               type="url"
               name="website_url"
@@ -4568,46 +4631,46 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               enterKeyHint="next"
               value={url}
               onChange={event => setUrl(event.target.value)}
-              placeholder="https://san-pham-cua-ban.com"
+              placeholder="https://your-product.com"
             />
           </label>
         )}
 
         <fieldset className="local-p1-discovery-modes">
-          <legend>Quyền truy cập website</legend>
+          <legend>{t("Quyền truy cập website", "Website access")}</legend>
           <button type="button" className={discoveryMode === "public" ? "active" : ""} aria-pressed={discoveryMode === "public"} onClick={() => { setDiscoveryMode("public"); setManualLogin(false); }}>
             <span className="local-p1-mode-ico" aria-hidden="true"><Globe size={15} strokeWidth={2} /></span>
             <div className="local-p1-mode-copy">
-              <strong>Website công khai</strong>
-              <span>Tự động đọc nội dung và chụp màn hình các trang công khai.</span>
+              <strong>{t("Website công khai", "Public website")}</strong>
+              <span>{t("Tự động đọc nội dung và chụp màn hình các trang công khai.", "Automatically read content and capture screenshots of public pages.")}</span>
             </div>
             <i className="local-p1-radio-dot" aria-hidden="true" />
           </button>
           <button type="button" className={discoveryMode === "authenticated" ? "active" : ""} aria-pressed={discoveryMode === "authenticated"} onClick={() => { setDiscoveryMode("authenticated"); setManualLogin(true); }}>
             <span className="local-p1-mode-ico" aria-hidden="true"><Lock size={15} strokeWidth={2} /></span>
             <div className="local-p1-mode-copy">
-              <strong>Cần đăng nhập</strong>
-              <span>Mở trình duyệt để bạn tự đăng nhập/OTP trước khi thu thập.</span>
+              <strong>{t("Cần đăng nhập", "Login required")}</strong>
+              <span>{t("Mở trình duyệt để bạn tự đăng nhập/OTP trước khi thu thập.", "Open a browser so you can sign in / enter OTP before collecting.")}</span>
             </div>
             <i className="local-p1-radio-dot" aria-hidden="true" />
           </button>
         </fieldset>
 
         <fieldset className="local-p1-discovery-modes">
-          <legend>Chế độ cào dữ liệu đầu vào (Research 2 lần)</legend>
+          <legend>{t("Chế độ cào dữ liệu đầu vào (Research 2 lần)", "Input crawling mode (2-pass Research)")}</legend>
           <button type="button" className={enableResearch ? "active" : ""} aria-pressed={enableResearch} onClick={() => setEnableResearch(true)}>
             <span className="local-p1-mode-ico" aria-hidden="true"><Layers size={15} strokeWidth={2} /></span>
             <div className="local-p1-mode-copy">
-              <strong>Cào 2 lần: Máy + AI Research (Khuyên dùng)</strong>
-              <span>Lần 1 cào trực tiếp từ máy (ưu tiên giữ nguyên) + Lần 2 Research web & trang phụ bổ sung phần thiếu.</span>
+              <strong>{t("Cào 2 lần: Máy + AI Research (Khuyên dùng)", "2-pass crawl: Direct + AI Research (Recommended)")}</strong>
+              <span>{t("Lần 1 cào trực tiếp từ máy (ưu tiên giữ nguyên) + Lần 2 Research web & trang phụ bổ sung phần thiếu.", "Pass 1 crawls directly on-device (preserved first) + Pass 2 web & subpage research fills missing facts.")}</span>
             </div>
             <i className="local-p1-radio-dot" aria-hidden="true" />
           </button>
           <button type="button" className={!enableResearch ? "active" : ""} aria-pressed={!enableResearch} onClick={() => setEnableResearch(false)}>
             <span className="local-p1-mode-ico" aria-hidden="true"><Globe size={15} strokeWidth={2} /></span>
             <div className="local-p1-mode-copy">
-              <strong>Cào 1 lần (Chỉ trực tiếp từ máy)</strong>
-              <span>Chỉ lấy dữ liệu Crawl4AI trực tiếp trên website, không chạy lượt Research bổ sung.</span>
+              <strong>{t("Cào 1 lần (Chỉ trực tiếp từ máy)", "1-pass crawl (Direct only)")}</strong>
+              <span>{t("Chỉ lấy dữ liệu Crawl4AI trực tiếp trên website, không chạy lượt Research bổ sung.", "Only crawl directly on the website without running the extra AI Research pass.")}</span>
             </div>
             <i className="local-p1-radio-dot" aria-hidden="true" />
           </button>
@@ -4617,73 +4680,73 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           <div className="local-p1-research-intake">
             <div className="local-p1-grid">
               <label className="local-p1-field">
-                <span>Trọng tâm Research thêm <small>(tùy chọn)</small></span>
+                <span>{t("Trọng tâm Research thêm", "Additional research focus")} <small>({t("tùy chọn", "Optional")})</small></span>
                 <input
                   name="research_focus"
                   maxLength={1000}
                   value={researchFocus}
                   onChange={event => setResearchFocus(event.target.value)}
-                  placeholder="VD: so sánh gói giá, điểm mạnh nổi bật, hạn chế, đối tượng dùng…"
+                  placeholder={t("VD: so sánh gói giá, điểm mạnh nổi bật, hạn chế, đối tượng dùng…", "e.g. compare pricing plans, key strengths, limitations, target users…")}
                 />
               </label>
               <label className="local-p1-field">
-                <span>Link tham khảo bổ sung <small>(tùy chọn, tối đa 5 URL, cách nhau bằng xuống dòng)</small></span>
+                <span>{t("Link tham khảo bổ sung", "Additional reference links")} <small>({t("tùy chọn", "Optional")})</small></span>
                 <textarea
                   name="research_urls"
                   rows={2}
                   value={researchUrlsText}
                   onChange={event => setResearchUrlsText(event.target.value)}
-                  placeholder={"https://docs.sanpham.com/pricing\nhttps://www.producthunt.com/posts/..."}
+                  placeholder={"https://docs.example.com/pricing\nhttps://www.producthunt.com/posts/..."}
                 />
               </label>
             </div>
             <p className="local-p1-research-rule">
               <Check size={13} strokeWidth={2.4} aria-hidden="true" />
-              <span>Quy tắc hợp nhất: dữ liệu <strong>cào trực tiếp từ máy (Lần 1)</strong> luôn được ưu tiên tuyệt đối; Research (Lần 2) chỉ bổ sung thông tin còn thiếu và không bao giờ ghi đè giá/mô tả trực tiếp.</span>
+              <span>{t("Quy tắc hợp nhất: dữ liệu cào trực tiếp từ máy (Lần 1) luôn được ưu tiên tuyệt đối; Research (Lần 2) chỉ bổ sung thông tin còn thiếu và không bao giờ ghi đè giá/mô tả trực tiếp.", "Merge rule: direct on-device crawl data (Pass 1) always takes priority; Research (Pass 2) only fills missing info and never overwrites direct pricing or descriptions.")}</span>
             </p>
           </div>
         )}
 
         <div className="local-p1-grid">
           <label className="local-p1-field">
-            <span>Mục tiêu video</span>
+            <span>{t("Mục tiêu video", "Video goal")}</span>
             <select name="video_goal" value={videoGoal} onChange={event => setVideoGoal(event.target.value)}>
-              <option value="brand">Nhận diện thương hiệu</option>
-              <option value="sales">Thúc đẩy mua hàng</option>
-              <option value="traffic">Đưa người xem về website</option>
-              <option value="education">Giải thích sản phẩm</option>
-              <option value="follow">Tăng theo dõi</option>
+              <option value="brand">{t("Nhận diện thương hiệu", "Brand awareness")}</option>
+              <option value="sales">{t("Thúc đẩy mua hàng", "Drive sales")}</option>
+              <option value="traffic">{t("Đưa người xem về website", "Drive website traffic")}</option>
+              <option value="education">{t("Giải thích sản phẩm", "Product explainer")}</option>
+              <option value="follow">{t("Tăng theo dõi", "Grow followers")}</option>
             </select>
           </label>
           <label className="local-p1-field">
-            <span>Khán giả hướng tới <small>(tùy chọn)</small></span>
-            <input name="audience" value={audience} maxLength={500} onChange={event => setAudience(event.target.value)} placeholder="VD: chủ shop online, sinh viên, nhân viên văn phòng…" />
+            <span>{t("Khán giả hướng tới", "Target audience")} <small>({t("tùy chọn", "Optional")})</small></span>
+            <input name="audience" value={audience} maxLength={500} onChange={event => setAudience(event.target.value)} placeholder={t("VD: chủ shop online, sinh viên, nhân viên văn phòng…", "e.g. online store owners, students, office workers…")} />
           </label>
         </div>
 
         <label className="local-p1-field">
-          <span>Ghi chú thêm cho AI <small>(tùy chọn)</small></span>
-          <textarea name="owner_context" rows={2} maxLength={4000} value={ownerContext} onChange={event => setOwnerContext(event.target.value)} placeholder="Tính năng muốn nhấn mạnh, điểm khác biệt hoặc giọng điệu mong muốn…" />
+          <span>{t("Ghi chú thêm cho AI", "Additional notes for AI")} <small>({t("tùy chọn", "Optional")})</small></span>
+          <textarea name="owner_context" rows={2} maxLength={4000} value={ownerContext} onChange={event => setOwnerContext(event.target.value)} placeholder={t("Tính năng muốn nhấn mạnh, điểm khác biệt hoặc giọng điệu mong muốn…", "Key features to highlight, differentiators, or preferred tone…")} />
         </label>
 
         {discoveryMode === "authenticated" && (
-          <p className="local-p1-hint-box">Mật khẩu và OTP được bạn tự nhập trực tiếp trên website thật, không lưu trong Reviewlab.</p>
+          <p className="local-p1-hint-box">{t("Mật khẩu và OTP được bạn tự nhập trực tiếp trên website thật, không lưu trong Reviewlab.", "Passwords and OTPs are entered directly on the real website and never stored in Reviewlab.")}</p>
         )}
 
         <div className="local-p1-footer-bar">
           <details className="local-p1-disclosure local-p1-disclosure-inline">
-            <summary>Chi tiết an toàn & cấu hình mặc định</summary>
-            <p>Cấu hình khởi tạo: <strong>{selectedTemplateName}</strong> · {ratio} · ~{requestedDuration}s · {selectedVoiceName} (có thể đổi tự do ở bước Giao diện). AI chỉ đọc trang công khai và không thực hiện hành động thay đổi dữ liệu.</p>
+            <summary>{t("Chi tiết an toàn & cấu hình mặc định", "Safety details & default configuration")}</summary>
+            <p><strong>{selectedTemplateName}</strong> · {ratio} · ~{requestedDuration}s · {getUiLanguageLabel(effectiveScriptLanguage)} · {selectedVoiceName}</p>
           </details>
           <button type="submit" className="primary-button local-p1-cta-btn" enterKeyHint="next" disabled={busy}>
             {workflowMode === "automation" && discoveryMode === "public" ? (
               <>
                 <Zap size={14} strokeWidth={2.2} aria-hidden="true" />
-                Chạy tự động ra video
+                {t("Chạy tự động ra video", "Run automatic video generation")}
               </>
             ) : (
               <>
-                Bắt đầu phân tích
+                {t("Bắt đầu phân tích", "Start analysis")}
                 <ArrowRight size={14} strokeWidth={2.2} aria-hidden="true" />
               </>
             )}
@@ -4696,12 +4759,12 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       <div className="local-p1-card-title">
         <span aria-hidden="true">2</span>
         <div>
-          <h2 ref={stepHeadingRef} tabIndex={-1}>Mở Chrome thật & Quay thao tác (Thủ công + AI)</h2>
-          <p>Mở Google Chrome thật với hồ sơ lưu đăng nhập (không bị chặn bởi Chromium tự động), kết hợp bạn tự bấm và AI tự khám phá để xuất ra một video thô.</p>
+          <h2 ref={stepHeadingRef} tabIndex={-1}>{t("Mở Chrome thật & Quay thao tác (Thủ công + AI)", "Open real Chrome & Record walkthrough (Manual + AI)")}</h2>
+          <p>{t("Mở Google Chrome thật với hồ sơ lưu đăng nhập (không bị chặn bởi Chromium tự động), kết hợp bạn tự bấm và AI tự khám phá để xuất ra một video thô.", "Open real Google Chrome with a saved login profile, combining manual actions and AI exploration into a raw walkthrough video.")}</p>
         </div>
       </div>
       <div className="local-p1-url-banner">
-        <span className="local-p1-url-tag">Trang mục tiêu</span>
+        <span className="local-p1-url-tag">{t("Trang mục tiêu", "Target page")}</span>
         <strong className="local-p1-url-value">{browserUrl || session.loginUrl}</strong>
       </div>
 
@@ -4709,28 +4772,28 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         <div className="local-p1-chrome-head">
           <div className="local-p1-chrome-badges">
             <span className={`local-p1-chrome-dot ${browserOpen ? "open" : ""}`}>
-              {browserOpen ? "Chrome đang mở" : "Chưa mở Chrome"}
+              {browserOpen ? t("Chrome đang mở", "Chrome open") : t("Chưa mở Chrome", "Chrome closed")}
             </span>
             {isRecording && (
               <span className="local-p1-chrome-dot recording">
-                Đang ghi · {recordingSeconds.toFixed(0)}s
+                {t("Đang ghi", "Recording")} · {recordingSeconds.toFixed(0)}s
               </span>
             )}
             {browserMode && (
               <span>
                 {browserMode === "chrome_profile"
-                  ? "Chrome thật · Hồ sơ lưu đăng nhập"
+                  ? "Chrome Profile"
                   : browserMode === "cdp_external"
-                    ? "Chrome ngoài (CDP)"
-                    : "Trình duyệt dự phòng"}
+                    ? "Chrome (CDP)"
+                    : "Fallback Browser"}
               </span>
             )}
-            <span>Ảnh mốc: <strong>{capturedScreenshots}</strong></span>
-            <span>Bước AI: <strong>{aiStepsCompleted}</strong></span>
+            <span>{t("Ảnh mốc:", "Snapshots:")} <strong>{capturedScreenshots}</strong></span>
+            <span>{t("Bước AI:", "AI steps:")} <strong>{aiStepsCompleted}</strong></span>
           </div>
           <button type="button" className="secondary-button local-p1-btn-inline" onClick={openLogin} disabled={busy}>
             <Globe size={14} strokeWidth={2} />
-            {browserOpen ? "Mở lại Chrome thật" : "1. Mở Chrome thật"}
+            {browserOpen ? t("Mở lại Chrome thật", "Reopen real Chrome") : t("1. Mở Chrome thật", "1. Open real Chrome")}
           </button>
         </div>
 
@@ -4742,20 +4805,20 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               onChange={e => setUseChromeProfile(e.target.checked)}
               disabled={busy}
             />
-            <span>Dùng hồ sơ Chrome lưu đăng nhập (Google đăng nhập 1 lần dùng lại)</span>
+            <span>{t("Dùng hồ sơ Chrome lưu đăng nhập (Google đăng nhập 1 lần dùng lại)", "Use saved Chrome login profile (sign in to Google once and reuse)")}</span>
           </label>
           <button
             type="button"
             className="secondary-button"
             onClick={() => setShowAdvancedChrome(v => !v)}
           >
-            {showAdvancedChrome ? "Ẩn CDP nâng cao" : "Gắn Chrome qua CDP URL"}
+            {showAdvancedChrome ? t("Ẩn CDP nâng cao", "Hide advanced CDP") : t("Gắn Chrome qua CDP URL", "Attach Chrome via CDP URL")}
           </button>
         </div>
 
         {showAdvancedChrome && (
           <label className="local-p1-field">
-            <span>CDP URL của Chrome đang mở sẵn <small>(tùy chọn — bỏ trống để tự mở Chrome)</small></span>
+            <span>CDP URL <small>({t("tùy chọn", "Optional")})</small></span>
             <input
               type="url"
               value={customCdpUrl}
@@ -4776,7 +4839,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 disabled={busy || !browserOpen}
               >
                 <Play size={14} strokeWidth={2.2} />
-                2. Bắt đầu ghi thao tác
+                {t("2. Bắt đầu ghi thao tác", "2. Start recording")}
               </button>
             ) : (
               <button
@@ -4786,7 +4849,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 disabled={busy || aiTourRunning}
               >
                 <Square size={13} strokeWidth={2.2} />
-                Dừng & xuất video thô ({recordingSeconds.toFixed(0)}s)
+                {t("Dừng & xuất video thô", "Stop & export raw video")} ({recordingSeconds.toFixed(0)}s)
               </button>
             )}
 
@@ -4797,7 +4860,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               disabled={busy || !browserOpen || aiTourRunning}
             >
               {aiTourRunning ? <i className="local-p1-spinner" aria-hidden="true" /> : <Sparkles size={14} strokeWidth={2} />}
-              {aiTourRunning ? "AI đang thao tác…" : "AI tự thao tác khám phá"}
+              {aiTourRunning ? t("AI đang thao tác…", "AI is exploring…") : t("AI tự thao tác khám phá", "AI auto-explore")}
             </button>
 
             <button
@@ -4807,13 +4870,13 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               disabled={busy || !browserOpen}
             >
               <Camera size={14} strokeWidth={2} />
-              Chụp mốc hiện tại
+              {t("Chụp mốc hiện tại", "Capture snapshot")}
             </button>
           </div>
 
           <div className="local-p1-grid">
             <label className="local-p1-field">
-              <span>Bộ mẫu thao tác AI <small>(theo nhóm web)</small></span>
+              <span>{t("Bộ mẫu thao tác AI", "AI tour playbook")}</span>
               <select
                 value={aiTourPlaybook}
                 onChange={e => setAiTourPlaybook(e.target.value as TourPlaybookId)}
@@ -4825,12 +4888,12 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               </select>
             </label>
             <label className="local-p1-field">
-              <span>Trọng tâm AI Tour / Nhãn mốc ảnh <small>(tùy chọn)</small></span>
+              <span>{t("Trọng tâm AI Tour / Nhãn mốc ảnh", "AI tour focus / snapshot label")} <small>({t("tùy chọn", "Optional")})</small></span>
               <input
                 type="text"
                 value={aiTourFocus}
                 onChange={e => setAiTourFocus(e.target.value)}
-                placeholder="VD: mở Model, gõ thanh chat, qua Gallery"
+                placeholder="Model, Chat, Gallery…"
                 disabled={busy}
               />
             </label>
@@ -4843,7 +4906,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               onChange={e => setAiTourAutoStop(e.target.checked)}
               disabled={busy}
             />
-            <span>Tự dừng &amp; xuất video ngay khi AI quay xong (~15–20s; bỏ chọn để tự thao tác nối tiếp)</span>
+            <span>{t("Tự dừng & xuất video ngay khi AI quay xong (~15–20s; bỏ chọn để tự thao tác nối tiếp)", "Auto-stop & export video when AI finishes")}</span>
           </label>
 
           <label className="local-p1-chrome-check">
@@ -4853,7 +4916,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               onChange={e => setAiTourSliceClips(e.target.checked)}
               disabled={busy}
             />
-            <span>Tự cắt 5–6 phân cảnh (xuất cả clip .mp4 và ảnh .png theo từng vùng)</span>
+            <span>{t("Tự cắt 5–6 phân cảnh (xuất cả clip .mp4 và ảnh .png theo từng vùng)", "Auto-slice 5–6 scenes (.mp4 clips & .png stills)")}</span>
           </label>
 
           <label className="local-p1-chrome-check">
@@ -4863,11 +4926,11 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               onChange={e => setAiTourSmartZoom(e.target.checked)}
               disabled={busy || !aiTourSliceClips}
             />
-            <span>Smart-Zoom-Smart vùng nhỏ (zoom cận nút/menu/chat → nhả toàn cảnh xem kết quả; giữ nguyên toàn cảnh cho overview/scroll)</span>
+            <span>{t("Smart-Zoom-Smart vùng nhỏ (zoom cận nút/menu/chat → nhả toàn cảnh xem kết quả; giữ nguyên toàn cảnh cho overview/scroll)", "Smart-Zoom-Smart small UI regions")}</span>
           </label>
 
           <label className="local-p1-field" style={{ maxWidth: 340 }}>
-            <span>Tốc độ clip tách <small>(tua nhẹ hậu kỳ)</small></span>
+            <span>{t("Tốc độ clip tách", "Sliced clip speed")}</span>
             <select
               value={aiTourPlaybackSpeed}
               onChange={e => setAiTourPlaybackSpeed(Number(e.target.value) || 1.0)}
@@ -4886,7 +4949,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               onChange={e => setPrivacyBlur(e.target.checked)}
               disabled={busy}
             />
-            <span>Tự làm mờ avatar, email, mật khẩu và API key (giữ rõ khung Prompt &amp; chức năng)</span>
+            <span>{t("Tự làm mờ avatar, email, mật khẩu và API key (giữ rõ khung Prompt & chức năng)", "Auto-blur avatars, emails, passwords & API keys")}</span>
           </label>
         </div>
 
@@ -4895,7 +4958,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             <div className="local-p1-raw-preview-head">
               <strong className="local-p1-btn-inline">
                 <Video size={15} strokeWidth={2} />
-                Video thô thao tác {rawRecordingDuration > 0 ? `(${rawRecordingDuration.toFixed(1)}s)` : ""}
+                {t("Video thô thao tác", "Raw walkthrough video")} {rawRecordingDuration > 0 ? `(${rawRecordingDuration.toFixed(1)}s)` : ""}
               </strong>
               <a
                 className="secondary-button local-p1-btn-inline"
@@ -4903,7 +4966,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 download={`raw-walkthrough-${session.productId}.mp4`}
               >
                 <Download size={14} strokeWidth={2} />
-                Tải video thô (.mp4)
+                {t("Tải video thô (.mp4)", "Download raw video (.mp4)")}
               </a>
             </div>
             <video
@@ -4916,7 +4979,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             {sceneClips.length > 0 && (
               <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
                 <small style={{ fontWeight: 600 }}>
-                  Đã tách {sceneClips.length} phân cảnh ({sceneClips.filter(c => c.zoom_mode === "smart_zoom").length} zoom · {sceneClips.filter(c => c.zoom_mode !== "smart_zoom").length} toàn cảnh):
+                  {sceneClips.length} clips ({sceneClips.filter(c => c.zoom_mode === "smart_zoom").length} zoom · {sceneClips.filter(c => c.zoom_mode !== "smart_zoom").length} wide):
                 </small>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                   {sceneClips.map(clip => (
@@ -4932,7 +4995,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                       <span>{clip.label}</span>
                       <span>· {clip.duration_s.toFixed(1)}s</span>
                       {clip.playback_speed && clip.playback_speed > 1.01 ? <span>· {clip.playback_speed}x</span> : null}
-                      <span>· {clip.zoom_mode === "smart_zoom" ? "zoom" : "toàn cảnh"}</span>
+                      <span>· {clip.zoom_mode === "smart_zoom" ? "zoom" : "wide"}</span>
                     </a>
                   ))}
                 </div>
@@ -4942,14 +5005,9 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         )}
       </div>
 
-      <ol className="local-p1-checklist">
-        <li>Bấm <strong>Mở Chrome thật</strong> và đăng nhập trực tiếp trên trang web (ví dụ Google AI Studio, chỉ cần đăng nhập 1 lần).</li>
-        <li>Bấm <strong>AI tự thao tác khám phá</strong> (AI sẽ phân tích ảnh chụp &amp; chọn điểm click <em>trước khi</em> quay ~15–20s) hoặc bấm <strong>Bắt đầu ghi thao tác</strong> để tự bấm bằng tay / kết hợp cả hai.</li>
-        <li>Xem trước hoặc tải <strong>video thô .mp4</strong> ngay bên dưới, rồi bấm <strong>Hoàn tất &amp; đưa vào cào dữ liệu →</strong>.</li>
-      </ol>
       <div className="local-p1-actions">
         <button type="button" className="primary-button" onClick={finishLogin} disabled={busy}>
-          Hoàn tất & đưa vào cào dữ liệu →
+          {t("Hoàn tất & đưa vào cào dữ liệu →", "Finish & start crawling →")}
         </button>
       </div>
     </section>}
@@ -4958,18 +5016,18 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       <div className="local-p1-card-title">
         <span aria-hidden="true">2</span>
         <div>
-          <h2 ref={stepHeadingRef} tabIndex={-1}>Đang thu thập thông tin sản phẩm…</h2>
-          <p>Hệ thống đang đọc nội dung website, trích xuất điểm nổi bật và chụp ảnh giao diện thực tế.</p>
+          <h2 ref={stepHeadingRef} tabIndex={-1}>{t("Đang thu thập thông tin sản phẩm…", "Collecting product information…")}</h2>
+          <p>{t("Hệ thống đang đọc nội dung website, trích xuất điểm nổi bật và chụp ảnh giao diện thực tế.", "Reading website content, extracting key highlights, and capturing real UI visuals.")}</p>
         </div>
       </div>
       <div className="local-p1-pipeline">
         {enableResearch ? (
           <>
-            <span>1. Cào trực tiếp (Ưu tiên)</span><i>→</i><span>2. AI Research bổ sung</span><i>→</i><span>Gộp PKB hoàn chỉnh</span><i>→</i><span>Chụp ảnh & clip</span><i>→</i><span>Sẵn sàng duyệt</span>
+            <span>{t("1. Cào trực tiếp (Ưu tiên)", "1. Direct crawl (Priority)")}</span><i>→</i><span>{t("2. AI Research bổ sung", "2. AI Research supplement")}</span><i>→</i><span>{t("Gộp PKB hoàn chỉnh", "Merge complete PKB")}</span><i>→</i><span>{t("Chụp ảnh & clip", "Capture images & clips")}</span><i>→</i><span>{t("Sẵn sàng duyệt", "Ready for review")}</span>
           </>
         ) : (
           <>
-            <span>Đọc website</span><i>→</i><span>Tóm tắt tính năng</span><i>→</i><span>Chụp ảnh & clip</span><i>→</i><span>Sẵn sàng duyệt</span>
+            <span>{t("Đọc website", "Read website")}</span><i>→</i><span>{t("Tóm tắt tính năng", "Summarize features")}</span><i>→</i><span>{t("Chụp ảnh & clip", "Capture images & clips")}</span><i>→</i><span>{t("Sẵn sàng duyệt", "Ready for review")}</span>
           </>
         )}
       </div>
@@ -4981,7 +5039,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           disabled={stoppingRun}
         >
           <Square size={10} fill="currentColor" aria-hidden="true" />
-          <span>{stoppingRun ? "Đang dừng…" : "Dừng thu thập"}</span>
+          <span>{stoppingRun ? t("Đang dừng…", "Stopping…") : t("Dừng thu thập", "Stop collecting")}</span>
         </button>
       </div>
     </section>}
@@ -4990,51 +5048,51 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       <div className="local-p1-card-title">
         <span aria-hidden="true">3</span>
         <div>
-          <h2 ref={stepHeadingRef} tabIndex={-1}>Kiểm tra thông tin sản phẩm</h2>
-          <p>Kiểm tra nhanh tên, mô tả và hình ảnh trước khi AI viết kịch bản (bản v{session.pkbVersion}).</p>
+          <h2 ref={stepHeadingRef} tabIndex={-1}>{t("Kiểm tra thông tin sản phẩm", "Review product information")}</h2>
+          <p>{t("Kiểm tra nhanh tên, mô tả và hình ảnh trước khi AI viết kịch bản", "Quickly check the product name, description, and visuals before AI writes the script.")} (v{session.pkbVersion})</p>
         </div>
       </div>
 
       <div className="local-p1-grid">
         <label className="local-p1-field">
-          <span>Tên sản phẩm</span>
+          <span>{t("Tên sản phẩm", "Product name")}</span>
           <input value={name} onChange={event => setName(event.target.value)} />
         </label>
         <label className="local-p1-field wide">
-          <span>{descriptionSuggested ? "Mô tả gợi ý bởi AI (bạn có thể chỉnh lại)" : "Mô tả sản phẩm"}</span>
+          <span>{descriptionSuggested ? t("Mô tả gợi ý bởi AI (bạn có thể chỉnh lại)", "AI-suggested description (editable)") : t("Mô tả sản phẩm", "Product description")}</span>
           <textarea rows={3} value={description} onChange={event => { setDescription(event.target.value); setDescriptionSuggested(true); }} />
-          {descriptionSuggested && <small className="local-p1-field-note">Gợi ý tổng hợp từ nội dung website — hãy sửa nhanh nếu muốn sát ý hơn.</small>}
+          {descriptionSuggested && <small className="local-p1-field-note">{t("Gợi ý tổng hợp từ nội dung website — hãy sửa nhanh nếu muốn sát ý hơn.", "Synthesized from website content — edit if you want it sharper.")}</small>}
         </label>
       </div>
 
       <div className="local-p1-research-panel">
         <div className="local-p1-research-head">
           <div>
-            <strong><Search size={14} strokeWidth={2.2} aria-hidden="true" /> Nghiên cứu 2 lần (Ưu tiên dữ liệu cào trực tiếp từ máy)</strong>
-            <p>Dữ liệu cào trực tiếp từ website luôn được giữ làm gốc; Research Lần 2 chỉ lấp đầy phần thiếu (tính năng, bảng giá phụ, USP, use case, khán giả).</p>
+            <strong><Search size={14} strokeWidth={2.2} aria-hidden="true" /> {t("Nghiên cứu 2 lần (Ưu tiên dữ liệu cào trực tiếp từ máy)", "2-pass Research (Direct crawl prioritized)")}</strong>
+            <p>{t("Dữ liệu cào trực tiếp từ website luôn được giữ làm gốc; Research Lần 2 chỉ lấp đầy phần thiếu (tính năng, bảng giá phụ, USP, use case, khán giả).", "Direct website data is always preserved as the baseline; Pass 2 Research only fills gaps (features, extra plans, USP, use cases, audiences).")}</p>
           </div>
           <div className="local-p1-research-badges">
-            <span className="local-p1-origin-badge direct">Trực tiếp từ máy: {directSourceCount} nguồn</span>
-            <span className="local-p1-origin-badge research">AI Research: {researchSourceCount} nguồn</span>
+            <span className="local-p1-origin-badge direct">{t("Trực tiếp từ máy", "Direct on-device")}: {directSourceCount}</span>
+            <span className="local-p1-origin-badge research">{t("AI Research", "AI Research")}: {researchSourceCount}</span>
           </div>
         </div>
         {researchReport && Number(researchReport.total_added_items || 0) > 0 && (
           <p className="local-p1-research-summary">
-            Đã bổ sung thêm <strong>{Number(researchReport.total_added_items)}</strong> dữ kiện mới từ Research (tính năng +{Number(record(researchReport.added_counts).features || 0)}, gói giá +{Number(record(researchReport.added_counts).plans || 0)}, use case +{Number(record(researchReport.added_counts).use_cases || 0)}, USP +{Number(record(researchReport.added_counts).usp || 0)}, khán giả +{Number(record(researchReport.added_counts).audiences || 0)}) và bảo toàn 100% dữ liệu trực tiếp từ máy.
+            +{Number(researchReport.total_added_items)} {t("Research bổ sung", "Research supplement")}
           </p>
         )}
         <div className="local-p1-grid">
           <label className="local-p1-field">
-            <span>Trọng tâm Research bổ sung <small>(tùy chọn)</small></span>
+            <span>{t("Trọng tâm Research bổ sung", "Additional research focus")} <small>({t("tùy chọn", "Optional")})</small></span>
             <input
               value={researchFocus}
               maxLength={1000}
               onChange={event => setResearchFocus(event.target.value)}
-              placeholder="VD: ưu nhược điểm, trường hợp sử dụng thực tế, gói doanh nghiệp…"
+              placeholder={t("VD: so sánh gói giá, điểm mạnh nổi bật, hạn chế, đối tượng dùng…", "e.g. compare pricing plans, key strengths, limitations, target users…")}
             />
           </label>
           <label className="local-p1-field">
-            <span>Thêm URL nguồn Research <small>(tùy chọn, tối đa 5 link)</small></span>
+            <span>{t("Thêm URL nguồn Research", "Add research source URLs")} <small>({t("tùy chọn", "Optional")})</small></span>
             <input
               value={researchUrlsText}
               onChange={event => setResearchUrlsText(event.target.value)}
@@ -5045,41 +5103,41 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         <div className="local-p1-research-actions">
           <button type="button" className="secondary-button" onClick={runPkbResearch} disabled={busy || researchLoading}>
             <Search size={14} strokeWidth={2.1} aria-hidden="true" />
-            {researchLoading ? "Đang chạy Research lần 2…" : researchSourceCount > 0 ? "Chạy Research bổ sung thêm" : "Chạy Research lần 2 (bổ sung & giữ dữ liệu máy)"}
+            {researchLoading ? t("Đang chạy Research lần 2…", "Running Pass 2 Research…") : researchSourceCount > 0 ? t("Chạy Research bổ sung thêm", "Run extra Research") : t("Chạy Research lần 2 (bổ sung & giữ dữ liệu máy)", "Run Pass 2 Research (fill gaps & keep direct data)")}
           </button>
         </div>
       </div>
 
-      <h3 className="local-p1-section-title">Tính năng nổi bật ({features.length})</h3>
+      <h3 className="local-p1-section-title">{t("Tính năng nổi bật", "Key features")} ({features.length})</h3>
       <div className="local-p1-facts">
         {features.length ? features.map((feature, index) => {
           const fromResearch = isResearchOrigin(feature);
           return (
             <article key={text(feature.id, String(index))}>
               <div className="local-p1-fact-head">
-                <strong>{text(feature.name, "Tính năng")}</strong>
+                <strong>{text(feature.name, "Feature")}</strong>
                 <span className={`local-p1-origin-pill ${fromResearch ? "research" : "direct"}`}>
-                  {fromResearch ? "Research bổ sung" : "Trực tiếp từ máy"}
+                  {fromResearch ? t("Research bổ sung", "Research supplement") : t("Trực tiếp từ máy", "Direct on-device")}
                 </span>
               </div>
-              <p>{text(feature.description, "Chưa có mô tả chi tiết.")}</p>
+              <p>{text(feature.description, "—")}</p>
               {text(feature.evidence) && <small>“{text(feature.evidence)}”</small>}
             </article>
           );
-        }) : <p className="local-p1-muted">Chưa trích xuất được danh sách tính năng riêng — AI sẽ bám theo mô tả ở trên.</p>}
+        }) : <p className="local-p1-muted">{t("Chưa trích xuất được danh sách tính năng riêng — AI sẽ bám theo mô tả ở trên.", "No feature list extracted yet — AI will follow the description above.")}</p>}
       </div>
 
       {!!pricingPlans.length && <>
-        <h3 className="local-p1-section-title">Bảng giá & gói dịch vụ ({pricingPlans.length})</h3>
+        <h3 className="local-p1-section-title">{t("Bảng giá & gói dịch vụ", "Pricing & plans")} ({pricingPlans.length})</h3>
         <div className="local-p1-facts">
           {pricingPlans.map((plan, index) => {
             const fromResearch = isResearchOrigin(plan);
             return (
               <article key={`${text(plan.name, "plan")}-${index}`}>
                 <div className="local-p1-fact-head">
-                  <strong>{text(plan.name, "Gói")} — {text(plan.price_text, "Liên hệ")}</strong>
+                  <strong>{text(plan.name, "Plan")} — {text(plan.price_text, "—")}</strong>
                   <span className={`local-p1-origin-pill ${fromResearch ? "research" : "direct"}`}>
-                    {fromResearch ? "Research bổ sung" : "Trực tiếp từ máy"}
+                    {fromResearch ? t("Research bổ sung", "Research supplement") : t("Trực tiếp từ máy", "Direct on-device")}
                   </span>
                 </div>
                 {text(plan.evidence) && <small>“{text(plan.evidence)}”</small>}
@@ -5090,7 +5148,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       </>}
 
       {(useCases.length > 0 || usps.length > 0 || audiencesList.length > 0) && <>
-        <h3 className="local-p1-section-title">Use cases, USP & Khán giả ({useCases.length + usps.length + audiencesList.length})</h3>
+        <h3 className="local-p1-section-title">{t("Use cases, USP & Khán giả", "Use cases, USP & Audiences")} ({useCases.length + usps.length + audiencesList.length})</h3>
         <div className="local-p1-facts">
           {useCases.map((item, index) => {
             const fromResearch = isResearchOrigin(item);
@@ -5099,7 +5157,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 <div className="local-p1-fact-head">
                   <strong>Use case: {text(item.title)}</strong>
                   <span className={`local-p1-origin-pill ${fromResearch ? "research" : "direct"}`}>
-                    {fromResearch ? "Research bổ sung" : "Trực tiếp từ máy"}
+                    {fromResearch ? t("Research bổ sung", "Research supplement") : t("Trực tiếp từ máy", "Direct on-device")}
                   </span>
                 </div>
                 {text(item.evidence) && <small>“{text(item.evidence)}”</small>}
@@ -5113,7 +5171,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 <div className="local-p1-fact-head">
                   <strong>USP: {text(item.text)}</strong>
                   <span className={`local-p1-origin-pill ${fromResearch ? "research" : "direct"}`}>
-                    {fromResearch ? "Research bổ sung" : "Trực tiếp từ máy"}
+                    {fromResearch ? t("Research bổ sung", "Research supplement") : t("Trực tiếp từ máy", "Direct on-device")}
                   </span>
                 </div>
                 {text(item.evidence) && <small>“{text(item.evidence)}”</small>}
@@ -5125,9 +5183,9 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             return (
               <article key={`aud-${index}`}>
                 <div className="local-p1-fact-head">
-                  <strong>Khán giả: {text(item.segment)}</strong>
+                  <strong>{t("Khán giả hướng tới", "Target audience")}: {text(item.segment)}</strong>
                   <span className={`local-p1-origin-pill ${fromResearch ? "research" : "direct"}`}>
-                    {fromResearch ? "Research bổ sung" : "Trực tiếp từ máy"}
+                    {fromResearch ? t("Research bổ sung", "Research supplement") : t("Trực tiếp từ máy", "Direct on-device")}
                   </span>
                 </div>
                 {text(item.jtbd) && <p>{text(item.jtbd)}</p>}
@@ -5139,19 +5197,19 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       </>}
 
       {!!assets.length && session.crawlJobId && <>
-        <h3 className="local-p1-section-title">Ảnh & clip thu được ({assets.length})</h3>
+        <h3 className="local-p1-section-title">{t("Ảnh & clip thu được", "Captured images & clips")} ({assets.length})</h3>
         <div className="local-p1-media-review">
           {assets.map((asset, index) => (
             <figure key={text(asset.asset_id, String(index))}>
-              {isVideoAsset(asset) ? <video controls muted playsInline preload="metadata" src={p1MediaUrl(`/api/p1/jobs/${session.crawlJobId}/assets/${index}`, accessToken)} /> : <Image unoptimized width={1280} height={720} src={p1MediaUrl(`/api/p1/jobs/${session.crawlJobId}/assets/${index}`, accessToken)} alt={`Tư liệu sản phẩm ${index + 1}`} />}
-              <figcaption>{text(asset.label) || (isVideoAsset(asset) ? "Clip thao tác" : "Ảnh giao diện")} · {text(asset.asset_id)}</figcaption>
+              {isVideoAsset(asset) ? <video controls muted playsInline preload="metadata" src={p1MediaUrl(`/api/p1/jobs/${session.crawlJobId}/assets/${index}`, accessToken)} /> : <Image unoptimized width={1280} height={720} src={p1MediaUrl(`/api/p1/jobs/${session.crawlJobId}/assets/${index}`, accessToken)} alt={`${t("Ảnh giao diện", "UI screenshot")} ${index + 1}`} />}
+              <figcaption>{text(asset.label) || (isVideoAsset(asset) ? t("Clip thao tác", "Screen clip") : t("Ảnh giao diện", "UI screenshot"))} · {text(asset.asset_id)}</figcaption>
             </figure>
           ))}
         </div>
       </>}
 
       <details className="local-p1-disclosure">
-        <summary>Xem {sources.length} trang đã đọc & ghi chú an toàn</summary>
+        <summary>{t("Xem các trang đã đọc & ghi chú an toàn", "View read pages & safety notes")} ({sources.length})</summary>
         <div className="local-p1-discovery-map">
           {sources.length ? sources.map((source, index) => {
             const isRes = text(source.page_type).startsWith("research");
@@ -5159,21 +5217,20 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               <article key={text(source.id, String(index))}>
                 <span>{String(index + 1).padStart(2, "0")}</span>
                 <div>
-                  <strong>{text(source.page_type, "Trang sản phẩm").replaceAll("_", " ")}</strong>
+                  <strong>{text(source.page_type, "Page").replaceAll("_", " ")}</strong>
                   <a href={text(source.url)} target="_blank" rel="noreferrer">{text(source.url)}</a>
                 </div>
                 <i className={isRes ? "local-p1-src-research" : "local-p1-src-direct"}>
-                  {isRes ? "Research bổ sung" : "Trực tiếp từ máy"}
+                  {isRes ? t("Research bổ sung", "Research supplement") : t("Trực tiếp từ máy", "Direct on-device")}
                 </i>
               </article>
             );
-          }) : <p>Chưa có trang nào được lập bản đồ.</p>}
+          }) : <p>—</p>}
         </div>
-        <p className="local-p1-disclosure-note">Trình duyệt tự động chỉ đọc nội dung và cuộn trang — không bấm thanh toán, đăng xuất hay gửi biểu mẫu.</p>
       </details>
 
       <div className="local-p1-actions">
-        <button type="button" className="primary-button" onClick={approvePkb} disabled={busy || !name.trim() || !description.trim()}>Xác nhận & viết kịch bản →</button>
+        <button type="button" className="primary-button" onClick={approvePkb} disabled={busy || !name.trim() || !description.trim()}>{t("Xác nhận & viết kịch bản →", "Confirm & write script →")}</button>
       </div>
     </section>}
 
@@ -5181,14 +5238,14 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       <div className="local-p1-card-title">
         <span aria-hidden="true">4</span>
         <div>
-          <h2 ref={stepHeadingRef} tabIndex={-1}>Duyệt kịch bản video</h2>
-          <p>Đọc nhanh nội dung từng cảnh (bản #{session.scriptRevision} · ~{scriptNarrationWords} từ). Bạn có thể yêu cầu AI sửa hoặc duyệt ngay.</p>
+          <h2 ref={stepHeadingRef} tabIndex={-1}>{t("Duyệt kịch bản video", "Review video script")}</h2>
+          <p>{t("Đọc nhanh nội dung từng cảnh. Bạn có thể yêu cầu AI sửa hoặc duyệt ngay.", "Review each scene quickly. You can ask AI to revise or approve immediately.")} (#{session.scriptRevision} · ~{scriptNarrationWords})</p>
         </div>
       </div>
 
       <div className="local-p1-concept">
-        <span>Ý TƯỞNG CHÍNH</span>
-        <h3>{text(record(scriptContent.concept).title, "Chưa đặt tiêu đề")}</h3>
+        <span>{t("Ý TƯỞNG CHÍNH", "MAIN CONCEPT")}</span>
+        <h3>{text(record(scriptContent.concept).title, t("Chưa đặt tiêu đề", "Untitled"))}</h3>
         <p>{text(record(scriptContent.concept).angle)}</p>
         {text(record(scriptContent.hook).text) && <blockquote>“{text(record(scriptContent.hook).text)}”</blockquote>}
       </div>
@@ -5197,19 +5254,19 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         {scenes.map((scene, index) => (
           <article key={text(scene.scene_id, String(index))}>
             <div className="local-p1-scene-head">
-              <b>Cảnh {index + 1}</b>
+              <b>{t("Cảnh", "Scene")} {index + 1}</b>
               <span className="local-p1-role-chip">{defaultBadgeForRole(text(scene.role))}</span>
             </div>
             <p>{list(scene.narration_segments).map(segment => text(segment.text)).join(" ")}</p>
             <div className="local-p1-scene-foot">
-              <small>Hình ảnh: {(() => { const aid = text(record(scene.visual_plan).asset_id); if (!aid) return "Thẻ chữ / CTA"; const matched = assets.find(a => text(a.asset_id) === aid); const lbl = matched ? text(matched.label) : ""; return lbl ? `${lbl} (${aid})` : aid; })()}</small>
+              <small>{t("Hình ảnh", "Visual")}: {(() => { const aid = text(record(scene.visual_plan).asset_id); if (!aid) return t("Thẻ chữ / CTA", "Text card / CTA"); const matched = assets.find(a => text(a.asset_id) === aid); const lbl = matched ? text(matched.label) : ""; return lbl ? `${lbl} (${aid})` : aid; })()}</small>
               {!!list(scene.claims).length && (
                 <details>
-                  <summary>{list(scene.claims).length} thông tin dẫn nguồn</summary>
+                  <summary>{list(scene.claims).length} {t("thông tin dẫn nguồn", "cited facts")}</summary>
                   {list(scene.claims).map((claim, claimIndex) => (
                     <div key={claimIndex} className="local-p1-claim-item">
                       <span>{text(claim.text)}</span>
-                      {list(claim.fact_refs).map((ref, refIndex) => <code key={refIndex}>{text(ref.field_path)} · {text(ref.source_id, "từ chủ sở hữu")}</code>)}
+                      {list(claim.fact_refs).map((ref, refIndex) => <code key={refIndex}>{text(ref.field_path)} · {text(ref.source_id, "owner")}</code>)}
                     </div>
                   ))}
                 </details>
@@ -5221,17 +5278,17 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
 
       <div className="local-p1-revise-box">
         <label className="local-p1-field">
-          <span>Muốn AI viết lại? <small>(không bắt buộc)</small></span>
-          <textarea rows={2} maxLength={1500} value={feedback} onChange={event => { setFeedback(event.target.value); save({ revisionFeedback: event.target.value || undefined }); }} placeholder="VD: Mở đầu cuốn hút hơn, rút gọn còn 35 giây, giọng gần gũi hơn…" />
+          <span>{t("Muốn AI viết lại?", "Want AI to rewrite?")} <small>({t("tùy chọn", "Optional")})</small></span>
+          <textarea rows={2} maxLength={1500} value={feedback} onChange={event => { setFeedback(event.target.value); save({ revisionFeedback: event.target.value || undefined }); }} placeholder={t("VD: Mở đầu cuốn hút hơn, rút gọn còn 35 giây, giọng gần gũi hơn…", "e.g. Stronger hook, shorten to 35s, friendlier tone…")} />
         </label>
         <div className="local-p1-revise-actions">
-          <button type="button" className="text-button" onClick={fillDurationFeedback} disabled={busy}>+ Rút gọn dưới 60 giây</button>
-          <button type="button" className="secondary-button" onClick={reviseScript} disabled={busy || !feedback.trim()}>Viết lại bản mới</button>
+          <button type="button" className="text-button" onClick={fillDurationFeedback} disabled={busy}>{t("+ Rút gọn dưới 60 giây", "+ Shorten under 60s")}</button>
+          <button type="button" className="secondary-button" onClick={reviseScript} disabled={busy || !feedback.trim()}>{t("Viết lại bản mới", "Rewrite new revision")}</button>
         </div>
       </div>
 
       <div className="local-p1-actions">
-        <button type="button" className="primary-button" onClick={approveScript} disabled={busy}>Duyệt kịch bản & chọn giao diện →</button>
+        <button type="button" className="primary-button" onClick={approveScript} disabled={busy}>{t("Duyệt kịch bản & chọn giao diện →", "Approve script & choose style →")}</button>
       </div>
     </section>}
 
@@ -5239,46 +5296,64 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       <div className="local-p1-card-title">
         <span aria-hidden="true">5</span>
         <div>
-          <h2 ref={stepHeadingRef} tabIndex={-1}>Chọn giao diện & dựng video</h2>
-          <p>Chọn mẫu video, chỉnh bảng màu rồi xem trước trực tiếp ở khung bên phải trước khi xuất MP4.</p>
+          <h2 ref={stepHeadingRef} tabIndex={-1}>{t("Chọn giao diện & dựng video", "Choose style & render video")}</h2>
+          <p>{t("Chọn mẫu video, chỉnh bảng màu rồi xem trước trực tiếp ở khung bên phải trước khi xuất MP4.", "Pick a template, tune colors, and preview live on the right before exporting MP4.")}</p>
         </div>
       </div>
 
       <div className="local-p1-studio-split">
         <div className="local-p1-studio-controls">
           <div className="local-p1-control-block">
-            <h3 className="local-p1-section-title">1. Mẫu giao diện</h3>
-            <div className="local-p1-template-catalog">
-              {TEMPLATE_CATALOG.map(item => (
-                <button type="button" key={item.id} className={template === item.id ? "active" : ""} aria-pressed={template === item.id} onClick={() => changeTemplate(item.id)}>
-                  <i>{item.badge}</i>
-                  <strong>{item.name}</strong>
-                  <span>{item.use}</span>
-                </button>
-              ))}
-            </div>
+            <h3 className="local-p1-section-title">{t("1. Mẫu giao diện", "1. Video template")}</h3>
+            {(() => {
+              const currentTpl = TEMPLATE_CATALOG.find(item => item.id === template) ?? TEMPLATE_CATALOG[0];
+              const localizedTpl = videoTemplates.find(item => item.id === currentTpl.id);
+              const tplDesc = localizedTpl ? t(localizedTpl.descriptionVi, localizedTpl.descriptionEn) : currentTpl.use;
+              return (
+                <>
+                  <TemplateSummaryCard
+                    templateId={currentTpl.id}
+                    templateName={currentTpl.name}
+                    description={tplDesc}
+                    open={templatePickerOpen}
+                    onOpenPicker={() => setTemplatePickerOpen(prev => !prev)}
+                  />
+                  <TemplatePickerTray
+                    open={templatePickerOpen}
+                    value={template}
+                    variant="inline"
+                    options={TEMPLATE_CATALOG.map(item => ({
+                      id: item.id,
+                      name: item.name,
+                    }))}
+                    onSelect={nextId => changeTemplate(nextId)}
+                    onClose={() => setTemplatePickerOpen(false)}
+                  />
+                </>
+              );
+            })()}
           </div>
 
           {templateCapability(template).usesGenericColors && (
           <div className="local-p1-control-block">
             <div className="local-p1-palette-head">
               <div>
-                <h3 className="local-p1-section-title">2. Bảng màu & tiêu đề</h3>
+                <h3 className="local-p1-section-title">{t("2. Bảng màu & tiêu đề", "2. Color palette & headlines")}</h3>
                 <p className="local-p1-help">
                   {designLoading
-                    ? "AI đang đọc website để gợi ý màu sắc và tiêu đề đẹp hơn…"
-                    : (designSummary || "Tùy chọn màu theo ý bạn hoặc để AI tự phối theo thương hiệu website.")}
+                    ? t("Đang gợi ý…", "Suggesting…")
+                    : (designSummary || t("Chọn mẫu video, chỉnh bảng màu rồi xem trước trực tiếp ở khung bên phải trước khi xuất MP4.", "Pick a template, tune colors, and preview live on the right before exporting MP4."))}
                 </p>
               </div>
               <button type="button" className="secondary-button local-p1-icon-btn" disabled={busy || designLoading} onClick={() => void runDesignSuggest(session.productId, session.scriptRevision, session.crawlJobId, template)}>
                 <Sparkles size={13.5} strokeWidth={2} aria-hidden="true" />
-                {designLoading ? "Đang gợi ý…" : "AI gợi ý màu & tiêu đề"}
+                {designLoading ? t("Đang gợi ý…", "Suggesting…") : t("AI gợi ý màu & tiêu đề", "AI suggest colors & headlines")}
               </button>
             </div>
             {!!detectedColors.length && (
               <div className="local-p1-detected-colors">
-                <span>Màu từ website:</span>
-                {detectedColors.map(hex => <button key={hex} type="button" title={`Dùng ${hex} làm màu nhấn`} onClick={() => applyColors(bgColor, hex, cardColor)}><i style={{ background: hex }} /><code>{hex}</code></button>)}
+                <span>{t("Màu từ website:", "Colors from website:")}</span>
+                {detectedColors.map(hex => <button key={hex} type="button" title={hex} onClick={() => applyColors(bgColor, hex, cardColor)}><i style={{ background: hex }} /><code>{hex}</code></button>)}
               </div>
             )}
             {!!designPalettes.length && (
@@ -5294,9 +5369,9 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               </div>
             )}
             <div className="local-p1-color-pickers">
-              <label><span>Màu nền</span><div><input type="color" value={bgColor} onChange={event => applyColors(event.target.value.toUpperCase(), accentColor, cardColor)} /><code>{bgColor}</code></div></label>
-              <label><span>Màu nhấn</span><div><input type="color" value={accentColor} onChange={event => applyColors(bgColor, event.target.value.toUpperCase(), cardColor)} /><code>{accentColor}</code></div></label>
-              <label><span>Màu thẻ</span><div><input type="color" value={cardColor} onChange={event => applyColors(bgColor, accentColor, event.target.value.toUpperCase())} /><code>{cardColor}</code></div></label>
+              <label><span>{t("Màu nền", "Background")}</span><div><input type="color" value={bgColor} onChange={event => applyColors(event.target.value.toUpperCase(), accentColor, cardColor)} /><code>{bgColor}</code></div></label>
+              <label><span>{t("Màu nhấn", "Accent")}</span><div><input type="color" value={accentColor} onChange={event => applyColors(bgColor, event.target.value.toUpperCase(), cardColor)} /><code>{accentColor}</code></div></label>
+              <label><span>{t("Màu thẻ", "Card")}</span><div><input type="color" value={cardColor} onChange={event => applyColors(bgColor, accentColor, event.target.value.toUpperCase())} /><code>{cardColor}</code></div></label>
             </div>
           </div>
           )}
@@ -5506,26 +5581,26 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 </div>
                 <div className="local-p1-config">
                   {modularAllowPortrait && (
-                    <label>Tỷ lệ<select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}><option>16:9</option><option>9:16</option></select></label>
+                    <label>{t("Tỷ lệ", "Ratio")}<select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}><option>16:9</option><option>9:16</option></select></label>
                   )}
-                  <label>Độ phân giải<select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}><option>1080p</option><option>720p</option></select></label>
+                  <label>{t("Độ phân giải", "Resolution")}<select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}><option>1080p</option><option>720p</option></select></label>
                   <label>Nhịp độ (BPM)
                     <select value={String(modularTempo)} onChange={e => setModularTempo(Number(e.target.value) as ModularTempo)}>
                       {MODULAR_TEMPOS.map(tp => <option key={tp.id} value={tp.id}>{tp.label}</option>)}
                     </select>
                   </label>
-                  <label>Âm thanh SFX<select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>{sfxPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}</select></label>
-                  <label>Nguồn SFX
+                  <label>{t("Âm thanh SFX", "SFX audio")}<select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>{sfxPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
+                  <label>{t("Nguồn SFX", "SFX source")}
                     <select value={sfxSource} onChange={event => setSfxSource(event.target.value as SfxSourceMode)}>
-                      <option value="elevenlabs-fresh">Tạo mới (ElevenLabs)</option>
-                      <option value="default">Âm thanh mặc định</option>
+                      <option value="elevenlabs-fresh">{t("Tạo mới (ElevenLabs)", "Create fresh (ElevenLabs)")}</option>
+                      <option value="default">{t("Âm thanh mặc định", "Default audio")}</option>
                     </select>
                   </label>
-                  <label className="wide">Nhạc nền không lời (BGM)<select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>{bgmPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}</select></label>
+                  <label className="wide">{t("Nhạc nền (BGM)", "Background music (BGM)")}<select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>{bgmPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
                 </div>
 
                 <details className="local-p1-disclosure">
-                  <summary>Nâng cao: ghi đè bằng JSON tùy chỉnh (tùy chọn)</summary>
+                  <summary>{t("Nâng cao: ghi đè bằng JSON tùy chỉnh (tùy chọn)", "Advanced: override with custom JSON (optional)")}</summary>
                   <div className="local-p1-kinetic-actions" style={{ marginTop: 8 }}>
                     <button
                       type="button"
@@ -5536,10 +5611,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                           : buildSampleModularScriptJson(name, url),
                       )}
                     >
-                      Xuất JSON hiện tại ra ô sửa
+                      {t("Xuất JSON hiện tại ra ô sửa", "Export current JSON to editor")}
                     </button>
                     {kineticScriptJson.trim() && (
-                      <button type="button" className="text-button" onClick={() => setKineticScriptJson("")}>Xóa JSON ghi đè</button>
+                      <button type="button" className="text-button" onClick={() => setKineticScriptJson("")}>{t("Xóa JSON ghi đè", "Clear JSON override")}</button>
                     )}
                   </div>
                   <textarea
@@ -5734,25 +5809,25 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                   </button>
                 </div>
                 <div className="local-p1-config">
-                  <label>Tỷ lệ<select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}><option>9:16</option><option>16:9</option></select></label>
-                  <label>Độ phân giải<select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}><option>1080p</option><option>720p</option></select></label>
+                  <label>{t("Tỷ lệ", "Ratio")}<select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}><option>9:16</option><option>16:9</option></select></label>
+                  <label>{t("Độ phân giải", "Resolution")}<select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}><option>1080p</option><option>720p</option></select></label>
                   {kineticAudioMode === "voiceover" && (
-                    <label>Giọng đọc<select value={voice} onChange={event => changeVideoPreference({ voice: event.target.value })}>{videoVoices.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}</select></label>
+                    <label>{t("Giọng đọc", "Voice")}<select value={voice} onChange={event => changeVideoPreference({ voice: event.target.value })}>{videoVoices.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
                   )}
-                  <label>Âm thanh SFX<select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>{sfxPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}</select></label>
+                  <label>{t("Âm thanh SFX", "SFX audio")}<select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>{sfxPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
                   {kineticAudioMode === "music-sfx" && (
-                    <label>Nguồn SFX
+                    <label>{t("Nguồn SFX", "SFX source")}
                       <select value={sfxSource} onChange={event => setSfxSource(event.target.value as SfxSourceMode)}>
-                        <option value="elevenlabs-fresh">Tạo mới (ElevenLabs)</option>
-                        <option value="default">Âm thanh mặc định</option>
+                        <option value="elevenlabs-fresh">{t("Tạo mới (ElevenLabs)", "Create fresh (ElevenLabs)")}</option>
+                        <option value="default">{t("Âm thanh mặc định", "Default audio")}</option>
                       </select>
                     </label>
                   )}
-                  <label className="wide">Nhạc nền (BGM)<select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>{bgmPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}</select></label>
+                  <label className="wide">{t("Nhạc nền (BGM)", "Background music (BGM)")}<select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>{bgmPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
                 </div>
 
                 <details className="local-p1-disclosure">
-                  <summary>Nâng cao: ghi đè bằng JSON tùy chỉnh (tùy chọn)</summary>
+                  <summary>{t("Nâng cao: ghi đè bằng JSON tùy chỉnh (tùy chọn)", "Advanced: override with custom JSON (optional)")}</summary>
                   <div className="local-p1-kinetic-actions" style={{ marginTop: 8 }}>
                     <button
                       type="button"
@@ -5763,10 +5838,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                           : buildSampleKineticScriptJson(name, url),
                       )}
                     >
-                      Xuất JSON hiện tại ra ô sửa
+                      {t("Xuất JSON hiện tại ra ô sửa", "Export current JSON to editor")}
                     </button>
                     {kineticScriptJson.trim() && (
-                      <button type="button" className="text-button" onClick={() => setKineticScriptJson("")}>Xóa JSON ghi đè</button>
+                      <button type="button" className="text-button" onClick={() => setKineticScriptJson("")}>{t("Xóa JSON ghi đè", "Clear JSON override")}</button>
                     )}
                   </div>
                   <textarea
@@ -6008,25 +6083,25 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                   </label>
                 </div>
                 <div className="local-p1-config">
-                  <label>Tỷ lệ<select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}><option>16:9</option><option>9:16</option></select></label>
-                  <label>Độ phân giải<select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}><option>1080p</option><option>720p</option></select></label>
+                  <label>{t("Tỷ lệ", "Ratio")}<select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}><option>16:9</option><option>9:16</option></select></label>
+                  <label>{t("Độ phân giải", "Resolution")}<select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}><option>1080p</option><option>720p</option></select></label>
                   <label>Nhịp độ (BPM)
                     <select value={String(stompTempo)} onChange={e => setStompTempo(Number(e.target.value) as StompTempo)}>
                       {STOMP_TEMPOS.map(tp => <option key={tp.id} value={tp.id}>{tp.label}</option>)}
                     </select>
                   </label>
-                  <label>Âm thanh SFX<select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>{sfxPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}</select></label>
-                  <label>Nguồn SFX
+                  <label>{t("Âm thanh SFX", "SFX audio")}<select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>{sfxPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
+                  <label>{t("Nguồn SFX", "SFX source")}
                     <select value={sfxSource} onChange={event => setSfxSource(event.target.value as SfxSourceMode)}>
-                      <option value="elevenlabs-fresh">Tạo mới (ElevenLabs)</option>
-                      <option value="default">Âm thanh mặc định</option>
+                      <option value="elevenlabs-fresh">{t("Tạo mới (ElevenLabs)", "Create fresh (ElevenLabs)")}</option>
+                      <option value="default">{t("Âm thanh mặc định", "Default audio")}</option>
                     </select>
                   </label>
-                  <label className="wide">Nhạc nền trống Stomp (BGM)<select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>{bgmPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}</select></label>
+                  <label className="wide">{t("Nhạc nền (BGM)", "Background music (BGM)")}<select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>{bgmPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
                 </div>
 
                 <details className="local-p1-disclosure">
-                  <summary>Nâng cao: ghi đè bằng JSON tùy chỉnh (tùy chọn)</summary>
+                  <summary>{t("Nâng cao: ghi đè bằng JSON tùy chỉnh (tùy chọn)", "Advanced: override with custom JSON (optional)")}</summary>
                   <div className="local-p1-kinetic-actions" style={{ marginTop: 8 }}>
                     <button
                       type="button"
@@ -6037,10 +6112,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                           : JSON.stringify({ scenes: [{ id: "st01", type: "curtain_word", duration_s: 1.0, data: { word: (name || "STOMP").toUpperCase(), color_slot: "light" } }] }, null, 2),
                       )}
                     >
-                      Xuất JSON hiện tại ra ô sửa
+                      {t("Xuất JSON hiện tại ra ô sửa", "Export current JSON to editor")}
                     </button>
                     {kineticScriptJson.trim() && (
-                      <button type="button" className="text-button" onClick={() => setKineticScriptJson("")}>Xóa JSON ghi đè</button>
+                      <button type="button" className="text-button" onClick={() => setKineticScriptJson("")}>{t("Xóa JSON ghi đè", "Clear JSON override")}</button>
                     )}
                   </div>
                   <textarea
@@ -6248,25 +6323,25 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                   </label>
                 </div>
                 <div className="local-p1-config">
-                  <label>Tỷ lệ<select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}><option>9:16</option><option>16:9</option></select></label>
-                  <label>Độ phân giải<select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}><option>1080p</option><option>720p</option></select></label>
+                  <label>{t("Tỷ lệ", "Ratio")}<select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}><option>9:16</option><option>16:9</option></select></label>
+                  <label>{t("Độ phân giải", "Resolution")}<select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}><option>1080p</option><option>720p</option></select></label>
                   <label>Nhịp độ (BPM)
                     <select value={String(swissTempo)} onChange={e => setSwissTempo(Number(e.target.value) as SwissTempo)}>
                       {SWISS_TEMPOS.map(tp => <option key={tp.id} value={tp.id}>{tp.label}</option>)}
                     </select>
                   </label>
-                  <label>Âm thanh SFX<select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>{sfxPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}</select></label>
-                  <label>Nguồn SFX
+                  <label>{t("Âm thanh SFX", "SFX audio")}<select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>{sfxPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
+                  <label>{t("Nguồn SFX", "SFX source")}
                     <select value={sfxSource} onChange={event => setSfxSource(event.target.value as SfxSourceMode)}>
-                      <option value="elevenlabs-fresh">Tạo mới (ElevenLabs)</option>
-                      <option value="default">Âm thanh mặc định</option>
+                      <option value="elevenlabs-fresh">{t("Tạo mới (ElevenLabs)", "Create fresh (ElevenLabs)")}</option>
+                      <option value="default">{t("Âm thanh mặc định", "Default audio")}</option>
                     </select>
                   </label>
-                  <label className="wide">Lớp nhịp nền (BGM)<select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>{bgmPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}</select></label>
+                  <label className="wide">{t("Nhạc nền (BGM)", "Background music (BGM)")}<select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>{bgmPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
                 </div>
 
                 <details className="local-p1-disclosure">
-                  <summary>Nâng cao: ghi đè bằng JSON tùy chỉnh (tùy chọn)</summary>
+                  <summary>{t("Nâng cao: ghi đè bằng JSON tùy chỉnh (tùy chọn)", "Advanced: override with custom JSON (optional)")}</summary>
                   <div className="local-p1-kinetic-actions" style={{ marginTop: 8 }}>
                     <button
                       type="button"
@@ -6277,10 +6352,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                           : JSON.stringify({ scenes: [{ id: "sw00", type: "init_radar", duration_s: 1.5, data: { surface: "dark", command: `LOADING ${(name || "BRAND").toUpperCase()}` } }] }, null, 2),
                       )}
                     >
-                      Xuất JSON hiện tại ra ô sửa
+                      {t("Xuất JSON hiện tại ra ô sửa", "Export current JSON to editor")}
                     </button>
                     {kineticScriptJson.trim() && (
-                      <button type="button" className="text-button" onClick={() => setKineticScriptJson("")}>Xóa JSON ghi đè</button>
+                      <button type="button" className="text-button" onClick={() => setKineticScriptJson("")}>{t("Xóa JSON ghi đè", "Clear JSON override")}</button>
                     )}
                   </div>
                   <textarea
@@ -6348,57 +6423,62 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                     </select>
                   </label>
                   <label>
-                    Ngôn ngữ kịch bản
+                    {t("Ngôn ngữ kịch bản", "Script language")}
                     <select
-                      value={brandRibbonLanguage}
-                      onChange={event => setBrandRibbonLanguage(event.target.value === "en" ? "en" : "vi")}
+                      value={resolveEffectiveScriptLanguage(brandRibbonLanguage, uiLanguage)}
+                      onChange={event => {
+                        const nextLang = normalizeUiLanguage(event.target.value);
+                        setBrandRibbonLanguage(nextLang);
+                        setScriptLanguageChoice(nextLang);
+                      }}
                     >
-                      <option value="vi">Tiếng Việt</option>
-                      <option value="en">English</option>
+                      {scriptLanguageOptions.map(opt => (
+                        <option key={opt.id} value={opt.id}>{opt.label}</option>
+                      ))}
                     </select>
                   </label>
                   <label>
-                    Tỷ lệ khung hình
+                    {t("Tỷ lệ khung hình", "Aspect ratio")}
                     <select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}>
                       <option>16:9</option>
                       <option>9:16</option>
                     </select>
                   </label>
                   <label>
-                    Độ phân giải
+                    {t("Độ phân giải", "Resolution")}
                     <select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}>
                       <option>720p</option>
                       <option>1080p</option>
                     </select>
                   </label>
                   <label>
-                    Chế độ âm thanh
+                    {t("Chế độ âm thanh", "Audio mode")}
                     <select
                       value={kineticAudioMode}
                       onChange={event => setKineticAudioMode(event.target.value === "music-sfx" ? "music-sfx" : "voiceover")}
                     >
-                      <option value="voiceover">1 Giọng đọc TTS + Nhạc nền tự giảm âm</option>
-                      <option value="music-sfx">Chỉ nhạc nền + SFX</option>
+                      <option value="voiceover">{t("1 Giọng đọc TTS + Nhạc nền tự giảm âm", "Single TTS voiceover + auto-ducking BGM")}</option>
+                      <option value="music-sfx">{t("Chỉ nhạc nền + SFX", "Music + SFX only (no voiceover)")}</option>
                     </select>
                   </label>
                   {kineticAudioMode === "voiceover" && (
                     <label>
-                      Giọng đọc
+                      {t("Giọng đọc", "Voice")}
                       <select value={voice} onChange={event => changeVideoPreference({ voice: event.target.value })}>
-                        {videoVoices.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                        {videoVoices.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}
                       </select>
                     </label>
                   )}
                   <label>
-                    Âm thanh SFX
+                    {t("Âm thanh SFX", "SFX audio")}
                     <select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>
-                      {sfxPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                      {sfxPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}
                     </select>
                   </label>
                   <label className="wide">
-                    Nhạc nền (BGM)
+                    {t("Nhạc nền (BGM)", "Background music (BGM)")}
                     <select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>
-                      {bgmPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                      {bgmPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}
                     </select>
                   </label>
                 </div>
@@ -6482,24 +6562,29 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                     </select>
                   </label>
                   <label>
-                    Ngôn ngữ kịch bản
+                    {t("Ngôn ngữ kịch bản", "Script language")}
                     <select
-                      value={lightGrungeLanguage}
-                      onChange={event => setLightGrungeLanguage(event.target.value === "en" ? "en" : "vi")}
+                      value={resolveEffectiveScriptLanguage(lightGrungeLanguage, uiLanguage)}
+                      onChange={event => {
+                        const nextLang = normalizeUiLanguage(event.target.value);
+                        setLightGrungeLanguage(nextLang);
+                        setScriptLanguageChoice(nextLang);
+                      }}
                     >
-                      <option value="vi">Tiếng Việt</option>
-                      <option value="en">English</option>
+                      {scriptLanguageOptions.map(opt => (
+                        <option key={opt.id} value={opt.id}>{opt.label}</option>
+                      ))}
                     </select>
                   </label>
                   <label>
-                    Tỷ lệ khung hình
+                    {t("Tỷ lệ khung hình", "Aspect ratio")}
                     <select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}>
                       <option>9:16</option>
                       <option>16:9</option>
                     </select>
                   </label>
                   <label>
-                    Độ phân giải
+                    {t("Độ phân giải", "Resolution")}
                     <select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}>
                       <option>720p</option>
                       <option>1080p</option>
@@ -6517,22 +6602,22 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                   </label>
                   {kineticAudioMode === "voiceover" && (
                     <label>
-                      Giọng đọc
+                      {t("Giọng đọc", "Voice")}
                       <select value={voice} onChange={event => changeVideoPreference({ voice: event.target.value })}>
-                        {videoVoices.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                        {videoVoices.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}
                       </select>
                     </label>
                   )}
                   <label>
-                    Âm thanh SFX
+                    {t("Âm thanh SFX", "SFX audio")}
                     <select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>
-                      {sfxPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                      {sfxPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}
                     </select>
                   </label>
                   <label className="wide">
-                    Nhạc nền (BGM)
+                    {t("Nhạc nền (BGM)", "Background music (BGM)")}
                     <select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>
-                      {bgmPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                      {bgmPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}
                     </select>
                   </label>
                 </div>
@@ -6639,57 +6724,62 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                     </select>
                   </label>
                   <label>
-                    Ngôn ngữ kịch bản
+                    {t("Ngôn ngữ kịch bản", "Script language")}
                     <select
-                      value={explainerHostLanguage}
-                      onChange={event => setExplainerHostLanguage(event.target.value === "en" ? "en" : "vi")}
+                      value={resolveEffectiveScriptLanguage(explainerHostLanguage, uiLanguage)}
+                      onChange={event => {
+                        const nextLang = normalizeUiLanguage(event.target.value);
+                        setExplainerHostLanguage(nextLang);
+                        setScriptLanguageChoice(nextLang);
+                      }}
                     >
-                      <option value="vi">Tiếng Việt</option>
-                      <option value="en">English</option>
+                      {scriptLanguageOptions.map(opt => (
+                        <option key={opt.id} value={opt.id}>{opt.label}</option>
+                      ))}
                     </select>
                   </label>
                   <label>
-                    Tỷ lệ khung hình
+                    {t("Tỷ lệ khung hình", "Aspect ratio")}
                     <select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}>
                       <option>9:16</option>
                       <option>16:9</option>
                     </select>
                   </label>
                   <label>
-                    Độ phân giải
+                    {t("Độ phân giải", "Resolution")}
                     <select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}>
                       <option>720p</option>
                       <option>1080p</option>
                     </select>
                   </label>
                   <label>
-                    Chế độ âm thanh
+                    {t("Chế độ âm thanh", "Audio mode")}
                     <select
                       value={kineticAudioMode}
                       onChange={event => setKineticAudioMode(event.target.value === "music-sfx" ? "music-sfx" : "voiceover")}
                     >
-                      <option value="voiceover">Giọng đọc TTS + Nhạc nền tự giảm âm</option>
-                      <option value="music-sfx">Chỉ nhạc nền + SFX</option>
+                      <option value="voiceover">{t("Giọng đọc TTS + Nhạc nền tự giảm âm", "Single TTS voiceover + auto-ducking BGM")}</option>
+                      <option value="music-sfx">{t("Chỉ nhạc nền + SFX", "Music + SFX only (no voiceover)")}</option>
                     </select>
                   </label>
                   {kineticAudioMode === "voiceover" && (
                     <label>
-                      Giọng đọc
+                      {t("Giọng đọc", "Voice")}
                       <select value={voice} onChange={event => changeVideoPreference({ voice: event.target.value })}>
-                        {videoVoices.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                        {videoVoices.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}
                       </select>
                     </label>
                   )}
                   <label>
-                    Âm thanh SFX
+                    {t("Âm thanh SFX", "SFX audio")}
                     <select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>
-                      {sfxPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                      {sfxPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}
                     </select>
                   </label>
                   <label className="wide">
-                    Nhạc nền (BGM)
+                    {t("Nhạc nền (BGM)", "Background music (BGM)")}
                     <select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>
-                      {bgmPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}
+                      {bgmPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}
                     </select>
                   </label>
                 </div>
@@ -6813,7 +6903,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 ) : (
                   <div className="local-p1-config">
                     <label>
-                      Thể loại nhạc
+                      {t("Thể loại nhạc", "Music genre")}
                       <select value={musicMvGenre} onChange={event => setMusicMvGenre(event.target.value)}>
                         {MUSIC_MV_GENRE_OPTIONS.map(item => (
                           <option key={item.id} value={item.id}>{item.label}</option>
@@ -6821,7 +6911,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                       </select>
                     </label>
                     <label>
-                      Thời lượng bài hát
+                      {t("Thời lượng bài hát", "Song length")}
                       <select
                         value={musicMvLength}
                         onChange={event => setMusicMvLength(event.target.value === "full" ? "full" : "short")}
@@ -6832,7 +6922,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                       </select>
                     </label>
                     <label className="wide">
-                      Gợi ý phong cách nhạc riêng (tùy chọn)
+                      {t("Gợi ý phong cách nhạc riêng (tùy chọn)", "Custom music style prompt (optional)")}
                       <input
                         type="text"
                         value={musicMvCustomPrompt}
@@ -6845,12 +6935,12 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
 
                 <div className="local-p1-config">
                   <label>
-                    Ngôn ngữ lời bài hát
+                    {t("Ngôn ngữ lời bài hát", "Song language")}
                     <select
                       value={musicMvLanguage}
                       onChange={event => {
                         const v = event.target.value;
-                        setMusicMvLanguage(v === "en" || v === "vi" ? v : "bilingual");
+                        setMusicMvLanguage(v === "bilingual" ? "bilingual" : normalizeUiLanguage(v));
                       }}
                     >
                       {MUSIC_MV_LANG_OPTIONS.map(item => (
@@ -6859,14 +6949,14 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                     </select>
                   </label>
                   <label>
-                    Tỷ lệ khung hình
+                    {t("Tỷ lệ khung hình", "Aspect ratio")}
                     <select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}>
                       <option>9:16</option>
                       <option>16:9</option>
                     </select>
                   </label>
                   <label>
-                    Độ phân giải
+                    {t("Độ phân giải", "Resolution")}
                     <select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}>
                       <option>720p</option>
                       <option>1080p</option>
@@ -6907,23 +6997,23 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           ) : (
             <>
               <div className="local-p1-control-block">
-                <h3 className="local-p1-section-title">3. Định dạng xuất & hiệu ứng</h3>
+                <h3 className="local-p1-section-title">{t("3. Định dạng xuất & hiệu ứng", "3. Export format & effects")}</h3>
                 <div className="local-p1-config">
                   {templateCapability(template).usesRatioPicker && (
-                    <label>Tỷ lệ<select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}><option>9:16</option><option>16:9</option></select></label>
+                    <label>{t("Tỷ lệ", "Ratio")}<select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}><option>9:16</option><option>16:9</option></select></label>
                   )}
-                  <label>Độ phân giải<select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}><option>720p</option><option>1080p</option></select></label>
+                  <label>{t("Độ phân giải", "Resolution")}<select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}><option>720p</option><option>1080p</option></select></label>
                   {templateCapability(template).usesTransition && (
-                    <label>Chuyển cảnh<select value={transition} onChange={event => changeVideoPreference({ transition: event.target.value })}>{transitionPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}</select></label>
+                    <label>{t("Chuyển cảnh", "Transition")}<select value={transition} onChange={event => changeVideoPreference({ transition: event.target.value })}>{transitionPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
                   )}
                   {templateCapability(template).usesCaptionStyle && (
-                    <label>Kiểu phụ đề<select value={captionStyle} onChange={event => changeVideoPreference({ captionStyle: event.target.value })}>{captionStylePresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}</select></label>
+                    <label>{t("Kiểu phụ đề", "Caption style")}<select value={captionStyle} onChange={event => changeVideoPreference({ captionStyle: event.target.value })}>{captionStylePresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
                   )}
                   {templateCapability(template).usesTtsVoice && (
-                    <label>Giọng đọc<select value={voice} onChange={event => changeVideoPreference({ voice: event.target.value })}>{videoVoices.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}</select></label>
+                    <label>{t("Giọng đọc", "Voice")}<select value={voice} onChange={event => changeVideoPreference({ voice: event.target.value })}>{videoVoices.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
                   )}
-                  <label>Âm thanh SFX<select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>{sfxPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}</select></label>
-                  <label className="wide">Nhạc nền tự giảm âm (BGM)<select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>{bgmPresets.map(item => <option key={item.id} value={item.id}>{item.vi}</option>)}</select></label>
+                  <label>{t("Âm thanh SFX", "SFX audio")}<select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>{sfxPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
+                  <label className="wide">{t("Nhạc nền (BGM)", "Background music (BGM)")}<select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>{bgmPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
                 </div>
               </div>
             </>
@@ -7039,7 +7129,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 : `linear-gradient(to right, ${activeModPal.dark ? "rgba(248,250,252,0.08)" : "rgba(17,19,21,0.06)"} 1px, transparent 1px), linear-gradient(to bottom, ${activeModPal.dark ? "rgba(248,250,252,0.08)" : "rgba(17,19,21,0.06)"} 1px, transparent 1px)`;
             return <>
           <div className="local-p1-preview-bar">
-            <strong>Xem trước</strong>
+            <strong>{t("Xem trước", "Preview")}</strong>
             <span>
               {TEMPLATE_CATALOG.find(item => item.id === template)?.name ?? template} · {effectivePreviewRatio} ·{" "}
               <b className="local-p1-pv-layout-chip">
@@ -7060,7 +7150,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               <div className="local-p1-preview-tabs">
                 {modularScenes.map((sc, idx) => (
                   <button key={sc.id} type="button" className={modularPreviewIdx === idx ? "active" : ""} onClick={() => setModularPreviewIdx(idx)}>
-                    Cảnh {idx + 1}
+                    {t("Cảnh", "Scene")} {idx + 1}
                   </button>
                 ))}
               </div>
@@ -7098,7 +7188,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           ) : (
             !!sceneDrafts.length && (
               <div className="local-p1-preview-tabs">
-                {sceneDrafts.map((scene, idx) => <button key={scene.id} type="button" className={previewSceneIndex === idx ? "active" : ""} onClick={() => setPreviewSceneIndex(idx)}>Cảnh {idx + 1}</button>)}
+                {sceneDrafts.map((scene, idx) => <button key={scene.id} type="button" className={previewSceneIndex === idx ? "active" : ""} onClick={() => setPreviewSceneIndex(idx)}>{t("Cảnh", "Scene")} {idx + 1}</button>)}
               </div>
             )
           )}
@@ -7474,11 +7564,11 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 onClick={render}
                 disabled={busy || designLoading || modularLoading || kineticLoading || stompLoading || swissLoading || insufficientManual || manualPaused}
               >
-                Tạo video MP4 ({manualCost.toLocaleString("vi-VN")} token) →
+                {t("Tạo video MP4", "Render MP4 video")} ({number(manualCost)} token) →
               </button>
               {insufficientManual && studioUser && (
                 <p role="alert" className="studio-error">
-                  Không đủ token (cần {manualCost.toLocaleString("vi-VN")} token, hiện còn {studioUser.tokens.toLocaleString("vi-VN")} token).
+                  {t(`Không đủ token (cần ${number(manualCost)} token, hiện còn ${number(studioUser.tokens)} token).`, `Insufficient tokens (need ${number(manualCost)}, have ${number(studioUser.tokens)}).`)}
                 </p>
               )}
             </>;
@@ -7488,37 +7578,37 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
 
       {templateCapability(template).usesSceneEditor && (
       <details className="local-p1-disclosure local-p1-storyboard-wrap">
-        <summary>Chỉnh chi tiết từng cảnh ({sceneDrafts.length} cảnh · tùy chọn)</summary>
+        <summary>{t("Chỉnh chi tiết từng cảnh", "Edit individual scenes")} ({sceneDrafts.length})</summary>
         <div className="local-p1-storyboard">
           {sceneDrafts.map((scene, index) => {
             const assetIndex = assets.findIndex(asset => text(asset.asset_id) === scene.assetId);
             const selectedAsset = assetIndex >= 0 ? assets[assetIndex] : undefined;
-            const preview = assetIndex >= 0 && session.crawlJobId ? (isVideoAsset(selectedAsset) ? <video controls muted playsInline preload="metadata" src={p1MediaUrl(`/api/p1/jobs/${session.crawlJobId}/assets/${assetIndex}`, accessToken)} /> : <Image unoptimized width={1280} height={720} src={p1MediaUrl(`/api/p1/jobs/${session.crawlJobId}/assets/${assetIndex}`, accessToken)} alt={`Xem trước ${scene.id}`} />) : <span>Thẻ CTA (không dùng ảnh)</span>;
+            const preview = assetIndex >= 0 && session.crawlJobId ? (isVideoAsset(selectedAsset) ? <video controls muted playsInline preload="metadata" src={p1MediaUrl(`/api/p1/jobs/${session.crawlJobId}/assets/${assetIndex}`, accessToken)} /> : <Image unoptimized width={1280} height={720} src={p1MediaUrl(`/api/p1/jobs/${session.crawlJobId}/assets/${assetIndex}`, accessToken)} alt={`${t("Xem trước", "Preview")} ${scene.id}`} />) : <span>{t("Thẻ CTA (không dùng ảnh)", "CTA card (no image)")}</span>;
             return <article key={scene.id}>
               <div className="local-p1-storyboard-preview">{preview}</div>
               <div className="local-p1-storyboard-fields">
                 <div className="local-p1-sb-head">
-                  <strong>Cảnh {index + 1}</strong>
+                  <strong>{t("Cảnh", "Scene")} {index + 1}</strong>
                   <div>
-                    <button type="button" className="text-button" onClick={() => setPreviewSceneIndex(index)}>Xem trước</button>
+                    <button type="button" className="text-button" onClick={() => setPreviewSceneIndex(index)}>{t("Xem trước", "Preview")}</button>
                     <button type="button" className="text-button" onClick={() => moveScene(index, -1)} disabled={index === 0}>↑</button>
                     <button type="button" className="text-button" onClick={() => moveScene(index, 1)} disabled={index === sceneDrafts.length - 1}>↓</button>
                   </div>
                 </div>
                 <div className="local-p1-grid">
-                  <label className="local-p1-field"><span>Nhãn (Badge)</span><input value={scene.badge} maxLength={24} onChange={event => updateScene(scene.id, { badge: event.target.value })} /></label>
-                  <label className="local-p1-field"><span>Tiêu đề ngắn</span><input value={scene.headline} maxLength={72} onChange={event => updateScene(scene.id, { headline: event.target.value })} /></label>
+                  <label className="local-p1-field"><span>{t("Nhãn (Badge)", "Badge")}</span><input value={scene.badge} maxLength={24} onChange={event => updateScene(scene.id, { badge: event.target.value })} /></label>
+                  <label className="local-p1-field"><span>{t("Tiêu đề ngắn", "Short headline")}</span><input value={scene.headline} maxLength={72} onChange={event => updateScene(scene.id, { headline: event.target.value })} /></label>
                 </div>
-                <label className="local-p1-field"><span>Điểm nổi bật (tối đa 2 dòng)</span><textarea rows={2} value={scene.highlights.join("\n")} onChange={event => updateScene(scene.id, { highlights: event.target.value.split("\n").map(line => line.trim()).filter(Boolean).slice(0, 2) })} placeholder="Mỗi dòng 1 ý ngắn…" /></label>
+                <label className="local-p1-field"><span>{t("Điểm nổi bật (tối đa 2 dòng)", "Highlights (up to 2 lines)")}</span><textarea rows={2} value={scene.highlights.join("\n")} onChange={event => updateScene(scene.id, { highlights: event.target.value.split("\n").map(line => line.trim()).filter(Boolean).slice(0, 2) })} /></label>
                 <div className="local-p1-grid">
-                  <label className="local-p1-field"><span>Hình / clip</span><select value={scene.assetId} onChange={event => updateScene(scene.id, { assetId: event.target.value })}><option value="">Thẻ CTA (không dùng ảnh)</option>{assets.map(asset => <option key={text(asset.asset_id)} value={text(asset.asset_id)}>{text(asset.kind) === "screen_recording" ? "▶ Clip · " : "Ảnh · "}{text(asset.label) ? `${text(asset.label)} (${text(asset.asset_id)})` : text(asset.asset_id)}</option>)}</select></label>
-                  <label className="local-p1-field"><span>Bố cục cảnh</span><select value={scene.layout || "auto"} onChange={event => updateScene(scene.id, { layout: event.target.value })}>{sceneLayoutOptions.map(opt => <option key={opt.id} value={opt.id}>{opt.vi}</option>)}</select></label>
+                  <label className="local-p1-field"><span>{t("Hình / clip", "Image / clip")}</span><select value={scene.assetId} onChange={event => updateScene(scene.id, { assetId: event.target.value })}><option value="">{t("Thẻ CTA (không dùng ảnh)", "CTA card (no image)")}</option>{assets.map(asset => <option key={text(asset.asset_id)} value={text(asset.asset_id)}>{text(asset.kind) === "screen_recording" ? "▶ Clip · " : "IMG · "}{text(asset.label) ? `${text(asset.label)} (${text(asset.asset_id)})` : text(asset.asset_id)}</option>)}</select></label>
+                  <label className="local-p1-field"><span>{t("Bố cục cảnh", "Scene layout")}</span><select value={scene.layout || "auto"} onChange={event => updateScene(scene.id, { layout: event.target.value })}>{sceneLayoutOptions.map(opt => <option key={opt.id} value={opt.id}>{t(opt.vi, opt.en)}</option>)}</select></label>
                 </div>
                 <div className="local-p1-grid">
-                  <label className="local-p1-field"><span>Chuyển động</span><select value={scene.motion} disabled={isVideoAsset(selectedAsset) || !selectedAsset} onChange={event => updateScene(scene.id, { motion: event.target.value })}><option value="zoom_in">Zoom vào nhẹ</option><option value="zoom_out">Zoom ra nhẹ</option><option value="pan_left">Trượt sang trái</option><option value="pan_right">Trượt sang phải</option><option value="none">Đứng yên</option></select></label>
-                  <label className="local-p1-field"><span>Chỉ số nổi bật <small>(tùy chọn)</small></span><input value={scene.statValue ?? ""} maxLength={16} placeholder="VD: 50M+, $0, 99%…" onChange={event => updateScene(scene.id, { statValue: event.target.value })} /></label>
+                  <label className="local-p1-field"><span>{t("Chuyển động", "Motion")}</span><select value={scene.motion} disabled={isVideoAsset(selectedAsset) || !selectedAsset} onChange={event => updateScene(scene.id, { motion: event.target.value })}><option value="zoom_in">{t("Zoom vào nhẹ", "Zoom in")}</option><option value="zoom_out">{t("Zoom ra nhẹ", "Zoom out")}</option><option value="pan_left">{t("Trượt sang trái", "Pan left")}</option><option value="pan_right">{t("Trượt sang phải", "Pan right")}</option><option value="none">{t("Đứng yên", "Static")}</option></select></label>
+                  <label className="local-p1-field"><span>{t("Chỉ số nổi bật", "Highlighted stat")} <small>({t("tùy chọn", "Optional")})</small></span><input value={scene.statValue ?? ""} maxLength={16} placeholder="50M+, $0, 99%…" onChange={event => updateScene(scene.id, { statValue: event.target.value })} /></label>
                 </div>
-                <label className="local-p1-field"><span>Phụ đề</span><textarea rows={2} value={scene.subtitle} onChange={event => updateScene(scene.id, { subtitle: event.target.value })} /></label>
+                <label className="local-p1-field"><span>{t("Phụ đề", "Subtitle")}</span><textarea rows={2} value={scene.subtitle} onChange={event => updateScene(scene.id, { subtitle: event.target.value })} /></label>
               </div>
             </article>;
           })}
@@ -7531,24 +7621,24 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       <div className="local-p1-card-title">
         <span aria-hidden="true">5</span>
         <div>
-          <h2 ref={stepHeadingRef} tabIndex={-1}>Đang dựng video MP4…</h2>
-          <p>Hệ thống đang đọc lời thoại, ghép từng cảnh theo mẫu đã chọn và kiểm tra chất lượng đầu ra.</p>
+          <h2 ref={stepHeadingRef} tabIndex={-1}>{t("Đang dựng video MP4…", "Rendering MP4 video…")}</h2>
+          <p>{t("Hệ thống đang đọc lời thoại, ghép từng cảnh theo mẫu đã chọn và kiểm tra chất lượng đầu ra.", "Generating voiceover, compositing scenes with your selected template, and running quality checks.")}</p>
         </div>
       </div>
-      <div className="local-p1-pipeline"><span>Giọng đọc</span><i>→</i><span>Dựng cảnh</span><i>→</i><span>Xuất MP4</span><i>→</i><span>Kiểm tra</span></div>
+      <div className="local-p1-pipeline"><span>{t("Giọng đọc", "Voiceover")}</span><i>→</i><span>{t("Dựng cảnh", "Composite scenes")}</span><i>→</i><span>{t("Xuất MP4", "Export MP4")}</span><i>→</i><span>{t("Kiểm tra", "Quality check")}</span></div>
     </section>}
 
     {!autoRunning && stage === "done" && videoJob && <section className="local-p1-card">
       <div className="local-p1-card-title">
         <span aria-hidden="true">6</span>
         <div>
-          <h2 ref={stepHeadingRef} tabIndex={-1}>{qa.passed ? "Video đã sẵn sàng!" : "Video cần chỉnh lại trước khi tải"}</h2>
-          <p>{qa.passed ? "Bạn có thể xem thử ngay bên dưới, tải MP4 hoặc đổi sang mẫu giao diện khác." : "Kiểm tra cảnh báo bên dưới rồi đổi cấu hình hoặc sửa kịch bản."}</p>
+          <h2 ref={stepHeadingRef} tabIndex={-1}>{qa.passed ? t("Video đã sẵn sàng!", "Video is ready!") : t("Video cần chỉnh lại trước khi tải", "Video needs adjustment before download")}</h2>
+          <p>{qa.passed ? t("Bạn có thể xem thử ngay bên dưới, tải MP4 hoặc đổi sang mẫu giao diện khác.", "Preview below, download MP4, or switch to another template.") : t("Kiểm tra cảnh báo bên dưới rồi đổi cấu hình hoặc sửa kịch bản.", "Check the warnings below, then adjust settings or edit the script.")}</p>
         </div>
       </div>
 
       <div className={`local-p1-qa ${qa.passed ? "pass" : "fail"}`}>
-        <strong>{qa.passed ? "✓ Đạt chất lượng — sẵn sàng tải về" : "Chưa đạt kiểm tra đầu ra"}</strong>
+        <strong>{qa.passed ? t("✓ Đạt chất lượng — sẵn sàng tải về", "✓ Quality check passed — ready to download") : t("Chưa đạt kiểm tra đầu ra", "Output quality check failed")}</strong>
         <span>{text(manifest.resolution)} · {text(manifest.ratio)} · {String(manifest.duration_s ?? "—")}s · H.264/AAC</span>
         {list(qa.warnings).map((warning, index) => <p key={index}>{String(warning)}</p>)}
       </div>
@@ -7557,20 +7647,20 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         <div className="local-p1-video">
           <video controls playsInline preload="metadata" src={p1MediaUrl(`/api/p1/jobs/${session.videoJobId}/video`, accessToken)} />
           <div className="local-p1-actions">
-            <a className="primary-button" href={p1MediaUrl(`/api/p1/jobs/${session.videoJobId}/video`, accessToken)} download={`reviewlab-p1-${session.videoJobId}.mp4`}>Tải video MP4</a>
-            <button type="button" className="secondary-button" onClick={retryProduction}>Đổi giao diện & dựng lại</button>
-            <button type="button" className="secondary-button" onClick={() => void returnToScript()}>Sửa kịch bản</button>
+            <a className="primary-button" href={p1MediaUrl(`/api/p1/jobs/${session.videoJobId}/video`, accessToken)} download={`reviewlab-p1-${session.videoJobId}.mp4`}>{t("Tải video MP4", "Download MP4 video")}</a>
+            <button type="button" className="secondary-button" onClick={retryProduction}>{t("Đổi giao diện & dựng lại", "Change style & re-render")}</button>
+            <button type="button" className="secondary-button" onClick={() => void returnToScript()}>{t("Sửa kịch bản", "Edit script")}</button>
           </div>
         </div>
       ) : (
         <div className="local-p1-actions">
-          <button type="button" className="secondary-button" onClick={retryProduction}>Đổi giao diện & dựng lại</button>
-          <button type="button" className="primary-button" onClick={() => void returnToScript()}>Sửa kịch bản</button>
+          <button type="button" className="secondary-button" onClick={retryProduction}>{t("Đổi giao diện & dựng lại", "Change style & re-render")}</button>
+          <button type="button" className="primary-button" onClick={() => void returnToScript()}>{t("Sửa kịch bản", "Edit script")}</button>
         </div>
       )}
 
       <details className="local-p1-disclosure">
-        <summary>Thông tin kỹ thuật & tùy chọn khác</summary>
+        <summary>{t("Thông tin kỹ thuật & tùy chọn khác", "Technical details & other options")}</summary>
         <div className="local-p1-tech-grid">
           <code>Product: {session.productId}</code>
           <code>PKB: v{session.pkbVersion}</code>
@@ -7579,7 +7669,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           <code>Render: {String(manifest.render_seconds ?? "—")}s</code>
         </div>
         <div className="local-p1-actions">
-          <button type="button" className="secondary-button" onClick={restartDiscovery} disabled={busy}>Quét lại dữ liệu website</button>
+          <button type="button" className="secondary-button" onClick={restartDiscovery} disabled={busy}>{t("Quét lại dữ liệu website", "Re-scan website data")}</button>
         </div>
       </details>
     </section>}

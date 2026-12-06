@@ -1,10 +1,12 @@
+import type { UiLanguage } from "@/features/studio/i18n";
+
 export type SwissStoryAngle =
   | "product-showreel"
   | "tech-deepdive"
   | "problem-system"
   | "launch-metrics";
 export type SwissFormatLength = "fast" | "standard" | "full";
-export type SwissLanguage = "en" | "vi";
+export type SwissLanguage = UiLanguage;
 export type SwissPalettePresetId =
   | "vermilion-carbon"
   | "cobalt-paper"
@@ -24,8 +26,11 @@ export type SwissSceneItem = {
 };
 
 export const SWISS_LANGUAGES: ReadonlyArray<{ id: SwissLanguage; label: string; desc: string }> = [
-  { id: "en", label: "English (Chuẩn Showreel)", desc: "Tối giản sắc nét kiểu Swiss Editorial gốc" },
+  { id: "en", label: "English", desc: "Tối giản sắc nét kiểu Swiss Editorial gốc" },
   { id: "vi", label: "Tiếng Việt", desc: "Dịch nhãn ngắn gọn sang tiếng Việt từ PKB" },
+  { id: "zh", label: "中文", desc: "瑞士极简中文排版关键词" },
+  { id: "hi", label: "हिन्दी", desc: "स्विस एडिटोरियल हिन्दी लेबल" },
+  { id: "es", label: "Español", desc: "Etiquetas editoriales en español" },
 ];
 
 export const SWISS_STORY_ANGLES: ReadonlyArray<{ id: SwissStoryAngle; label: string; desc: string }> = [
