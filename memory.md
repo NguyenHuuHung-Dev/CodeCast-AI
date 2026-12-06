@@ -90,6 +90,13 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-06 — Khôi phục ảnh tĩnh trang Giới thiệu
+- Khôi phục ảnh nhân vật gốc, bỏ Creative, video và hiệu ứng chuyển trong minh họa; giữ bố cục và ngôn ngữ hiện có.
+- Tệp: `AI-review-FE/src/features/marketing/about.tsx`, `AI-review-FE/src/features/marketing/public.css`.
+- Tham khảo landing Luma về thông điệp ngắn, CTA rõ và ví dụ thực tế; chưa sao chép giao diện hay bổ sung tuyên bố tính năng.
+- Kiểm tra: ESLint cho about.tsx thành công; xem trang `/about` trên local, ảnh tĩnh hiển thị đúng.
+
+
 ### 2026-12-06 — Align landing gallery with current main
 - Reuse the team's existing preview catalog for all six landing templates instead of duplicated assets. Preserve the five Studio languages when integrating the new landing selector; add Hindi to landing options and machine translations.
 - Validate preview assets and frontend checks. Review translations before release; test real sign-in handoff with an account before merging.
