@@ -90,6 +90,11 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-06 — Align landing gallery with current main
+- Reuse the team's existing preview catalog for all six landing templates instead of duplicated assets. Preserve the five Studio languages when integrating the new landing selector; add Hindi to landing options and machine translations.
+- Validate preview assets and frontend checks. Review translations before release; test real sign-in handoff with an account before merging.
+
+
 ### 2026-12-06 — Template gallery and sign-in handoff
 - Add template cards and preview dialogs, preserving selected template through sign-in; two real demos are available and other previews are identified as illustrations.
 

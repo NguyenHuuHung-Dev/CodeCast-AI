@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Play, X } from "lucide-react";
 import { useAuth } from "@/features/auth/provider";
+import { TEMPLATE_PREVIEW_CATALOG } from "@/features/studio/template-previews";
 import { useLandingPreferences } from "./landing-language";
 
 type TemplateCard = { id: string; name: string; description: string; suitable: string; demo?: string; poster?: string };
@@ -17,11 +18,14 @@ export function TemplateGallery() {
   const templates: TemplateCard[] = [
     { id:"swiss-lab", name:"Swiss Motion Lab", description:t("Showreel công nghệ với khung ngắm, chuyển động và chỉ số.","A technical showreel with viewfinders, motion and metrics."), suitable:t("Sản phẩm công nghệ, thương hiệu hiện đại.","Technology products and modern brands.") },
     { id:"kinetic-promo", name:"Kinetic Promo", description:t("Chữ chuyển động nổi bật trên nền màu năng động.","Expressive moving typography on energetic backgrounds."), suitable:t("Quảng bá, thông điệp ngắn và chiến dịch.","Promotions, short messages and campaigns.") },
-    { id:"modular-saas", name:"Modular SaaS", description:t("Lưới hình học giới thiệu tính năng, kèm nhạc và hiệu ứng âm thanh.","A geometric feature showcase with music and sound effects."), suitable:t("Phần mềm, ứng dụng và sản phẩm SaaS.","Software, apps and SaaS products."),demo:"/video-template/gallery/modular-saas.mp4",poster:"/video-template/gallery/modular-saas.jpg" },
-    { id:"stomp-typo", name:"Stomp Typo", description:t("Chữ lớn và các cảnh cắt nhanh theo nhịp.","Bold typography and fast cuts set to a beat."), suitable:t("Mở đầu ngắn, giới thiệu ý tưởng nổi bật.","Short intros and bold announcements."),demo:"/video-template/gallery/stomp-typo.mp4",poster:"/video-template/gallery/stomp-typo.jpg" },
+    { id:"modular-saas", name:"Modular SaaS", description:t("Lưới hình học giới thiệu tính năng, kèm nhạc và hiệu ứng âm thanh.","A geometric feature showcase with music and sound effects."), suitable:t("Phần mềm, ứng dụng và sản phẩm SaaS.","Software, apps and SaaS products.") },
+    { id:"stomp-typo", name:"Stomp Typo", description:t("Chữ lớn và các cảnh cắt nhanh theo nhịp.","Bold typography and fast cuts set to a beat."), suitable:t("Mở đầu ngắn, giới thiệu ý tưởng nổi bật.","Short intros and bold announcements.") },
     { id:"offset-shadow", name:"Offset Shadow", description:t("Thẻ viền rõ và bóng lệch, phối theo màu sản phẩm.","Bold bordered cards and offset shadows in product colors."), suitable:t("Giới thiệu sản phẩm, tính năng và thương hiệu.","Product, feature and brand introductions.") },
     { id:"review-pro", name:"Review Pro", description:t("Khung trình duyệt tập trung vào ảnh và thao tác sản phẩm.","A browser frame focused on product imagery and interactions."), suitable:t("Review website, ứng dụng và thao tác thực tế.","Website and app reviews and product walkthroughs.") },
-  ];
+  ].map(item => {
+    const preview = TEMPLATE_PREVIEW_CATALOG.find(candidate => candidate.id === item.id);
+    return { ...item, demo: preview?.videoUrl, poster: preview?.posterUrl };
+  });
   useEffect(() => {
     const element = dialog.current;
     if (selected) element?.showModal();
