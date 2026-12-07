@@ -46,6 +46,9 @@ export function LocalP1Entry() {
       audioMode: extra?.audioMode,
       sfxSource: extra?.sfxSource,
       scriptLanguage: extra?.scriptLanguage,
+      includeProductDemo: extra?.includeProductDemo,
+      requiresLogin: extra?.requiresLogin,
+      ownerContext: extra?.ownerContext,
       autoRun: workflowMode === "automation",
     }));
     localStorage.removeItem(P1_PENDING_OPEN_KEY);

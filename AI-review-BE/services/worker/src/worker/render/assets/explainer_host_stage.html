@@ -653,6 +653,14 @@
       width: 42%;
       aspect-ratio: 16 / 11;
     }
+    #stage.landscape .preview-device.has-clip {
+      width: 48%;
+      aspect-ratio: 16 / 9;
+      background: #0B1120;
+    }
+    .preview-device.has-clip {
+      background: #0B1120;
+    }
     .preview-device img {
       position: absolute;
       inset: 0;
@@ -660,6 +668,10 @@
       height: 100%;
       object-fit: cover;
       opacity: 0.88;
+    }
+    .preview-device.has-clip img {
+      object-fit: contain;
+      opacity: 1;
     }
     .preview-overlay {
       position: absolute;
@@ -670,6 +682,11 @@
       justify-content: flex-end;
       padding: 20px;
       gap: 10px;
+    }
+    .preview-device.has-clip .preview-overlay {
+      background: linear-gradient(180deg, rgba(16, 16, 22, 0.0) 64%, rgba(16, 16, 22, 0.82) 100%);
+      padding: 14px 18px;
+      gap: 8px;
     }
     .preview-label {
       color: #FFFFFF;
@@ -758,11 +775,17 @@
       background: linear-gradient(135deg, var(--accent-soft), #EFECE5);
       overflow: hidden;
     }
+    .fan-media.has-clip {
+      background: #0B1120 !important;
+    }
     .fan-media img {
       width: 100%;
       height: 100%;
       object-fit: cover;
       display: block;
+    }
+    .fan-media.has-clip img {
+      object-fit: contain;
     }
     .fan-meta {
       padding: 16px 18px 18px;
@@ -820,10 +843,21 @@
       flex-shrink: 0;
       position: relative;
     }
+    #stage.landscape .chat-thumb.has-clip {
+      width: 390px;
+      height: 230px;
+      background: #0B1120;
+    }
+    .chat-thumb.has-clip {
+      background: #0B1120;
+    }
     .chat-thumb img {
       width: 100%;
       height: 100%;
       object-fit: cover;
+    }
+    .chat-thumb.has-clip img {
+      object-fit: contain;
     }
     .chat-bubbles {
       flex: 1;
@@ -1467,9 +1501,12 @@
 
       if (st === "checklist_preview") {
         const items = (d.items || []).slice(0, 4);
+        const cf = STATE && STATE.clip_frames;
+        const hasClip = Boolean(cf && cf.base && cf.count > 0);
+        const initialSrc = hasClip ? `${cf.base}0001.jpg` : img0;
         zone.innerHTML = `<div class="micro-wrap"><div class="split-wrap">
-          <div class="preview-device" id="preview-device">
-            ${img0 ? `<img src="${escHtml(img0)}" alt="" />` : ""}
+          <div class="preview-device${hasClip ? " has-clip" : ""}" id="preview-device">
+            ${initialSrc ? `<img id="preview-clip-img" src="${escHtml(initialSrc)}" alt="" />` : ""}
             <div class="preview-overlay">
               <div class="preview-label">${escHtml(d.preview_label || STATE.product_name)}</div>
               <div class="preview-bar-track"><div class="preview-bar-fill" id="preview-fill"></div></div>
@@ -1492,6 +1529,7 @@
 
       if (st === "fan_deck") {
         const cards = (d.cards || []).slice(0, 5);
+        const fanClips = (STATE && Array.isArray(STATE.fan_clip_frames)) ? STATE.fan_clip_frames : [];
         const bgGradients = [
           `linear-gradient(135deg, ${accent}26, #FCE7D8)`,
           "linear-gradient(135deg, #DBEAFE, #EFF6FF)",
@@ -1501,10 +1539,12 @@
         ];
         zone.innerHTML = `<div class="fan-deck">
           ${cards.map((c, i) => {
-            const pic = images.length ? images[i % images.length] : "";
+            const fcf = fanClips[i];
+            const hasClip = Boolean(fcf && fcf.base && fcf.count > 0);
+            const pic = hasClip ? `${fcf.base}0001.jpg` : (images.length ? images[i % images.length] : "");
             return `<div class="fan-card" data-fan="${i}">
-              <div class="fan-media" style="background:${bgGradients[i % bgGradients.length]};">
-                ${pic ? `<img src="${escHtml(pic)}" alt="" />` : ""}
+              <div class="fan-media${hasClip ? " has-clip" : ""}" style="background:${bgGradients[i % bgGradients.length]};">
+                ${pic ? `<img data-fan-clip="${i}" src="${escHtml(pic)}" alt="" />` : ""}
               </div>
               <div class="fan-meta">
                 <div class="fan-title">${escHtml(c.title || "")}</div>
@@ -1527,9 +1567,12 @@
       }
 
       if (st === "chat_demo") {
+        const cf = STATE && STATE.clip_frames;
+        const hasClip = Boolean(cf && cf.base && cf.count > 0);
+        const initialSrc = hasClip ? `${cf.base}0001.jpg` : img1;
         zone.innerHTML = `<div class="micro-wrap"><div class="chat-wrap">
-          <div class="chat-thumb" id="chat-thumb">
-            ${img1 ? `<img src="${escHtml(img1)}" alt="" />` : ""}
+          <div class="chat-thumb${hasClip ? " has-clip" : ""}" id="chat-thumb">
+            ${initialSrc ? `<img id="chat-clip-img" src="${escHtml(initialSrc)}" alt="" />` : ""}
           </div>
           <div class="chat-bubbles">
             <div class="chat-bubble user" id="chat-user">${escHtml(d.user_msg || "")}</div>
@@ -1545,9 +1588,12 @@
       if (st === "platform_checks") {
         const tiles = (d.tiles || ["Web", "Mobile", "Team"]).slice(0, 3);
         const initial = escHtml((STATE.product_name || "A").slice(0, 1).toUpperCase());
+        const cf = STATE && STATE.clip_frames;
+        const hasClip = Boolean(cf && cf.base && cf.count > 0);
+        const initialSrc = hasClip ? `${cf.base}0001.jpg` : img2;
         zone.innerHTML = `<div class="micro-wrap"><div class="platform-wrap">
           <div class="status-card" id="status-card">
-            <div class="status-thumb">${img2 ? `<img src="${escHtml(img2)}" alt="" />` : initial}</div>
+            <div class="status-thumb">${initialSrc ? `<img id="status-clip-img" src="${escHtml(initialSrc)}" alt="" />` : initial}</div>
             <div>
               <div class="status-title">${escHtml(d.card_title || STATE.product_name)}</div>
               <div class="status-sub">${escHtml(d.card_sub || "")}</div>
@@ -1770,6 +1816,41 @@
       // 3. Micro-scene specific animations
       const st = sc.scene_type;
       const d = sc.data || {};
+
+      // Cập nhật khung hình clip thao tác sản phẩm đúng theo tiến độ cảnh (không nhảy lặp giây 0)
+      const pickFrameUrl = (cf, frac) => {
+        if (!cf || !cf.base || !cf.count) return "";
+        const n = Math.max(1, Number(cf.count));
+        const idx = Math.min(n, Math.max(1, Math.floor(clamp01(frac) * (n - 1)) + 1));
+        return `${cf.base}${String(idx).padStart(4, "0")}.jpg`;
+      };
+      if (STATE.clip_frames && STATE.clip_frames.count > 0) {
+        const frameUrl = pickFrameUrl(STATE.clip_frames, progress);
+        const targetId =
+          st === "checklist_preview"
+            ? "preview-clip-img"
+            : st === "chat_demo"
+              ? "chat-clip-img"
+              : st === "platform_checks"
+                ? "status-clip-img"
+                : "";
+        if (targetId && frameUrl) {
+          const imgEl = document.getElementById(targetId);
+          if (imgEl && imgEl.getAttribute("src") !== frameUrl) {
+            imgEl.setAttribute("src", frameUrl);
+          }
+        }
+      }
+      if (st === "fan_deck" && Array.isArray(STATE.fan_clip_frames)) {
+        STATE.fan_clip_frames.forEach((fcf, i) => {
+          const frameUrl = pickFrameUrl(fcf, progress);
+          if (!frameUrl) return;
+          const imgEl = document.querySelector(`img[data-fan-clip="${i}"]`);
+          if (imgEl && imgEl.getAttribute("src") !== frameUrl) {
+            imgEl.setAttribute("src", frameUrl);
+          }
+        });
+      }
 
       if (st === "comment_pills") {
         document.querySelectorAll("[data-pill]").forEach((el) => {

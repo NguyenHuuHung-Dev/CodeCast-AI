@@ -33,6 +33,11 @@ from typing import Any
 from urllib.parse import urlparse
 
 from worker.render.asset_paths import resolve_page_asset_path
+from worker.render.demo_clips import (
+    collect_product_demo_clips,
+    match_demo_clips_semantic,
+    resolve_include_product_demo,
+)
 from worker.render.scene_renderer import (
     SceneJob,
     render_scenes_parallel,
@@ -181,6 +186,9 @@ class SceneSpec:
     image: Path | None = None
     clip: Path | None = None
     still: bool = False  # ảnh chụp màn hình đặt vào ô clip (một khung)
+    clip_start_s: float = 0.0
+    clip_duration_s: float = 0.0
+    demo_clip_id: str | None = None
     props: dict[str, Any] = field(default_factory=dict)
 
 
@@ -199,6 +207,8 @@ def build_scene_specs(
     scenes = script.get("scenes")
     if not isinstance(scenes, list) or not scenes:
         raise TemplateLibraryError("script không có cảnh")
+    template_id = str(options.get("template") or "dem-nguoc").strip().lower()
+    include_product_demo = resolve_include_product_demo(options, template_id)
     raw_assets = options.get("asset_paths")
     assets: dict[str, Any] = raw_assets if isinstance(raw_assets, dict) else {}
     asset_root = Path(settings.page_store_dir).resolve()
@@ -210,7 +220,13 @@ def build_scene_specs(
         ),
         None,
     )
-    specs: list[SceneSpec] = []
+    demo_clips = (
+        collect_product_demo_clips(options, settings, max_clips=6) if include_product_demo else []
+    )
+
+    # Phân tích trước từng cảnh để khớp ngữ nghĩa lời thoại ↔ clip thao tác
+    parsed_rows: list[dict[str, Any]] = []
+    slots_payload: list[dict[str, Any]] = []
     last = len(scenes) - 1
     for i, scene in enumerate(scenes):
         sid = str(scene.get("scene_id") or f"s{i + 1:02}")
@@ -224,19 +240,96 @@ def build_scene_specs(
         role = str(scene.get("role") or "").lower()
         claims = [c for c in (scene.get("claims") or []) if isinstance(c, dict) and c.get("text")]
         visual = scene.get("visual_plan") if isinstance(scene.get("visual_plan"), dict) else {}
-        asset = _resolve_asset(assets.get(str(visual.get("asset_id") or "")), asset_root)
-        clip = asset if asset is not None and asset.suffix.lower() in VIDEO_EXTS else None
+        asset_id = str(visual.get("asset_id") or "").strip()
+        asset = _resolve_asset(assets.get(asset_id), asset_root) if asset_id else None
+        raw_clip = asset if asset is not None and asset.suffix.lower() in VIDEO_EXTS else None
         image = asset if asset is not None and asset.suffix.lower() in IMAGE_EXTS else None
         subtitle = str(scene.get("subtitle_text") or "").strip() or " ".join(t for _, t in segments)
+        is_cta = role == "cta" or (i == last and not claims and role not in {"hook"})
+        has_stat = any(isinstance(c.get("stat_display"), dict) for c in claims)
+        is_hook_with_img = role == "hook" and (image is not None or fallback_image is not None)
+        parsed_rows.append(
+            {
+                "sid": sid,
+                "role": role,
+                "segments": segments,
+                "claims": claims,
+                "subtitle": subtitle,
+                "asset_id": asset_id,
+                "raw_clip": raw_clip,
+                "image": image,
+                "is_cta": is_cta,
+                "has_stat": has_stat,
+                "is_hook_with_img": is_hook_with_img,
+            }
+        )
+        # Chỉ gán clip thao tác cho cảnh thân bài (giữ opener hook, stat & CTA chuẩn mẫu)
+        allow_video = (
+            include_product_demo
+            and bool(demo_clips)
+            and not is_cta
+            and not has_stat
+            and not is_hook_with_img
+            and bool(claims or subtitle)
+        )
+        scene_text = " ".join(
+            part
+            for part in (
+                str(scene.get("headline") or "").strip(),
+                subtitle,
+                " ".join(t for _, t in segments),
+                " ".join(str(c.get("text") or "").strip() for c in claims),
+            )
+            if part
+        )
+        slots_payload.append(
+            {
+                "role": "pricing" if role == "pricing" else (role or "demo"),
+                "text": scene_text,
+                "preferred_asset_id": asset_id if raw_clip is not None else "",
+                "parent_id": sid,
+                "allow_video": allow_video,
+            }
+        )
+
+    matched_clips = (
+        match_demo_clips_semantic(slots_payload, demo_clips)
+        if include_product_demo and demo_clips
+        else [None] * len(parsed_rows)
+    )
+
+    specs: list[SceneSpec] = []
+    for row, matched in zip(parsed_rows, matched_clips, strict=True):
+        role = row["role"]
+        claims = row["claims"]
+        subtitle = row["subtitle"]
+        image: Path | None = row["image"]
+        clip: Path | None = None
+        clip_start_s = 0.0
+        clip_duration_s = 0.0
+        demo_clip_id: str | None = None
+        if include_product_demo:
+            if matched is not None:
+                clip = matched.path
+                clip_start_s = matched.start_s
+                clip_duration_s = matched.duration_s
+                demo_clip_id = matched.asset_id
+            elif (
+                (raw_clip_p := row["raw_clip"]) is not None
+                and not row["is_cta"]
+                and not row["has_stat"]
+            ):
+                clip = raw_clip_p
+                demo_clip_id = row["asset_id"] or raw_clip_p.stem
         still = False
-        if role == "cta" or (i == last and not claims and role not in {"hook"}):
+        if row["is_cta"]:
             layout = "cta"
-        elif clip is not None and (claims or subtitle):
-            layout = "feature_clip"
-        elif role == "hook" and (image or fallback_image):
+        elif row["is_hook_with_img"] and clip is None:
             layout = "hook"
             image = image or fallback_image
-        elif any(isinstance(c.get("stat_display"), dict) for c in claims):
+        elif clip is not None and (claims or subtitle):
+            layout = "feature_clip"
+        elif row["has_stat"]:
             layout = "stat"
         elif image is not None and (claims or subtitle):
             layout = "feature_clip"
@@ -244,7 +337,20 @@ def build_scene_specs(
         else:
             layout = "claim"
         specs.append(
-            SceneSpec(sid, role, layout, segments, claims, subtitle, image, clip, still=still)
+            SceneSpec(
+                row["sid"],
+                role,
+                layout,
+                row["segments"],
+                claims,
+                subtitle,
+                image,
+                clip,
+                still=still,
+                clip_start_s=clip_start_s,
+                clip_duration_s=clip_duration_s,
+                demo_clip_id=demo_clip_id,
+            )
         )
     return specs
 
@@ -526,24 +632,52 @@ def extract_still_frame(settings: Settings, image: Path, out_dir: Path) -> dict[
 
 
 def extract_clip_frames(
-    settings: Settings, clip: Path, scene_s: float, out_dir: Path
+    settings: Settings,
+    clip: Path,
+    scene_s: float,
+    out_dir: Path,
+    *,
+    start_s: float = 0.0,
+    clip_duration_s: float = 0.0,
 ) -> dict[str, Any]:
     """Tua clip cho vừa thời lượng cảnh (tốc độ 0,6–2,0 như spike gốc; quá ngắn thì giữ khung
     cuối, quá dài thì cắt đoạn đầu) và ghi `NNNN.jpg` ở 30 khung/s."""
     width, height, duration = _probe_size(settings, clip)
     if width <= 0 or height <= 0:
         raise TemplateLibraryError(f"không đọc được kích thước clip {clip.name}")
-    speed = 1.0 if duration <= 0 else min(MAX_CLIP_SPEED, max(MIN_CLIP_SPEED, duration / scene_s))
+    seek_s = max(0.0, float(start_s or 0.0))
+    avail_dur = (
+        float(clip_duration_s)
+        if clip_duration_s > 0
+        else (max(0.4, duration - seek_s) if duration > 0 else 0.0)
+    )
+    speed = 1.0 if avail_dur <= 0 else min(MAX_CLIP_SPEED, max(MIN_CLIP_SPEED, avail_dur / scene_s))
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob("*.jpg"):
         old.unlink()
     scale_w = min(CLIP_FRAME_MAX_W, width) // 2 * 2
+    seek_args = ["-ss", f"{seek_s:.3f}"] if seek_s > 0.01 else []
     done = subprocess.run(
-        [settings.ffmpeg_bin, "-y", "-v", "error", "-i", str(clip), "-t", f"{scene_s * speed:.3f}",
-         "-vf", f"setpts=PTS/{speed:.4f},fps={FPS},scale={scale_w}:-2:flags=bicubic",
-         "-q:v", "4", str(out_dir / "%04d.jpg")],
-        capture_output=True, text=True, timeout=300,
-    )  # fmt: skip
+        [
+            settings.ffmpeg_bin,
+            "-y",
+            "-v",
+            "error",
+            *seek_args,
+            "-i",
+            str(clip),
+            "-t",
+            f"{scene_s * speed:.3f}",
+            "-vf",
+            f"setpts=(PTS-STARTPTS)/{speed:.4f},fps={FPS},scale={scale_w}:-2:flags=lanczos",
+            "-q:v",
+            "3",
+            str(out_dir / "%04d.jpg"),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
     count = len(list(out_dir.glob("*.jpg")))
     if done.returncode != 0 or count == 0:
         raise TemplateLibraryError(f"tách khung clip {clip.name} lỗi: {done.stderr[-400:]}")
@@ -779,6 +913,7 @@ def render_template_library(
     destination = str(cta.get("destination") or "").strip()
     url = _host(destination) or _host(website_url)
 
+    include_product_demo = resolve_include_product_demo(options, template_id)
     specs = build_scene_specs(script, options, settings)
     for spec in specs:
         spec.props = {}  # đổ sau khi biết thời lượng cảnh (clip cần độ dài)
@@ -800,7 +935,14 @@ def render_template_library(
         if final["layout"] in {"feature_clip", "count_clip", "split_clip"}:
             frames_dir = output_dir / "clip_frames" / spec.scene_id
             if spec.clip is not None:
-                clip_info = extract_clip_frames(settings, spec.clip, plan["duration_s"], frames_dir)
+                clip_info = extract_clip_frames(
+                    settings,
+                    spec.clip,
+                    plan["duration_s"],
+                    frames_dir,
+                    start_s=spec.clip_start_s,
+                    clip_duration_s=spec.clip_duration_s,
+                )
                 clip_scenes += 1
             elif spec.image is not None:
                 clip_info = extract_still_frame(settings, spec.image, frames_dir)
@@ -831,7 +973,9 @@ def render_template_library(
             media = spec.clip or spec.image
             if media is not None:
                 st = media.stat()
-                payload["clip_sig"] = f"{media.name}:{st.st_size}:{st.st_mtime_ns}"
+                payload["clip_sig"] = (
+                    f"{media.name}:{st.st_size}:{st.st_mtime_ns}:{round(spec.clip_start_s, 3)}"
+                )
         if spec.image is not None:
             extra.append(spec.image)
         scene_jobs.append(
@@ -849,7 +993,10 @@ def render_template_library(
                 "transition": final["transition"],
                 "start": plan["start"],
                 "end": plan["end"],
+                "start_s": plan["start"],
+                "end_s": plan["end"],
                 "duration_s": plan["duration_s"],
+                "demo_clip_id": spec.demo_clip_id if spec.clip is not None else None,
             }
         )
 
@@ -907,6 +1054,11 @@ def render_template_library(
         "sfx_preset": sfx_preset if pop_times else "none",
         "scene_count": len(scene_manifest),
         "clip_scenes": clip_scenes,
+        "include_product_demo": include_product_demo,
+        "product_demo_clips_used": clip_scenes,
+        "product_demo_clip_ids": [
+            s.demo_clip_id for s in specs if s.clip is not None and s.demo_clip_id
+        ],
         "scenes": scene_manifest,
         "render_elapsed_s": elapsed,
         "render_seconds": elapsed,
@@ -914,6 +1066,8 @@ def render_template_library(
         "qa": {
             "technical_passed": technical,
             "product_media_present": media_present,
+            "include_product_demo": include_product_demo,
+            "product_demo_clips_used": clip_scenes,
             "passed": technical,
             "warnings": [] if media_present else ["không có ảnh/clip sản phẩm trong cảnh nào"],
         },

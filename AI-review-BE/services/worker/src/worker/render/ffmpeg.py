@@ -23,6 +23,13 @@ from worker.render.canvas import (
     reset_render_font_language,
     set_render_font_language,
 )
+from worker.render.demo_clips import (
+    DemoClip,
+    collect_product_demo_clips,
+    compute_clip_playback_speed,
+    match_demo_clips_semantic,
+    resolve_include_product_demo,
+)
 from worker.render.design import contrast_text_for, normalize_hex, relative_luminance
 from worker.render.explainer_host import render_explainer_host
 from worker.render.kinetic_promo import render_kinetic_promo
@@ -1383,6 +1390,196 @@ def _apply_template_media_rhythm(
             break
 
 
+_P1_DEMO_MODE_TEMPLATES = {
+    "offset-shadow",
+    "offset-shadow-lite",
+    "social-media",
+    "review-pro",
+}
+
+
+def _apply_p1_demo_clips_mode(
+    prepared: list[dict[str, Any]],
+    assets: dict[str, Any],
+    asset_root: Path,
+    options: dict[str, Any],
+    settings: Settings,
+    template: str,
+) -> bool:
+    """Áp dụng chế độ Có thao tác sản phẩm vs Thuần quảng cáo cho các template P1 đã kích hoạt.
+
+    - Có thao tác (`include_product_demo=True`): phân bổ các clip thao tác đã cắt lát (`clip-*`,
+      fallback cắt lát từ video tổng) cho các cảnh hero/demo/feature mà không lặp clip; giữ cảnh
+      CTA sạch và giữ ảnh bảng giá riêng cho cảnh pricing nếu có.
+    - Thuần quảng cáo (`include_product_demo=False`): thay toàn bộ clip video bằng ảnh tĩnh khớp
+      ngữ cảnh để giữ nguyên giao diện quảng cáo gốc.
+    """
+    include_demo = resolve_include_product_demo(options, template)
+    if template not in _P1_DEMO_MODE_TEMPLATES or not prepared:
+        return include_demo
+
+    from worker.m2.assets_match import classify_scene_topic
+
+    image_pool: list[tuple[str, Path]] = []
+    for aid, raw_path in assets.items():
+        if not isinstance(aid, str) or not aid or not raw_path:
+            continue
+        resolved = resolve_page_asset_path(raw_path, asset_root)
+        if resolved is not None and resolved.suffix.lower() in _IMAGE_SUFFIXES:
+            image_pool.append((aid, resolved))
+
+    def _is_pricing_id(aid: str) -> bool:
+        low = aid.lower()
+        return any(k in low for k in ("pricing", "price", "plan", "gia", "chi-phi"))
+
+    def _is_footer_id(aid: str) -> bool:
+        low = aid.lower()
+        return low.endswith(":bottom") or "footer" in low
+
+    def _pick_image(topic: str, used: set[str]) -> tuple[str, Path] | None:
+        if not image_pool:
+            return None
+
+        def _score(pair: tuple[str, Path]) -> tuple[int, int]:
+            aid = pair[0].lower()
+            is_used = 1 if pair[0] in used else 0
+            if topic == "pricing":
+                return (0 if _is_pricing_id(aid) else (5 if _is_footer_id(aid) else 2), is_used)
+            if _is_footer_id(aid):
+                return (5, is_used)
+            if topic in {"features", "demo"} and any(
+                k in aid for k in ("feature", "product", "demo", "dashboard", "clip-", "middle")
+            ):
+                return (0, is_used)
+            return (3 if _is_pricing_id(aid) else 1, is_used)
+
+        return min(image_pool, key=_score)
+
+    if not include_demo:
+        used_ids: set[str] = set()
+        for item in prepared:
+            item["demo_clip"] = None
+            cur_asset: Path | None = item.get("asset")
+            if cur_asset is not None and cur_asset.suffix.lower() in _VIDEO_SUFFIXES:
+                topic = classify_scene_topic(item["scene"])
+                chosen = _pick_image(topic, used_ids)
+                if chosen is not None:
+                    item["asset_id"], item["asset"] = chosen
+                    used_ids.add(chosen[0])
+                else:
+                    item["asset_id"] = None
+                    item["asset"] = None
+            elif item.get("asset_id"):
+                used_ids.add(str(item["asset_id"]))
+        return False
+
+    demo_clips = collect_product_demo_clips(options, settings, max_clips=6)
+    if not demo_clips:
+        return True
+
+    has_pricing_img = any(_is_pricing_id(aid) for aid, _ in image_pool)
+    slots_payload: list[dict[str, Any]] = []
+    for idx, item in enumerate(prepared):
+        role = str(item.get("role") or "").strip().lower()
+        if role == "cta" or item.get("asset") is None:
+            slots_payload.append({"role": "cta", "allow_video": False})
+            continue
+        topic = classify_scene_topic(item["scene"])
+        if topic == "pricing" and has_pricing_img:
+            slots_payload.append({"role": "pricing", "allow_video": False})
+            continue
+
+        # Chỉ đọc đúng lời thoại & tiêu đề của riêng beat này (không trộn lời của beat khác!)
+        beat_text = " ".join(
+            part
+            for part in (
+                str(item.get("headline") or "").strip(),
+                str(item.get("narration") or "").strip(),
+            )
+            if part
+        )
+        raw_scene = item.get("scene")
+        scene_obj: dict[str, Any] = raw_scene if isinstance(raw_scene, dict) else {}
+        raw_visual = scene_obj.get("visual_plan")
+        visual: dict[str, Any] = raw_visual if isinstance(raw_visual, dict) else {}
+        parent_id = str(scene_obj.get("scene_id") or str(item.get("id") or "").split("_b")[0])
+        is_first_sub = "_b" not in str(item.get("id") or "") or str(item.get("id") or "").endswith(
+            "_b1"
+        )
+        pref_aid = str(visual.get("asset_id") or "").strip() if is_first_sub else ""
+        if idx == 0 or role == "hook":
+            slot_role = "hook"
+        elif topic == "pricing":
+            slot_role = "pricing"
+        elif topic == "demo" or role in {"demo", "product_demo"}:
+            slot_role = "demo"
+        else:
+            slot_role = "feature"
+        slots_payload.append(
+            {
+                "role": slot_role,
+                "text": beat_text,
+                "preferred_asset_id": pref_aid,
+                "parent_id": parent_id,
+                "allow_video": True,
+            }
+        )
+
+    assigned = match_demo_clips_semantic(slots_payload, demo_clips)
+    for idx, (item, clip) in enumerate(zip(prepared, assigned, strict=True)):
+        if clip is not None:
+            # Nếu 2 beat liên tiếp cùng chia sẻ 1 clip (cùng 1 cảnh tách đôi),
+            # tự chia nửa đầu (beat 1) và nửa sau (beat 2) để hình chạy liền mạch không lặp lại.
+            prev_clip = assigned[idx - 1] if idx > 0 else None
+            next_clip = assigned[idx + 1] if idx + 1 < len(assigned) else None
+            if (
+                prev_clip is not None
+                and prev_clip.asset_id == clip.asset_id
+                and clip.duration_s >= 2.0
+            ):
+                half = round(clip.duration_s * 0.48, 2)
+                clip = DemoClip(
+                    asset_id=clip.asset_id,
+                    path=clip.path,
+                    label=clip.label,
+                    scene_role=clip.scene_role,
+                    zone=clip.zone,
+                    duration_s=round(max(0.8, clip.duration_s - half), 3),
+                    start_s=round(clip.start_s + half, 2),
+                    width=clip.width,
+                    height=clip.height,
+                    is_sliced=clip.is_sliced,
+                )
+            elif (
+                next_clip is not None
+                and next_clip.asset_id == clip.asset_id
+                and clip.duration_s >= 2.0
+            ):
+                half = round(clip.duration_s * 0.52, 3)
+                clip = DemoClip(
+                    asset_id=clip.asset_id,
+                    path=clip.path,
+                    label=clip.label,
+                    scene_role=clip.scene_role,
+                    zone=clip.zone,
+                    duration_s=round(max(0.8, half), 3),
+                    start_s=clip.start_s,
+                    width=clip.width,
+                    height=clip.height,
+                    is_sliced=clip.is_sliced,
+                )
+            item["asset_id"] = clip.asset_id
+            item["asset"] = clip.path
+            item["demo_clip"] = clip
+        else:
+            # Cảnh pricing không có clip bảng giá riêng → bỏ media (để thẻ số liệu/giá sạch)
+            if slots_payload[idx].get("role") == "pricing" and not has_pricing_img:
+                item["asset_id"] = None
+                item["asset"] = None
+            item["demo_clip"] = None
+    return True
+
+
 def render_video(
     script: dict[str, Any],
     options: dict[str, Any],
@@ -1842,6 +2039,9 @@ def _render_video_impl(
             prepared[-1]["graphics"]["countdown"] = f"{len(expanded_entries) - index:02}"
 
     _apply_template_media_rhythm(prepared, assets, asset_root, template)
+    include_product_demo = _apply_p1_demo_clips_mode(
+        prepared, assets, asset_root, options, settings, template
+    )
     layout_plans = plan_scene_layouts(prepared, template=template, variation_plan=p1_variation)
     for item, plan in zip(prepared, layout_plans, strict=True):
         item["layout_plan"] = plan
@@ -2180,7 +2380,13 @@ def _render_video_impl(
                     if is_still:
                         command += ["-i", str(asset)]
                     else:
-                        command += ["-stream_loop", "-1", "-i", str(asset)]
+                        demo_clip_meta: DemoClip | None = item.get("demo_clip")
+                        if demo_clip_meta is not None and demo_clip_meta.start_s > 0.01:
+                            command += ["-ss", f"{demo_clip_meta.start_s:.3f}", "-i", str(asset)]
+                        elif demo_clip_meta is not None:
+                            command += ["-i", str(asset)]
+                        else:
+                            command += ["-stream_loop", "-1", "-i", str(asset)]
                     media_idx = idx
                     idx += 1
 
@@ -2408,11 +2614,27 @@ def _render_video_impl(
                             )
                     else:
                         spot_vid = ",vignette=angle=PI/5.5" if is_rp_fx else ""
-                        media_prep = (
-                            f"setpts=0.69*(PTS-STARTPTS),scale={mw}:{mh}:flags=lanczos,setsar=1,"
-                            f"fps={fps}{spot_vid},format=rgba,"
-                            f"fade=t=in:st={card_st_used:.2f}:d={b_fade_d:.2f}:alpha=1"
-                        )
+                        demo_clip_meta = item.get("demo_clip")
+                        if demo_clip_meta is not None:
+                            clip_spd = compute_clip_playback_speed(
+                                demo_clip_meta.duration_s, scene_dur
+                            )
+                            pts_mul = 1.0 / clip_spd
+                            tpad_dur = max(4.0, round(scene_dur + 1.0, 2))
+                            media_prep = (
+                                f"setpts={pts_mul:.4f}*(PTS-STARTPTS),"
+                                f"scale={mw}:{mh}:force_original_aspect_ratio=decrease:flags=lanczos,"
+                                f"pad={mw}:{mh}:(ow-iw)/2:(oh-ih)/2:color=0x{scene_card},"
+                                f"setsar=1,fps={fps},tpad=stop_mode=clone:stop_duration={tpad_dur:.2f}"
+                                f"{spot_vid},format=rgba,"
+                                f"fade=t=in:st={card_st_used:.2f}:d={b_fade_d:.2f}:alpha=1"
+                            )
+                        else:
+                            media_prep = (
+                                f"setpts=0.69*(PTS-STARTPTS),scale={mw}:{mh}:flags=lanczos,setsar=1,"
+                                f"fps={fps}{spot_vid},format=rgba,"
+                                f"fade=t=in:st={card_st_used:.2f}:d={b_fade_d:.2f}:alpha=1"
+                            )
                     filter_parts.append(
                         f"[{media_idx}:v]{media_prep}[prod];"
                         f"[{cur}][prod]overlay=x={mx}:y='{my_expr}':shortest=1[{nxt2}]"
@@ -3216,6 +3438,19 @@ def _render_video_impl(
         "sfx_preset": sfx_preset,
         "bgm_preset": bgm_preset,
         "template_effects": template_effects,
+        "include_product_demo": include_product_demo,
+        "product_demo_clips_used": sum(
+            1
+            for item in prepared
+            if item.get("asset") is not None and item["asset"].suffix.lower() in _VIDEO_SUFFIXES
+        ),
+        "product_demo_clip_ids": [
+            str(item["asset_id"])
+            for item in prepared
+            if item.get("asset") is not None
+            and item["asset"].suffix.lower() in _VIDEO_SUFFIXES
+            and item.get("asset_id")
+        ],
         **(
             {
                 "template_variation": p1_variation.to_dict(
@@ -3255,6 +3490,12 @@ def _render_video_impl(
         "qa": {
             "technical_passed": technical,
             "product_media_present": media_ok,
+            "include_product_demo": include_product_demo,
+            "product_demo_clips_used": sum(
+                1
+                for item in prepared
+                if item.get("asset") is not None and item["asset"].suffix.lower() in _VIDEO_SUFFIXES
+            ),
             "passed": technical and media_ok,
             "warnings": media_warnings,
         },

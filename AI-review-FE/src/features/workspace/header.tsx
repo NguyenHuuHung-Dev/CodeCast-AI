@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Search, PanelLeftClose, PanelLeftOpen, LayoutGrid, List, ArrowUpRight, Trash2, Plus, Workflow, Sun, Moon } from "lucide-react";
+import { Search, PanelLeftClose, PanelLeftOpen, LayoutGrid, List, ArrowUpRight, Trash2, Plus, Workflow, Sun, Moon, PanelBottom, Rows3 } from "lucide-react";
 import { usePreferences } from "@/features/studio/preferences";
 import { UI_LANGUAGES } from "@/features/studio/i18n";
 import { useStudio } from "@/features/studio/provider";
@@ -39,7 +39,7 @@ export function Header() {
   const router = useRouter();
   const admin = pathname.startsWith("/admin");
   const { account, signOut } = useAuth();
-  const { t, number, date, language, theme, setLanguage, setTheme, sidebarCollapsed, setSidebarCollapsed, videoView, setVideoView, workflowMode, setWorkflowMode } = usePreferences();
+  const { t, number, date, language, theme, setLanguage, setTheme, sidebarCollapsed, setSidebarCollapsed, videoView, setVideoView, composerStyle, setComposerStyle, workflowMode, setWorkflowMode } = usePreferences();
   const { users, plans, requests, ready, commit, draft } = useStudio();
   const { projects: pkbProjects } = useWorkspace();
   const user = users.find(item => item.id === "demo") ?? users[0] ?? initialStudio.users[0];
@@ -592,6 +592,20 @@ export function Header() {
                   <button type="button" aria-pressed={videoView === "list"} onClick={() => setVideoView("list")}>
                     <List size={13} aria-hidden="true" />
                     {t("Liệt kê", "List")}
+                  </button>
+                </div>
+              </div>
+
+              <div className="account-popover-row">
+                <span className="account-popover-label">{t("Thanh nhập liệu", "Composer style")}</span>
+                <div className="segmented account-popover-seg">
+                  <button type="button" aria-pressed={composerStyle === "classic"} onClick={() => setComposerStyle("classic")}>
+                    <Rows3 size={13} aria-hidden="true" />
+                    {t("Mặc định", "Classic")}
+                  </button>
+                  <button type="button" aria-pressed={composerStyle === "dock"} onClick={() => setComposerStyle("dock")}>
+                    <PanelBottom size={13} aria-hidden="true" />
+                    {t("Dock gọn", "Dock")}
                   </button>
                 </div>
               </div>

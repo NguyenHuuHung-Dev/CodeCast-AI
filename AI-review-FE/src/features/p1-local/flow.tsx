@@ -37,6 +37,7 @@ import {
   MODULAR_STORY_ANGLES,
   MODULAR_TEMPOS,
   MODULAR_TEXTURES,
+  defaultIncludeProductDemo,
   readModularSceneSummary,
   resolveTemplateDuration,
   resolveTemplateFormatLength,
@@ -961,7 +962,12 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const [stompLength, setStompLength] = useState<StompFormatLength>("ads");
   const [stompLanguage, setStompLanguage] = useState<StompLanguage>("en");
   const [stompVocalTag, setStompVocalTag] = useState(true);
-  const [stompIncludeProductDemo, setStompIncludeProductDemo] = useState(false);
+  const [productDemoOverrides, setProductDemoOverrides] = useState<Record<string, boolean>>({});
+  const resolveIncludeProductDemo = (tplId: string) =>
+    productDemoOverrides[tplId] ?? defaultIncludeProductDemo(tplId);
+  const setTemplateIncludeProductDemo = (tplId: string, enabled: boolean) =>
+    setProductDemoOverrides(prev => ({ ...prev, [tplId]: enabled }));
+  const currentIncludeProductDemo = resolveIncludeProductDemo(template);
   const [stompSeed, setStompSeed] = useState(1);
   const [stompPalette, setStompPalette] = useState<StompPalettePresetId>("cyber-mint");
   const [stompTempo, setStompTempo] = useState<StompTempo>(128);
@@ -1145,6 +1151,9 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             audioMode?: KineticAudioMode;
             sfxSource?: SfxSourceMode;
             scriptLanguage?: UiLanguage;
+            includeProductDemo?: boolean;
+            requiresLogin?: boolean;
+            ownerContext?: string;
             autoRun?: boolean;
           } | null;
           if (intake?.url) {
@@ -1162,6 +1171,9 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             if (intake.sfxSource === "elevenlabs-fresh" || intake.sfxSource === "default") {
               setSfxSource(intake.sfxSource);
             }
+            if (typeof intake.includeProductDemo === "boolean") {
+              setProductDemoOverrides(prev => ({ ...prev, [resolvedTpl]: intake.includeProductDemo as boolean }));
+            }
             const resolvedIntakeLang = intake.scriptLanguage ? normalizeUiLanguage(intake.scriptLanguage) : undefined;
             if (resolvedIntakeLang) {
               setScriptLanguageChoice(resolvedIntakeLang);
@@ -1172,22 +1184,35 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               setExplainerHostLanguage(resolvedIntakeLang);
               if (resolvedTpl === "music-mv") setMusicMvLanguage(resolvedIntakeLang);
             }
+            if (intake.ownerContext) {
+              setOwnerContext(intake.ownerContext);
+            }
+            if (typeof intake.requiresLogin === "boolean") {
+              setManualLogin(intake.requiresLogin);
+              setDiscoveryMode(intake.requiresLogin ? "authenticated" : "public");
+            }
             localStorage.setItem(VIDEO_PREFS_KEY, JSON.stringify({ template: resolvedTpl, ratio: resolvedRatio, resolution: resolvedRes, transition: DEFAULT_VIDEO_PREFS.transition, voice: resolvedVoice }));
             if (intake.autoRun && !autoRunStartedRef.current) {
               autoRunStartedRef.current = true;
               localStorage.setItem(INTAKE_KEY, JSON.stringify({ ...intake, autoRun: false }));
-              void runAutomationPipeline({
-                targetUrl: intake.url,
-                targetTemplate: resolvedTpl,
-                targetRatio: resolvedRatio,
-                targetResolution: resolvedRes,
-                targetDuration: intake.duration || 42,
-                targetCount: resolvedCount,
-                targetVoice: resolvedVoice,
-                targetAudioMode: intake.audioMode,
-                targetSfxSource: intake.sfxSource,
-                targetScriptLanguage: resolvedIntakeLang,
-              });
+              if (intake.requiresLogin) {
+                void startAuthenticatedAutomation(intake.url, intake.ownerContext ?? "");
+              } else {
+                void runAutomationPipeline({
+                  targetUrl: intake.url,
+                  targetTemplate: resolvedTpl,
+                  targetRatio: resolvedRatio,
+                  targetResolution: resolvedRes,
+                  targetDuration: intake.duration || 42,
+                  targetCount: resolvedCount,
+                  targetVoice: resolvedVoice,
+                  targetAudioMode: intake.audioMode,
+                  targetSfxSource: intake.sfxSource,
+                  targetScriptLanguage: resolvedIntakeLang,
+                  targetIncludeProductDemo: intake.includeProductDemo,
+                  targetOwnerContext: intake.ownerContext,
+                });
+              }
             }
           }
         }
@@ -1480,9 +1505,11 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     targetAudioMode?: KineticAudioMode;
     targetSfxSource?: SfxSourceMode;
     targetScriptLanguage?: UiLanguage;
+    targetIncludeProductDemo?: boolean;
     targetGoal?: string;
     targetAudience?: string;
     targetOwnerContext?: string;
+    targetAuthSessionId?: string | null;
   }) {
     const cleanUrl = opts.targetUrl.trim();
     if (!cleanUrl) return;
@@ -1513,6 +1540,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     const resolvedAudioMode: KineticAudioMode = opts.targetAudioMode ?? kineticAudioMode;
     const resolvedSfxSource: SfxSourceMode = opts.targetSfxSource ?? sfxSource;
     const resolvedScriptLang: UiLanguage = opts.targetScriptLanguage ?? effectiveScriptLanguage;
+    const resolvedIncludeProductDemo: boolean =
+      typeof opts.targetIncludeProductDemo === "boolean"
+        ? opts.targetIncludeProductDemo
+        : resolveIncludeProductDemo(tpl);
     const resolvedStompLang: StompLanguage = resolvedScriptLang;
     const resolvedSwissLang: SwissLanguage = resolvedScriptLang;
     const tplDefaults = TEMPLATE_DEFAULT_COLORS[tpl] ?? TEMPLATE_DEFAULT_COLORS["offset-shadow"];
@@ -1594,42 +1625,44 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       let captured: Json[] = [];
 
       // Luôn kiểm tra trên DB/Supabase để tái sử dụng kết quả crawl + PKB + ảnh/clip đã có của cùng sản phẩm
-      // (kể cả khi bấm "Tạo dự án mới" rồi dán lại cùng link hoặc đổi máy/trình duyệt).
-      try {
-        const hist = await api<Json>(`products/${productId}/history`);
-        const histJobs = list(hist.jobs);
-        const histPkbs = list(hist.pkb_versions);
-        const completedCrawl = histJobs.find(
-          j => text(j.job_type) === "crawl" && text(j.status) === "completed" && list(record(j.result_manifest).assets).length > 0,
-        );
-        const bestPkb = histPkbs.find(p => text(p.status) === "approved") ?? histPkbs[0];
-        const existingVersion = Number(completedCrawl?.pkb_version || bestPkb?.version || 0);
-        if (completedCrawl && Number.isInteger(existingVersion) && existingVersion >= 1) {
-          crawlJobId = text(completedCrawl.id);
-          version = existingVersion;
-          captured = list(record(completedCrawl.result_manifest).assets);
-          setCrawlJob(completedCrawl);
+      // (trừ khi vừa đăng nhập phiên mới qua targetAuthSessionId thì bắt buộc cào mới với phiên đã đăng nhập).
+      if (!opts.targetAuthSessionId) {
+        try {
+          const hist = await api<Json>(`products/${productId}/history`);
+          const histJobs = list(hist.jobs);
+          const histPkbs = list(hist.pkb_versions);
+          const completedCrawl = histJobs.find(
+            j => text(j.job_type) === "crawl" && text(j.status) === "completed" && list(record(j.result_manifest).assets).length > 0,
+          );
+          const bestPkb = histPkbs.find(p => text(p.status) === "approved") ?? histPkbs[0];
+          const existingVersion = Number(completedCrawl?.pkb_version || bestPkb?.version || 0);
+          if (completedCrawl && Number.isInteger(existingVersion) && existingVersion >= 1) {
+            crawlJobId = text(completedCrawl.id);
+            version = existingVersion;
+            captured = list(record(completedCrawl.result_manifest).assets);
+            setCrawlJob(completedCrawl);
+          }
+          const existingVideos = histJobs
+            .filter(j => text(j.job_type) === "video" && text(j.status) === "completed" && Boolean(record(record(j.result_manifest).qa).passed))
+            .reverse()
+            .map(j => {
+              const m = record(j.result_manifest);
+              const tplId = text(m.template, text(j.render_profile, "offset-shadow"));
+              return {
+                jobId: text(j.id),
+                templateName: TEMPLATE_CATALOG.find(item => item.id === tplId)?.name ?? tplId,
+                ratio: text(m.aspect_ratio, text(m.ratio, "16:9")),
+                resolution: text(m.resolution, "1080p"),
+                duration: String(m.duration_s ?? "—"),
+              };
+            })
+            .filter(item => Boolean(item.jobId));
+          if (existingVideos.length) {
+            setAutoCompletedVideos(existingVideos);
+          }
+        } catch {
+          // Chưa có lịch sử trên server thì chạy crawl mới bên dưới
         }
-        const existingVideos = histJobs
-          .filter(j => text(j.job_type) === "video" && text(j.status) === "completed" && Boolean(record(record(j.result_manifest).qa).passed))
-          .reverse()
-          .map(j => {
-            const m = record(j.result_manifest);
-            const tplId = text(m.template, text(j.render_profile, "offset-shadow"));
-            return {
-              jobId: text(j.id),
-              templateName: TEMPLATE_CATALOG.find(item => item.id === tplId)?.name ?? tplId,
-              ratio: text(m.aspect_ratio, text(m.ratio, "16:9")),
-              resolution: text(m.resolution, "1080p"),
-              duration: String(m.duration_s ?? "—"),
-            };
-          })
-          .filter(item => Boolean(item.jobId));
-        if (existingVideos.length) {
-          setAutoCompletedVideos(existingVideos);
-        }
-      } catch {
-        // Chưa có lịch sử trên server thì chạy crawl mới bên dưới
       }
 
       if (viewEpochRef.current !== runEpoch) return;
@@ -1640,8 +1673,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           ownerContext: ownerNote,
           audience: aud,
           videoGoal: goal,
-          manualLogin: false,
-          discoveryMode: "public",
+          manualLogin: Boolean(opts.targetAuthSessionId),
+          discoveryMode: opts.targetAuthSessionId ? "authenticated" : "public",
+          authSessionId: opts.targetAuthSessionId ?? undefined,
+          autoContinueAfterLogin: false,
           crawlJobId: undefined,
           pkbVersion: undefined,
           scriptRevision: undefined,
@@ -1651,7 +1686,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         }, runEpoch);
 
         // Automation luôn cào trực tiếp (Crawl4AI + tự động fallback Firecrawl nếu bị chặn/trắng),
-        // KHÔNG tự ý nhảy sang màn hình đăng nhập thủ công.
+        // hoặc dùng auth_session_id vừa đăng nhập nếu người dùng chọn "Cần đăng nhập".
         // 2. Crawl & thu tư liệu thật (M1 — hỗ trợ cào 2 lần: trực tiếp từ máy + AI Research)
         setAutoPhase("crawl");
         setStatus(
@@ -1666,7 +1701,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             ownerNote,
           ].filter(Boolean).join("\n") || null,
           creative_preferences: `Mục tiêu video: ${goal}`,
-          auth_session_id: null,
+          auth_session_id: opts.targetAuthSessionId ?? null,
           enable_research: enableResearch,
           research_focus: researchFocus.trim() || null,
           research_urls: parseResearchUrls(researchUrlsText),
@@ -2352,6 +2387,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           use_elevenlabs_audio: (tpl === "modular-saas" || tpl === "stomp-typo" || tpl === "swiss-lab" || (tpl === "kinetic-promo" && resolvedAudioMode === "music-sfx")) ? true : undefined,
           sfx_source: (tpl === "modular-saas" || tpl === "stomp-typo" || tpl === "swiss-lab" || (tpl === "kinetic-promo" && resolvedAudioMode === "music-sfx")) ? resolvedSfxSource : undefined,
           template_effects: true,
+          include_product_demo: resolvedIncludeProductDemo,
           bg_color: cap.usesGenericColors ? finalBg : undefined,
           accent_color: cap.usesGenericColors ? finalAccent : undefined,
           card_color: cap.usesGenericColors ? finalCard : undefined,
@@ -2419,7 +2455,6 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             format_length: resolvedStompLen,
             language: resolvedStompLang,
             vocal_tag: stompVocalTag,
-            include_product_demo: stompIncludeProductDemo,
             media_asset_ids: autoMedia3,
             brand_accent: autoBrandAccent || undefined,
           } : {}),
@@ -2764,6 +2799,54 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     finally { setBusy(false); }
   }
 
+  async function startAuthenticatedAutomation(targetUrl: string, note: string) {
+    const cleanUrl = targetUrl.trim();
+    if (!cleanUrl) return;
+    clearError();
+    setBusy(true);
+    setStage("crawl");
+    setDiscoveryMode("authenticated");
+    setManualLogin(true);
+    setUrl(cleanUrl);
+    if (note) setOwnerContext(note);
+    try {
+      setStatus("Đang khởi tạo dự án cho website cần đăng nhập…");
+      await ensureMerchant(account?.name || "Creator").catch(() => undefined);
+      let product: Json;
+      try {
+        product = await post<Json>("products", { website_url: cleanUrl });
+      } catch (cause) {
+        if (!message(cause).includes("website_url đã tồn tại")) throw cause;
+        product = await api<Json>(`products/by-url?website_url=${encodeURIComponent(cleanUrl)}`);
+      }
+      const productId = text(product.id);
+      save({
+        productId,
+        url: cleanUrl,
+        ownerContext: note || ownerContext,
+        preferences,
+        audience,
+        videoGoal,
+        manualLogin: true,
+        discoveryMode: "authenticated",
+        enableResearch,
+        researchFocus,
+        researchUrlsText,
+        crawlJobId: undefined,
+        loginRequired: true,
+        loginUrl: cleanUrl,
+        loginReason: "owner_requested",
+        autoContinueAfterLogin: true,
+      });
+      setStatus("Website cần đăng nhập. Hãy đăng nhập trên Chrome rồi xác nhận để Automation tự chạy tiếp.");
+    } catch (cause) {
+      setStage("intake");
+      setError(message(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function finishLogin() {
     if (!session.productId) return;
     clearError(); setBusy(true);
@@ -2772,7 +2855,29 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       if (!result.authenticated) throw new Error("Trang vẫn đang ở màn hình đăng nhập. Hãy đăng nhập xong rồi xác nhận lại.");
       const authSessionId = text(result.auth_session_id);
       resetChromeSessionState();
-      save({ authSessionId, loginRequired: false });
+      const shouldAutoContinue = workflowMode === "automation" || Boolean(session.autoContinueAfterLogin);
+      save({ authSessionId, loginRequired: false, autoContinueAfterLogin: false });
+      if (shouldAutoContinue) {
+        const cap = templateCapability(template);
+        setBusy(false);
+        await runAutomationPipeline({
+          targetUrl: session.url || url,
+          targetTemplate: template,
+          targetRatio: cap.lockedRatio ?? ratio,
+          targetResolution: resolution,
+          targetDuration: resolveTemplateDuration(template, requestedDuration),
+          targetCount: autoVideoCount,
+          targetVoice: voice,
+          targetAudioMode: cap.audioModeToggle ? kineticAudioMode : undefined,
+          targetSfxSource: (!cap.usesTtsVoice || (cap.audioModeToggle && kineticAudioMode === "music-sfx")) ? sfxSource : undefined,
+          targetScriptLanguage: effectiveScriptLanguage,
+          targetGoal: videoGoal,
+          targetAudience: audience,
+          targetOwnerContext: session.ownerContext ?? ownerContext,
+          targetAuthSessionId: authSessionId,
+        });
+        return;
+      }
       await runCrawl(session.productId, authSessionId);
     } catch (cause) { setError(message(cause)); }
     finally { setBusy(false); }
@@ -3781,6 +3886,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           use_elevenlabs_audio: (template === "modular-saas" || template === "stomp-typo" || template === "swiss-lab" || (template === "kinetic-promo" && kineticAudioMode === "music-sfx")) ? true : undefined,
           sfx_source: (template === "modular-saas" || template === "stomp-typo" || template === "swiss-lab" || (template === "kinetic-promo" && kineticAudioMode === "music-sfx")) ? sfxSource : undefined,
           template_effects: true,
+          include_product_demo: currentIncludeProductDemo,
           bg_color: cap.usesGenericColors ? bgColor : undefined,
           accent_color: cap.usesGenericColors ? accentColor : undefined,
           card_color: cap.usesGenericColors ? cardColor : undefined,
@@ -3842,7 +3948,6 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             format_length: stompLength,
             language: stompLanguage,
             vocal_tag: stompVocalTag,
-            include_product_demo: stompIncludeProductDemo,
             media_asset_ids: stompMediaIds.length ? stompMediaIds : undefined,
             brand_accent: stompBrandColor || detectedColors[0] || undefined,
           } : {}),
@@ -4094,6 +4199,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     });
     if (!autoEnt.allowed) {
       setUpgradeGate({ requiredPlan: autoEnt.requiredPlan, violations: autoEnt.violations });
+      return;
+    }
+    if (discoveryMode === "authenticated" || manualLogin) {
+      void startAuthenticatedAutomation(normalized, ownerContext);
       return;
     }
     void runAutomationPipeline({
@@ -4475,18 +4584,21 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               </span>
             </div>
 
+            <div className="composer-dock-card">
             <div className="composer-input-surface">
               <div className="chat-input-area">
-                <label className="sr-only" htmlFor="auto-source-url">{t("Link sản phẩm", "Paste a product link · required")}</label>
-                <input
-                  id="auto-source-url"
-                  type="text"
-                  inputMode="url"
-                  value={url}
-                  onChange={event => setUrl(event.target.value)}
-                  placeholder={t("Dán link sản phẩm để AI tự động tạo video…", "Paste a product link for AI auto video…")}
-                  required
-                />
+                <div className="composer-url-row">
+                  <label className="sr-only" htmlFor="auto-source-url">{t("Link sản phẩm", "Paste a product link · required")}</label>
+                  <input
+                    id="auto-source-url"
+                    type="text"
+                    inputMode="url"
+                    value={url}
+                    onChange={event => setUrl(event.target.value)}
+                    placeholder={t("Dán link sản phẩm để AI tự động tạo video…", "Paste a product link for AI auto video…")}
+                    required
+                  />
+                </div>
                 <label className="sr-only" htmlFor="auto-note">{t("Ghi chú thêm cho AI", "Optional note for AI: highlights, style, audience…")}</label>
                 <input
                   id="auto-note"
@@ -4570,6 +4682,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                   <option value="720p">720p</option>
                 </select>
               </label>
+            </div>
             </div>
           </fieldset>
         </form>
@@ -5399,6 +5512,60 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             })()}
           </div>
 
+          <div className="local-p1-control-block">
+            {(() => {
+              const videoAssets = assets.filter(a => isVideoAsset(a));
+              const slicedVideoAssets = videoAssets.filter(
+                a => Boolean(a.is_sliced_clip) || text(a.asset_id).includes(":clip-"),
+              );
+              const clipCount = slicedVideoAssets.length || videoAssets.length;
+              return (
+                <>
+                  <div className="local-p1-palette-head">
+                    <div>
+                      <h3 className="local-p1-section-title">{t("Chế độ nội dung video", "Video content mode")}</h3>
+                      <p className="local-p1-help">
+                        {currentIncludeProductDemo
+                          ? clipCount > 0
+                            ? t(
+                                `Đang chọn Có thao tác sản phẩm · sẽ ghép các clip thao tác đã cắt ở Bước 2 (${clipCount} clip) vào các khung phù hợp của mẫu.`,
+                                `Product demo mode active · will composite sliced demo clips from Step 2 (${clipCount} clips) into template frames.`,
+                              )
+                            : t(
+                                "Đang chọn Có thao tác sản phẩm · chưa có clip quay ở Bước 2 nên tạm giữ ảnh chụp sản phẩm.",
+                                "Product demo mode active · no recorded clips in Step 2 yet, falling back to product screenshots.",
+                              )
+                          : t(
+                              "Đang chọn Thuần quảng cáo · giữ nguyên giao diện & nhịp quảng cáo gốc của mẫu, không ghép video thao tác.",
+                              "Pure ad mode active · keeps the original promotional template layout without demo video clips.",
+                            )}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="local-p1-ms-lock-row" style={{ marginTop: 6, gap: 8, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className={currentIncludeProductDemo ? "primary-button local-p1-btn-inline" : "secondary-button local-p1-btn-inline"}
+                      onClick={() => setTemplateIncludeProductDemo(template, true)}
+                    >
+                      {currentIncludeProductDemo ? "✓ " : ""}
+                      {t("Có thao tác sản phẩm", "With product demo")}
+                      {clipCount > 0 ? ` (${clipCount} clip)` : ""}
+                    </button>
+                    <button
+                      type="button"
+                      className={!currentIncludeProductDemo ? "primary-button local-p1-btn-inline" : "secondary-button local-p1-btn-inline"}
+                      onClick={() => setTemplateIncludeProductDemo(template, false)}
+                    >
+                      {!currentIncludeProductDemo ? "✓ " : ""}
+                      {t("Thuần quảng cáo", "Pure ad")}
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+
           {templateCapability(template).usesGenericColors && (
           <div className="local-p1-control-block">
             <div className="local-p1-palette-head">
@@ -6056,34 +6223,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               </div>
 
               <div className="local-p1-control-block local-p1-kinetic-box">
-                <h3 className="local-p1-section-title">3. Bộ màu 3-Block Phẳng &amp; Demo Sản Phẩm</h3>
-                {(() => {
-                  const videoAssets = assets.filter(a => isVideoAsset(a));
-                  const slicedVideoAssets = videoAssets.filter(
-                    a => Boolean(a.is_sliced_clip) || text(a.asset_id).includes(":clip-"),
-                  );
-                  const clipCount = slicedVideoAssets.length || videoAssets.length;
-                  const targetCount = Math.min(clipCount, stompLength === "teaser" ? 3 : 5);
-                  return (
-                    <div className="local-p1-ms-lock-row" style={{ marginBottom: 10 }}>
-                      <span>
-                        <strong>Thao tác sản phẩm (cắt lát xen kẽ):</strong>{" "}
-                        {stompIncludeProductDemo
-                          ? clipCount > 0
-                            ? `Bật · gắn ${targetCount} cảnh cắt thao tác thực tế xen kẽ nhịp chữ`
-                            : "Bật · chưa có clip quay ở Bước 2 (tạm dùng ảnh demo)"
-                          : "Tắt · giữ nguyên Stomp Typo gốc"}
-                      </span>
-                      <button
-                        type="button"
-                        className={stompIncludeProductDemo ? "primary-button local-p1-btn-inline" : "secondary-button local-p1-btn-inline"}
-                        onClick={() => setStompIncludeProductDemo(prev => !prev)}
-                      >
-                        {stompIncludeProductDemo ? "✓ Đang bật thao tác sản phẩm" : "+ Có thao tác sản phẩm"}
-                      </button>
-                    </div>
-                  );
-                })()}
+                <h3 className="local-p1-section-title">3. Bộ màu 3-Block Phẳng</h3>
                 <div className="local-p1-ms-palettes">
                   {STOMP_PALETTE_PRESETS.map(pal => (
                     <button

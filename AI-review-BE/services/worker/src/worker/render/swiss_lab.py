@@ -16,6 +16,13 @@ from pathlib import Path
 from typing import Any
 
 from worker.render.asset_paths import resolve_page_asset_path
+from worker.render.demo_clips import (
+    DemoClip,
+    collect_product_demo_clips,
+    extract_clip_frames_cached,
+    match_demo_clips_semantic,
+    resolve_include_product_demo,
+)
 from worker.render.design import extract_brand_colors
 from worker.render.elevenlabs_audio import (
     fetch_elevenlabs_sfx_pack,
@@ -105,6 +112,42 @@ def _collect_image_assets(options: dict[str, Any], settings: Settings) -> list[P
             seen.add(str(path))
             found.append(path)
     return found
+
+
+def _plan_swiss_demo_clips(
+    scenes: list[dict[str, Any]],
+    demo_clips: list[DemoClip],
+) -> dict[tuple[int, int], DemoClip]:
+    """Khớp ngữ nghĩa clip thao tác cho các thẻ media trong vòng xoay 3D `depth_carousel`."""
+    if not scenes or not demo_clips:
+        return {}
+    slots: list[dict[str, Any]] = []
+    owners: list[tuple[int, int]] = []
+    for s_idx, sc in enumerate(scenes):
+        if str(sc.get("type") or "") != "depth_carousel":
+            continue
+        data = sc.get("data")
+        if not isinstance(data, dict):
+            continue
+        cards = data.get("cards")
+        if not isinstance(cards, list):
+            continue
+        for c_idx, card in enumerate(cards):
+            if not isinstance(card, dict) or c_idx % 2 != 0:
+                continue
+            slots.append(
+                {
+                    "role": "demo" if c_idx == 0 else "feature",
+                    "text": str(card.get("title") or "").strip(),
+                    "parent_id": f"{sc.get('id') or s_idx}_c{c_idx}",
+                    "allow_video": True,
+                }
+            )
+            owners.append((s_idx, c_idx))
+    if not slots:
+        return {}
+    matched = match_demo_clips_semantic(slots, demo_clips)
+    return {owner: clip for owner, clip in zip(owners, matched, strict=True) if clip is not None}
 
 
 def _apply_swiss_media(scenes: list[dict[str, Any]], image_assets: list[Path]) -> None:
@@ -583,24 +626,62 @@ def render_swiss_lab(
     if not scenes:
         raise ValueError("script không có cảnh hợp lệ cho swiss-lab")
 
+    include_demo = resolve_include_product_demo(options, "swiss-lab")
+    demo_clips = collect_product_demo_clips(options, settings, max_clips=6) if include_demo else []
+    planned_swiss_clips = _plan_swiss_demo_clips(scenes, demo_clips)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    frames_root = output_dir / "_clip_frames"
+    used_clip_ids: list[str] = []
+
     timeline: list[dict[str, Any]] = []
     cursor = 0.0
-    for sc in scenes:
+    for s_idx, sc in enumerate(scenes):
         dur = max(0.75, round(float(sc.get("duration_s") or 1.5) * tempo_scale, 4))
+        data = dict(sc.get("data") or {})
+        scene_clip_ids: list[str] = []
+        if str(sc.get("type") or "") == "depth_carousel" and isinstance(data.get("cards"), list):
+            new_cards: list[Any] = []
+            for c_idx, card in enumerate(data["cards"]):
+                if not isinstance(card, dict):
+                    new_cards.append(card)
+                    continue
+                c_copy = dict(card)
+                clip = planned_swiss_clips.get((s_idx, c_idx))
+                if clip is not None:
+                    try:
+                        info = extract_clip_frames_cached(
+                            settings,
+                            clip.path,
+                            duration_s=max(1.5, dur),
+                            out_root=frames_root,
+                            start_s=clip.start_s,
+                            clip_duration_s=clip.duration_s,
+                            fps=fps,
+                            max_width=640,
+                        )
+                        c_copy["clip_frames"] = info
+                        c_copy["demo_clip_id"] = clip.asset_id
+                        scene_clip_ids.append(clip.asset_id)
+                        if clip.asset_id not in used_clip_ids:
+                            used_clip_ids.append(clip.asset_id)
+                    except Exception as exc:  # noqa: BLE001
+                        log.warning("swiss-lab tách frame thẻ %s lỗi: %s", c_idx, exc)
+                new_cards.append(c_copy)
+            data["cards"] = new_cards
         timeline.append(
             {
                 "id": str(sc["id"]),
                 "type": str(sc["type"]),
                 "start": round(cursor, 4),
                 "end": round(cursor + dur, 4),
-                "data": sc.get("data") or {},
+                "data": data,
+                "demo_clip_ids": scene_clip_ids,
             }
         )
         cursor += dur
 
     total_s = cursor
     total_frames = max(1, int(math.ceil(total_s * fps)))
-    output_dir.mkdir(parents=True, exist_ok=True)
 
     product_name = str(options.get("product_name") or "").strip()
     if not product_name:
@@ -689,7 +770,21 @@ def render_swiss_lab(
         "height": height,
         "fps": fps,
         "duration_s": round(duration, 2),
+        "include_product_demo": include_demo,
+        "product_demo_clips_used": len(used_clip_ids),
+        "product_demo_clip_ids": used_clip_ids,
         "scene_count": len(timeline),
+        "scenes": [
+            {
+                "scene_id": item["id"],
+                "layout": item["type"],
+                "start_s": item["start"],
+                "end_s": item["end"],
+                "duration_s": round(float(item["end"]) - float(item["start"]), 3),
+                "demo_clip_ids": item.get("demo_clip_ids") or [],
+            }
+            for item in timeline
+        ],
         "sfx_preset": sfx_preset,
         "bgm_preset": bgm_preset,
         "palette_preset": palette_preset,

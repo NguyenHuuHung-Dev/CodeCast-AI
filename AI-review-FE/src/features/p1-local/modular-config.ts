@@ -20,6 +20,7 @@ export type TemplateCapability = {
   durationOptions: readonly TemplateDurationOption[];
   usesSharedScript: boolean;
   usesSceneEditor: boolean;
+  defaultIncludeProductDemo?: boolean;
 };
 
 const CLASSIC_DURATION_OPTIONS: readonly TemplateDurationOption[] = [
@@ -38,6 +39,7 @@ const CLASSIC_CAPABILITY: TemplateCapability = {
   durationOptions: CLASSIC_DURATION_OPTIONS,
   usesSharedScript: true,
   usesSceneEditor: true,
+  defaultIncludeProductDemo: true,
 };
 
 export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
@@ -77,6 +79,7 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
     ],
     usesSharedScript: false,
     usesSceneEditor: false,
+    defaultIncludeProductDemo: false,
   },
   "modular-saas": {
     usesGenericColors: false,
@@ -95,6 +98,7 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
     ],
     usesSharedScript: false,
     usesSceneEditor: false,
+    defaultIncludeProductDemo: true,
   },
   "stomp-typo": {
     usesGenericColors: false,
@@ -113,6 +117,7 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
     ],
     usesSharedScript: false,
     usesSceneEditor: false,
+    defaultIncludeProductDemo: false,
   },
   "swiss-lab": {
     usesGenericColors: false,
@@ -132,6 +137,7 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
     ],
     usesSharedScript: false,
     usesSceneEditor: false,
+    defaultIncludeProductDemo: false,
   },
   "modular-composer": {
     usesGenericColors: false,
@@ -149,6 +155,7 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
     ],
     usesSharedScript: false,
     usesSceneEditor: false,
+    defaultIncludeProductDemo: true,
   },
   "music-mv": {
     usesGenericColors: false,
@@ -166,6 +173,7 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
     ],
     usesSharedScript: false,
     usesSceneEditor: false,
+    defaultIncludeProductDemo: false,
   },
   "explainer-host": {
     usesGenericColors: false,
@@ -184,6 +192,7 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
     ],
     usesSharedScript: false,
     usesSceneEditor: false,
+    defaultIncludeProductDemo: true,
   },
   "brand-ribbon": {
     usesGenericColors: false,
@@ -202,6 +211,7 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
     ],
     usesSharedScript: false,
     usesSceneEditor: false,
+    defaultIncludeProductDemo: false,
   },
   "light-grunge": {
     usesGenericColors: false,
@@ -220,6 +230,7 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
     ],
     usesSharedScript: false,
     usesSceneEditor: false,
+    defaultIncludeProductDemo: false,
   },
   "dem-nguoc": {
     ...CLASSIC_CAPABILITY,
@@ -260,6 +271,11 @@ export const TEMPLATE_CAPABILITIES: Record<string, TemplateCapability> = {
 
 export function templateCapability(templateId: string): TemplateCapability {
   return TEMPLATE_CAPABILITIES[templateId] ?? CLASSIC_CAPABILITY;
+}
+
+export function defaultIncludeProductDemo(templateId: string): boolean {
+  const cap = templateCapability(templateId);
+  return cap.defaultIncludeProductDemo ?? false;
 }
 
 export function resolveTemplateDuration(templateId: string, currentSeconds: number): number {

@@ -32,6 +32,13 @@ from worker.render.brand_ribbon_script_gen import (
     record_local_ribbon_history,
     sanitize_ribbon_scene,
 )
+from worker.render.demo_clips import (
+    DemoClip,
+    collect_product_demo_clips,
+    extract_clip_frames_cached,
+    match_demo_clips_semantic,
+    resolve_include_product_demo,
+)
 from worker.render.design import extract_brand_colors
 from worker.render.scene_renderer import (
     SceneJob,
@@ -54,6 +61,77 @@ log = logging.getLogger("worker.render.brand_ribbon")
 
 BRAND_RIBBON_STAGE_HTML = Path(__file__).resolve().parent / "assets" / "brand_ribbon_stage.html"
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+_RIBBON_MEDIA_SCENE_TYPES = frozenset(
+    {
+        "quad_mask_gallery",
+        "dark_ui_strip",
+        "pill_portal_burst",
+        "ticker_marquee_showcase",
+        "heart_ribbon_mosaic",
+    }
+)
+_RIBBON_MULTI_CARD_TYPES = frozenset({"quad_mask_gallery", "heart_ribbon_mosaic"})
+
+
+def _ribbon_scene_text(sc: dict[str, Any]) -> str:
+    parts = [str(sc.get("narration") or "").strip()]
+    data = sc.get("data")
+    if isinstance(data, dict):
+        for key in ("headline", "card_title", "badge", "top_text", "bottom_text", "suffix"):
+            val = str(data.get(key) or "").strip()
+            if val:
+                parts.append(val)
+        for list_key in ("corners", "roles", "card_bullets", "pills", "tags"):
+            vals = data.get(list_key)
+            if isinstance(vals, list):
+                parts.extend(str(v).strip() for v in vals if str(v).strip())
+    return " ".join(p for p in parts if p)
+
+
+def _plan_ribbon_demo_clips(
+    timeline: list[dict[str, Any]],
+    demo_clips: list[DemoClip],
+) -> tuple[dict[int, DemoClip], dict[int, list[DemoClip]]]:
+    """Khớp ngữ nghĩa clip thao tác cho các cảnh hỗ trợ media của brand-ribbon (opt-in)."""
+    if not timeline or not demo_clips:
+        return {}, {}
+    slots: list[dict[str, Any]] = []
+    for sc in timeline:
+        st = str(sc.get("scene_type") or "").strip()
+        if st not in _RIBBON_MEDIA_SCENE_TYPES:
+            slots.append({"role": "skip", "allow_video": False})
+            continue
+        role = "demo" if st in {"dark_ui_strip", "ticker_marquee_showcase"} else "feature"
+        slots.append(
+            {
+                "role": role,
+                "text": _ribbon_scene_text(sc),
+                "parent_id": str(sc.get("scene_id") or ""),
+                "allow_video": True,
+            }
+        )
+    matched = match_demo_clips_semantic(slots, demo_clips)
+    scene_map: dict[int, DemoClip] = {}
+    multi_map: dict[int, list[DemoClip]] = {}
+    for idx, clip in enumerate(matched):
+        if clip is not None:
+            scene_map[idx] = clip
+
+    for idx, sc in enumerate(timeline):
+        st = str(sc.get("scene_type") or "").strip()
+        if st in _RIBBON_MULTI_CARD_TYPES:
+            primary = scene_map.get(idx)
+            ordered: list[DemoClip] = []
+            if primary is not None:
+                ordered.append(primary)
+            for c in demo_clips:
+                if all(x.asset_id != c.asset_id for x in ordered):
+                    ordered.append(c)
+                if len(ordered) >= 3:
+                    break
+            if ordered:
+                multi_map[idx] = ordered[:3]
+    return scene_map, multi_map
 
 
 def _probe_video(settings: Settings, video: Path) -> dict[str, Any]:
@@ -596,9 +674,64 @@ def render_brand_ribbon(
     image_uris = [p.resolve().as_uri() for p in image_assets[:6]]
     extra_assets = tuple(image_assets[:6])
 
+    include_demo = resolve_include_product_demo(options, "brand-ribbon")
+    demo_clips = collect_product_demo_clips(options, settings, max_clips=6) if include_demo else []
+    scene_clip_map, multi_clip_map = _plan_ribbon_demo_clips(timeline, demo_clips)
+    frames_root = output_dir / "_clip_frames"
+    used_clip_ids: list[str] = []
+    clip_frames_by_idx: dict[int, dict[str, Any]] = {}
+    card_frames_by_idx: dict[int, list[dict[str, Any]]] = {}
+
+    if demo_clips:
+        for idx, sc in enumerate(timeline):
+            dur = max(1.0, float(sc.get("duration_s") or 3.8))
+            st = str(sc.get("scene_type") or "")
+            if idx in scene_clip_map:
+                c_main = scene_clip_map[idx]
+                try:
+                    info = extract_clip_frames_cached(
+                        settings,
+                        c_main.path,
+                        duration_s=dur,
+                        out_root=frames_root,
+                        start_s=c_main.start_s,
+                        clip_duration_s=c_main.duration_s,
+                        fps=fps,
+                        max_width=1280 if st == "ticker_marquee_showcase" else 960,
+                    )
+                    clip_frames_by_idx[idx] = info
+                    if c_main.asset_id not in used_clip_ids:
+                        used_clip_ids.append(c_main.asset_id)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("brand-ribbon tách frame cảnh %s lỗi: %s", sc.get("scene_id"), exc)
+            if idx in multi_clip_map:
+                packs: list[dict[str, Any]] = []
+                for c_sub in multi_clip_map[idx]:
+                    try:
+                        pack = extract_clip_frames_cached(
+                            settings,
+                            c_sub.path,
+                            duration_s=dur,
+                            out_root=frames_root,
+                            start_s=c_sub.start_s,
+                            clip_duration_s=c_sub.duration_s,
+                            fps=fps,
+                            max_width=720,
+                        )
+                        packs.append(pack)
+                        if c_sub.asset_id not in used_clip_ids:
+                            used_clip_ids.append(c_sub.asset_id)
+                    except Exception as exc:  # noqa: BLE001
+                        log.warning("brand-ribbon tách frame thẻ %s lỗi: %s", c_sub.asset_id, exc)
+                        packs.append({})
+                if any(p.get("count") for p in packs):
+                    card_frames_by_idx[idx] = packs
+
     scene_jobs: list[SceneJob] = []
     for idx, sc in enumerate(timeline):
         sid = str(sc["scene_id"])
+        scene_clip = scene_clip_map.get(idx)
+        sc["demo_clip_id"] = scene_clip.asset_id if scene_clip is not None else None
         payload = {
             "product_name": product_name,
             "domain": domain,
@@ -606,6 +739,8 @@ def render_brand_ribbon(
             "palette": palette,
             "visual_style": visual_style,
             "images": image_uris,
+            "clip_frames": clip_frames_by_idx.get(idx),
+            "card_clip_frames": card_frames_by_idx.get(idx),
             "scene": sc,
             "scene_start_s": float(sc["start"]),
             "scene_duration_s": float(sc["duration_s"]),
@@ -678,6 +813,9 @@ def render_brand_ribbon(
         "sfx_preset": sfx_preset,
         "palette": palette,
         "visual_style": visual_style,
+        "include_product_demo": include_demo,
+        "product_demo_clips_used": len(used_clip_ids),
+        "product_demo_clip_ids": used_clip_ids,
         "scene_count": len(timeline),
         "scenes": [
             {
@@ -685,7 +823,10 @@ def render_brand_ribbon(
                 "scene_type": sc["scene_type"],
                 "start": sc["start"],
                 "end": sc["end"],
+                "start_s": sc["start"],
+                "end_s": sc["end"],
                 "duration_s": sc["duration_s"],
+                "demo_clip_id": sc.get("demo_clip_id"),
             }
             for sc in timeline
         ],
@@ -694,7 +835,7 @@ def render_brand_ribbon(
         "cache_hits": render_stats.cache_hits,
         "qa": {
             "technical_passed": technical,
-            "product_media_present": bool(image_assets),
+            "product_media_present": bool(image_assets or used_clip_ids),
             "passed": technical,
             "warnings": [],
         },
