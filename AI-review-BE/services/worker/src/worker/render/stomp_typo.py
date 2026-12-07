@@ -17,6 +17,10 @@ from pathlib import Path
 from typing import Any
 
 from worker.render.asset_paths import resolve_page_asset_path
+from worker.render.demo_clips import (
+    collect_product_demo_clips,
+    resolve_include_product_demo,
+)
 from worker.render.design import extract_brand_colors
 from worker.render.elevenlabs_audio import (
     fetch_elevenlabs_sfx_pack,
@@ -131,98 +135,7 @@ def _short_stomp_video_label(raw: str, fallback: str) -> str:
 
 def _collect_video_demo_clips(options: dict[str, Any], settings: Settings) -> list[dict[str, Any]]:
     """Thu thập clip thao tác đã tách (ưu tiên `clip-*`), fallback cắt lát từ video tổng."""
-    raw_assets = options.get("asset_paths")
-    if not isinstance(raw_assets, dict):
-        return []
-    asset_root = Path(settings.page_store_dir).resolve()
-    video_exts = {".mp4", ".webm", ".mov"}
-    crawl_assets = options.get("crawl_assets")
-    meta_by_id: dict[str, dict[str, Any]] = {}
-    if isinstance(crawl_assets, list):
-        for item in crawl_assets:
-            if isinstance(item, dict) and item.get("asset_id"):
-                meta_by_id[str(item["asset_id"])] = item
-
-    sliced_entries: list[tuple[str, dict[str, Any]]] = []
-    master_entries: list[tuple[int, str, dict[str, Any]]] = []
-    seen_paths: set[str] = set()
-
-    for asset_id_raw, raw_path in raw_assets.items():
-        asset_id = str(asset_id_raw or "").strip()
-        path = resolve_page_asset_path(raw_path, asset_root)
-        if path is None or path.suffix.lower() not in video_exts:
-            continue
-        resolved_key = str(path.resolve())
-        if resolved_key in seen_paths:
-            continue
-        if not path.is_file() or path.stat().st_size < 1_000:
-            continue
-        seen_paths.add(resolved_key)
-        meta = meta_by_id.get(asset_id) or {}
-        is_sliced = (
-            bool(meta.get("is_sliced_clip"))
-            or ":clip-" in asset_id
-            or (path.stem.startswith("browser-agent-clip-") or path.stem.startswith("clip-"))
-        )
-        raw_dur = float(meta.get("duration_s") or 0.0)
-        if raw_dur <= 0.0:
-            try:
-                probe = _probe_video(settings, path)
-                raw_dur = float((probe.get("format") or {}).get("duration") or 0.0)
-            except Exception:  # noqa: BLE001
-                raw_dur = 2.4
-        entry = {
-            "asset_id": asset_id,
-            "path": path,
-            "label": str(meta.get("label") or path.stem.replace("browser-agent-", "")),
-            "scene_role": str(meta.get("scene_role") or "demo"),
-            "zone": str(meta.get("zone") or "main"),
-            "duration_s": max(0.8, raw_dur),
-            "start_s": 0.0,
-        }
-        if is_sliced:
-            sliced_entries.append((asset_id, entry))
-        else:
-            prio = 0 if "guided" in asset_id.lower() else 1
-            master_entries.append((prio, asset_id, entry))
-
-    if sliced_entries:
-        sliced_entries.sort(key=lambda pair: pair[0])
-        return [item for _, item in sliced_entries[:6]]
-
-    if not master_entries:
-        return []
-
-    master_entries.sort(key=lambda row: (row[0], row[1]))
-    master = master_entries[0][2]
-    master_dur = float(master["duration_s"])
-    if master_dur < 4.0:
-        return [master]
-
-    slice_count = min(4, max(2, int(master_dur // 3.0)))
-    default_labels = (
-        "TOÀN CẢNH GIAO DIỆN",
-        "TÍNH NĂNG TRỰC QUAN",
-        "THAO TÁC THỰC TẾ",
-        "KẾT QUẢ TỨC THÌ",
-    )
-    span_end = max(0.0, master_dur - 2.2)
-    slices: list[dict[str, Any]] = []
-    for idx in range(slice_count):
-        frac = idx / max(1, slice_count - 1) if slice_count > 1 else 0.0
-        start_s = round(span_end * frac, 2)
-        slices.append(
-            {
-                "asset_id": f"{master['asset_id']}#slice-{idx + 1:02d}",
-                "path": master["path"],
-                "label": default_labels[idx % len(default_labels)],
-                "scene_role": "overview" if idx == 0 else "demo",
-                "zone": "main",
-                "duration_s": min(2.6, max(1.6, master_dur - start_s)),
-                "start_s": start_s,
-            }
-        )
-    return slices
+    return [clip.to_dict() for clip in collect_product_demo_clips(options, settings, max_clips=6)]
 
 
 def _inject_product_demo_scenes(
@@ -898,7 +811,7 @@ def render_stomp_typo(
         groove_pattern = plan.groove_pattern
         variation_meta = {**plan.to_dict(), "palette_preset": palette_preset}
 
-    include_product_demo = bool(options.get("include_product_demo", False))
+    include_product_demo = resolve_include_product_demo(options, "stomp-typo")
     product_demo_clips_used = 0
     if include_product_demo:
         video_clips = _collect_video_demo_clips(options, settings)

@@ -37,6 +37,7 @@ import {
   MODULAR_STORY_ANGLES,
   MODULAR_TEMPOS,
   MODULAR_TEXTURES,
+  defaultIncludeProductDemo,
   readModularSceneSummary,
   resolveTemplateDuration,
   resolveTemplateFormatLength,
@@ -961,7 +962,12 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const [stompLength, setStompLength] = useState<StompFormatLength>("ads");
   const [stompLanguage, setStompLanguage] = useState<StompLanguage>("en");
   const [stompVocalTag, setStompVocalTag] = useState(true);
-  const [stompIncludeProductDemo, setStompIncludeProductDemo] = useState(false);
+  const [productDemoOverrides, setProductDemoOverrides] = useState<Record<string, boolean>>({});
+  const resolveIncludeProductDemo = (tplId: string) =>
+    productDemoOverrides[tplId] ?? defaultIncludeProductDemo(tplId);
+  const setTemplateIncludeProductDemo = (tplId: string, enabled: boolean) =>
+    setProductDemoOverrides(prev => ({ ...prev, [tplId]: enabled }));
+  const currentIncludeProductDemo = resolveIncludeProductDemo(template);
   const [stompSeed, setStompSeed] = useState(1);
   const [stompPalette, setStompPalette] = useState<StompPalettePresetId>("cyber-mint");
   const [stompTempo, setStompTempo] = useState<StompTempo>(128);
@@ -1145,6 +1151,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             audioMode?: KineticAudioMode;
             sfxSource?: SfxSourceMode;
             scriptLanguage?: UiLanguage;
+            includeProductDemo?: boolean;
             autoRun?: boolean;
           } | null;
           if (intake?.url) {
@@ -1161,6 +1168,9 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             if (intake.audioMode) setKineticAudioMode(intake.audioMode);
             if (intake.sfxSource === "elevenlabs-fresh" || intake.sfxSource === "default") {
               setSfxSource(intake.sfxSource);
+            }
+            if (typeof intake.includeProductDemo === "boolean") {
+              setProductDemoOverrides(prev => ({ ...prev, [resolvedTpl]: intake.includeProductDemo as boolean }));
             }
             const resolvedIntakeLang = intake.scriptLanguage ? normalizeUiLanguage(intake.scriptLanguage) : undefined;
             if (resolvedIntakeLang) {
@@ -1187,6 +1197,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 targetAudioMode: intake.audioMode,
                 targetSfxSource: intake.sfxSource,
                 targetScriptLanguage: resolvedIntakeLang,
+                targetIncludeProductDemo: intake.includeProductDemo,
               });
             }
           }
@@ -1480,6 +1491,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     targetAudioMode?: KineticAudioMode;
     targetSfxSource?: SfxSourceMode;
     targetScriptLanguage?: UiLanguage;
+    targetIncludeProductDemo?: boolean;
     targetGoal?: string;
     targetAudience?: string;
     targetOwnerContext?: string;
@@ -1513,6 +1525,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     const resolvedAudioMode: KineticAudioMode = opts.targetAudioMode ?? kineticAudioMode;
     const resolvedSfxSource: SfxSourceMode = opts.targetSfxSource ?? sfxSource;
     const resolvedScriptLang: UiLanguage = opts.targetScriptLanguage ?? effectiveScriptLanguage;
+    const resolvedIncludeProductDemo: boolean =
+      typeof opts.targetIncludeProductDemo === "boolean"
+        ? opts.targetIncludeProductDemo
+        : resolveIncludeProductDemo(tpl);
     const resolvedStompLang: StompLanguage = resolvedScriptLang;
     const resolvedSwissLang: SwissLanguage = resolvedScriptLang;
     const tplDefaults = TEMPLATE_DEFAULT_COLORS[tpl] ?? TEMPLATE_DEFAULT_COLORS["offset-shadow"];
@@ -2352,6 +2368,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           use_elevenlabs_audio: (tpl === "modular-saas" || tpl === "stomp-typo" || tpl === "swiss-lab" || (tpl === "kinetic-promo" && resolvedAudioMode === "music-sfx")) ? true : undefined,
           sfx_source: (tpl === "modular-saas" || tpl === "stomp-typo" || tpl === "swiss-lab" || (tpl === "kinetic-promo" && resolvedAudioMode === "music-sfx")) ? resolvedSfxSource : undefined,
           template_effects: true,
+          include_product_demo: resolvedIncludeProductDemo,
           bg_color: cap.usesGenericColors ? finalBg : undefined,
           accent_color: cap.usesGenericColors ? finalAccent : undefined,
           card_color: cap.usesGenericColors ? finalCard : undefined,
@@ -2419,7 +2436,6 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             format_length: resolvedStompLen,
             language: resolvedStompLang,
             vocal_tag: stompVocalTag,
-            include_product_demo: stompIncludeProductDemo,
             media_asset_ids: autoMedia3,
             brand_accent: autoBrandAccent || undefined,
           } : {}),
@@ -3781,6 +3797,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           use_elevenlabs_audio: (template === "modular-saas" || template === "stomp-typo" || template === "swiss-lab" || (template === "kinetic-promo" && kineticAudioMode === "music-sfx")) ? true : undefined,
           sfx_source: (template === "modular-saas" || template === "stomp-typo" || template === "swiss-lab" || (template === "kinetic-promo" && kineticAudioMode === "music-sfx")) ? sfxSource : undefined,
           template_effects: true,
+          include_product_demo: currentIncludeProductDemo,
           bg_color: cap.usesGenericColors ? bgColor : undefined,
           accent_color: cap.usesGenericColors ? accentColor : undefined,
           card_color: cap.usesGenericColors ? cardColor : undefined,
@@ -3842,7 +3859,6 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             format_length: stompLength,
             language: stompLanguage,
             vocal_tag: stompVocalTag,
-            include_product_demo: stompIncludeProductDemo,
             media_asset_ids: stompMediaIds.length ? stompMediaIds : undefined,
             brand_accent: stompBrandColor || detectedColors[0] || undefined,
           } : {}),
@@ -5399,6 +5415,60 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             })()}
           </div>
 
+          <div className="local-p1-control-block">
+            {(() => {
+              const videoAssets = assets.filter(a => isVideoAsset(a));
+              const slicedVideoAssets = videoAssets.filter(
+                a => Boolean(a.is_sliced_clip) || text(a.asset_id).includes(":clip-"),
+              );
+              const clipCount = slicedVideoAssets.length || videoAssets.length;
+              return (
+                <>
+                  <div className="local-p1-palette-head">
+                    <div>
+                      <h3 className="local-p1-section-title">{t("Chế độ nội dung video", "Video content mode")}</h3>
+                      <p className="local-p1-help">
+                        {currentIncludeProductDemo
+                          ? clipCount > 0
+                            ? t(
+                                `Đang chọn Có thao tác sản phẩm · sẽ ghép các clip thao tác đã cắt ở Bước 2 (${clipCount} clip) vào các khung phù hợp của mẫu.`,
+                                `Product demo mode active · will composite sliced demo clips from Step 2 (${clipCount} clips) into template frames.`,
+                              )
+                            : t(
+                                "Đang chọn Có thao tác sản phẩm · chưa có clip quay ở Bước 2 nên tạm giữ ảnh chụp sản phẩm.",
+                                "Product demo mode active · no recorded clips in Step 2 yet, falling back to product screenshots.",
+                              )
+                          : t(
+                              "Đang chọn Thuần quảng cáo · giữ nguyên giao diện & nhịp quảng cáo gốc của mẫu, không ghép video thao tác.",
+                              "Pure ad mode active · keeps the original promotional template layout without demo video clips.",
+                            )}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="local-p1-ms-lock-row" style={{ marginTop: 6, gap: 8, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className={currentIncludeProductDemo ? "primary-button local-p1-btn-inline" : "secondary-button local-p1-btn-inline"}
+                      onClick={() => setTemplateIncludeProductDemo(template, true)}
+                    >
+                      {currentIncludeProductDemo ? "✓ " : ""}
+                      {t("Có thao tác sản phẩm", "With product demo")}
+                      {clipCount > 0 ? ` (${clipCount} clip)` : ""}
+                    </button>
+                    <button
+                      type="button"
+                      className={!currentIncludeProductDemo ? "primary-button local-p1-btn-inline" : "secondary-button local-p1-btn-inline"}
+                      onClick={() => setTemplateIncludeProductDemo(template, false)}
+                    >
+                      {!currentIncludeProductDemo ? "✓ " : ""}
+                      {t("Thuần quảng cáo", "Pure ad")}
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+
           {templateCapability(template).usesGenericColors && (
           <div className="local-p1-control-block">
             <div className="local-p1-palette-head">
@@ -6056,34 +6126,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               </div>
 
               <div className="local-p1-control-block local-p1-kinetic-box">
-                <h3 className="local-p1-section-title">3. Bộ màu 3-Block Phẳng &amp; Demo Sản Phẩm</h3>
-                {(() => {
-                  const videoAssets = assets.filter(a => isVideoAsset(a));
-                  const slicedVideoAssets = videoAssets.filter(
-                    a => Boolean(a.is_sliced_clip) || text(a.asset_id).includes(":clip-"),
-                  );
-                  const clipCount = slicedVideoAssets.length || videoAssets.length;
-                  const targetCount = Math.min(clipCount, stompLength === "teaser" ? 3 : 5);
-                  return (
-                    <div className="local-p1-ms-lock-row" style={{ marginBottom: 10 }}>
-                      <span>
-                        <strong>Thao tác sản phẩm (cắt lát xen kẽ):</strong>{" "}
-                        {stompIncludeProductDemo
-                          ? clipCount > 0
-                            ? `Bật · gắn ${targetCount} cảnh cắt thao tác thực tế xen kẽ nhịp chữ`
-                            : "Bật · chưa có clip quay ở Bước 2 (tạm dùng ảnh demo)"
-                          : "Tắt · giữ nguyên Stomp Typo gốc"}
-                      </span>
-                      <button
-                        type="button"
-                        className={stompIncludeProductDemo ? "primary-button local-p1-btn-inline" : "secondary-button local-p1-btn-inline"}
-                        onClick={() => setStompIncludeProductDemo(prev => !prev)}
-                      >
-                        {stompIncludeProductDemo ? "✓ Đang bật thao tác sản phẩm" : "+ Có thao tác sản phẩm"}
-                      </button>
-                    </div>
-                  );
-                })()}
+                <h3 className="local-p1-section-title">3. Bộ màu 3-Block Phẳng</h3>
                 <div className="local-p1-ms-palettes">
                   {STOMP_PALETTE_PRESETS.map(pal => (
                     <button

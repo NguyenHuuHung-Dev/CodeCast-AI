@@ -12,8 +12,14 @@
   const MAX_CACHE = 512;
 
   function isOverflowing(el) {
-    const wOver = el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1.5;
-    const hOver = el.clientHeight > 0 && el.scrollHeight > el.clientHeight + 1.5;
+    const cs = window.getComputedStyle(el);
+    const wOver = el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 4;
+    // Chỉ kiểm tra tràn chiều cao khi phần tử thực sự có ràng buộc chiều cao/cắt overflow;
+    // tránh co nhầm tiêu đề tiếng Việt (dấu mũ/dấu nặng làm scrollHeight > clientHeight vài px).
+    const constrainsH =
+      (cs.overflowY && cs.overflowY !== 'visible') ||
+      (cs.maxHeight && cs.maxHeight !== 'none');
+    const hOver = constrainsH && el.clientHeight > 0 && el.scrollHeight > el.clientHeight + 4;
     return wOver || hOver;
   }
 
@@ -57,10 +63,13 @@
     const checkOver = () => {
       if (isOverflowing(el)) return true;
       if (maxLines > 0) {
+        const csNow = window.getComputedStyle(el);
         const lh =
-          parseFloat(window.getComputedStyle(el).lineHeight) ||
+          parseFloat(csNow.lineHeight) ||
           parseFloat(el.style.fontSize || currentPx) * 1.2;
-        if (lh > 0 && el.scrollHeight > lh * maxLines + 4) return true;
+        const padY = (parseFloat(csNow.paddingTop) || 0) + (parseFloat(csNow.paddingBottom) || 0);
+        const contentH = el.clientHeight - padY;
+        if (lh > 0 && contentH > lh * (maxLines + 0.35)) return true;
       }
       return false;
     };

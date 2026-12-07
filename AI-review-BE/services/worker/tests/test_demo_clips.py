@@ -1,0 +1,354 @@
+"""Unit tests cho tầng dùng chung ghép video thao tác sản phẩm (`demo_clips.py`)
+và nâng cấp `scene_renderer.py` + `modular-composer`."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from worker.render.demo_clips import (
+    DEMO_DEFAULT_OFF_TEMPLATES,
+    DEMO_DEFAULT_ON_TEMPLATES,
+    DemoClip,
+    assign_demo_clips_to_slots,
+    collect_product_demo_clips,
+    default_include_product_demo,
+    resolve_include_product_demo,
+    scale_virtual_rect,
+)
+from worker.render.modular_composer import _composer_window_rects
+from worker.render.scene_renderer import SceneJob, _build_scene_ffmpeg_cmd, compute_scene_cache_key
+from worker.settings import Settings
+
+
+def _make_settings(tmp_path: Path) -> Settings:
+    return Settings(
+        page_store_dir=str(tmp_path),
+        video_output_dir=str(tmp_path / "out"),
+    )
+
+
+def test_default_include_product_demo_plan_a() -> None:
+    assert len(DEMO_DEFAULT_ON_TEMPLATES) == 12
+    assert len(DEMO_DEFAULT_OFF_TEMPLATES) == 6
+    assert DEMO_DEFAULT_ON_TEMPLATES.isdisjoint(DEMO_DEFAULT_OFF_TEMPLATES)
+
+    for tid in DEMO_DEFAULT_ON_TEMPLATES:
+        assert default_include_product_demo(tid) is True
+        assert resolve_include_product_demo({}, tid) is True
+        assert resolve_include_product_demo({"include_product_demo": False}, tid) is False
+
+    for tid in DEMO_DEFAULT_OFF_TEMPLATES:
+        assert default_include_product_demo(tid) is False
+        assert resolve_include_product_demo({}, tid) is False
+        assert resolve_include_product_demo({"include_product_demo": True}, tid) is True
+
+
+def test_collect_prefers_sliced_clips_over_master(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    master = tmp_path / "guided.mp4"
+    master.write_bytes(b"0" * 4096)
+    clip1 = tmp_path / "clip-01-overview.mp4"
+    clip2 = tmp_path / "clip-02-chat-prompt.mp4"
+    clip1.write_bytes(b"1" * 4096)
+    clip2.write_bytes(b"2" * 4096)
+
+    options = {
+        "asset_paths": {
+            "crawl:screen-recording:guided": str(master),
+            "crawl:screen-recording:clip-01": str(clip1),
+            "crawl:screen-recording:clip-02": str(clip2),
+        },
+        "crawl_assets": [
+            {
+                "asset_id": "crawl:screen-recording:clip-01",
+                "is_sliced_clip": True,
+                "label": "Toàn cảnh",
+                "scene_role": "overview",
+                "duration_s": 3.0,
+                "width": 1280,
+                "height": 720,
+            },
+            {
+                "asset_id": "crawl:screen-recording:clip-02",
+                "is_sliced_clip": True,
+                "label": "Gõ prompt AI",
+                "scene_role": "interaction",
+                "duration_s": 3.4,
+                "width": 1280,
+                "height": 720,
+            },
+        ],
+    }
+
+    clips = collect_product_demo_clips(options, settings)
+    assert [c.asset_id for c in clips] == [
+        "crawl:screen-recording:clip-01",
+        "crawl:screen-recording:clip-02",
+    ]
+    assert all(c.is_sliced for c in clips)
+    assert clips[0].scene_role == "overview"
+    assert clips[1].scene_role == "interaction"
+
+
+def test_collect_slices_master_when_no_sliced_clips(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    master = tmp_path / "guided.mp4"
+    master.write_bytes(b"0" * 4096)
+    options = {
+        "asset_paths": {"crawl:screen-recording:guided": str(master)},
+        "crawl_assets": [
+            {
+                "asset_id": "crawl:screen-recording:guided",
+                "duration_s": 12.0,
+                "width": 1280,
+                "height": 720,
+            }
+        ],
+    }
+
+    clips = collect_product_demo_clips(options, settings)
+    assert len(clips) == 4
+    starts = [c.start_s for c in clips]
+    assert starts == sorted(starts)
+    assert len(set(starts)) == 4
+
+
+def test_assign_demo_clips_avoids_duplicates_and_respects_roles(tmp_path: Path) -> None:
+    p1 = tmp_path / "c1.mp4"
+    p2 = tmp_path / "c2.mp4"
+    p3 = tmp_path / "c3.mp4"
+    clips = [
+        DemoClip("c1", p1, "Overview", scene_role="overview"),
+        DemoClip("c2", p2, "Chat Prompt", scene_role="interaction"),
+        DemoClip("c3", p3, "Pricing", scene_role="pricing"),
+    ]
+    assigned = assign_demo_clips_to_slots(["hook", "demo", "pricing", "cta"], clips)
+    assert assigned[0] is not None and assigned[0].asset_id == "c1"
+    assert assigned[1] is not None and assigned[1].asset_id == "c2"
+    assert assigned[2] is not None and assigned[2].asset_id == "c3"
+    assert assigned[3] is None
+
+
+def test_scale_virtual_rect_and_composer_rects_are_even() -> None:
+    for tpl_id in ("ui_showcase", "split_reveal"):
+        for w, h in ((1920, 1080), (1280, 720), (1080, 1920), (720, 1280)):
+            rects = _composer_window_rects(tpl_id, w, h)
+            assert rects is not None
+            _vrect, (rx, ry, rw, rh) = rects
+            assert rx % 2 == 0 and ry % 2 == 0 and rw % 2 == 0 and rh % 2 == 0
+            assert rx + rw <= w and ry + rh <= h
+
+    scaled = scale_virtual_rect(
+        (368, 362, 1184, 666), virtual_w=1920, virtual_h=1080, target_w=1280, target_h=720
+    )
+    assert all(v % 2 == 0 for v in scaled)
+
+
+def test_scene_renderer_bg_video_fit_contain_and_cache_key(tmp_path: Path) -> None:
+    stage = tmp_path / "stage.html"
+    stage.write_text("<html></html>", encoding="utf-8")
+    vid = tmp_path / "demo.mp4"
+    vid.write_bytes(b"0" * 2048)
+
+    cmd_cover, alpha_cover = _build_scene_ffmpeg_cmd(
+        ffmpeg_bin="ffmpeg",
+        width=1280,
+        height=720,
+        fps=30,
+        num_frames=90,
+        out_mp4=tmp_path / "a.mp4",
+        bg_video_path=vid,
+        bg_video_speed=1.0,
+        bg_video_rect=(100, 100, 640, 360),
+        bg_video_start_s=1.5,
+        bg_video_fit="cover",
+    )
+    cmd_contain, alpha_contain = _build_scene_ffmpeg_cmd(
+        ffmpeg_bin="ffmpeg",
+        width=1280,
+        height=720,
+        fps=30,
+        num_frames=90,
+        out_mp4=tmp_path / "b.mp4",
+        bg_video_path=vid,
+        bg_video_speed=1.0,
+        bg_video_rect=(100, 100, 640, 360),
+        bg_video_start_s=1.5,
+        bg_video_fit="contain",
+        bg_video_pad_color="#101828",
+    )
+    assert alpha_cover and alpha_contain
+    assert "force_original_aspect_ratio=increase" in " ".join(cmd_cover)
+    assert "force_original_aspect_ratio=decrease" in " ".join(cmd_contain)
+    assert "#101828" in " ".join(cmd_contain)
+
+    j_cover = SceneJob(
+        0, "s1", stage, {}, 0.0, 3.0, 1280, 720, bg_video_path=vid, bg_video_fit="cover"
+    )
+    j_contain = SceneJob(
+        0, "s1", stage, {}, 0.0, 3.0, 1280, 720, bg_video_path=vid, bg_video_fit="contain"
+    )
+    assert compute_scene_cache_key(j_cover, 0, 90) != compute_scene_cache_key(j_contain, 0, 90)
+
+
+def test_offset_shadow_demo_mode_vs_pure_ad(tmp_path: Path) -> None:
+    from worker.render.ffmpeg import _apply_p1_demo_clips_mode
+
+    settings = _make_settings(tmp_path)
+    c1 = tmp_path / "clip-01-overview.mp4"
+    c2 = tmp_path / "clip-02-feature.mp4"
+    c3 = tmp_path / "clip-03-chat.mp4"
+    img1 = tmp_path / "shot-01.png"
+    img2 = tmp_path / "shot-02.png"
+    for p in (c1, c2, c3, img1, img2):
+        p.write_bytes(b"X" * 2048)
+
+    assets = {
+        "crawl:screen-recording:clip-01": str(c1),
+        "crawl:screen-recording:clip-02": str(c2),
+        "crawl:screen-recording:clip-03": str(c3),
+        "crawl:screenshot:shot-01": str(img1),
+        "crawl:screenshot:shot-02": str(img2),
+    }
+    crawl_assets = [
+        {
+            "asset_id": "crawl:screen-recording:clip-01",
+            "is_sliced_clip": True,
+            "duration_s": 3.2,
+            "width": 1280,
+            "height": 720,
+        },
+        {
+            "asset_id": "crawl:screen-recording:clip-02",
+            "is_sliced_clip": True,
+            "duration_s": 4.0,
+            "width": 1280,
+            "height": 720,
+        },
+        {
+            "asset_id": "crawl:screen-recording:clip-03",
+            "is_sliced_clip": True,
+            "duration_s": 3.8,
+            "width": 1280,
+            "height": 720,
+        },
+    ]
+
+    def _make_prepared() -> list[dict[str, object]]:
+        return [
+            {
+                "id": "s01",
+                "role": "hook",
+                "scene": {"role": "hook"},
+                "asset_id": "crawl:screenshot:shot-01",
+                "asset": img1,
+            },
+            {
+                "id": "s02",
+                "role": "demo",
+                "scene": {"role": "demo"},
+                "asset_id": "crawl:screenshot:shot-02",
+                "asset": img2,
+            },
+            {
+                "id": "s03",
+                "role": "feature",
+                "scene": {"role": "feature"},
+                "asset_id": "crawl:screenshot:shot-01",
+                "asset": img1,
+            },
+            {"id": "s04", "role": "cta", "scene": {"role": "cta"}, "asset_id": None, "asset": None},
+        ]
+
+    # 1. Có thao tác sản phẩm (mặc định True) -> phân bổ 3 clip khác nhau, giữ CTA sạch
+    for tpl_id in ("offset-shadow", "social-media"):
+        prep_demo = _make_prepared()
+        enabled = _apply_p1_demo_clips_mode(
+            prep_demo,
+            assets,
+            tmp_path,
+            {"asset_paths": assets, "crawl_assets": crawl_assets, "include_product_demo": True},
+            settings,
+            tpl_id,
+        )
+        assert enabled is True
+        used_clips = [it["asset_id"] for it in prep_demo[:3]]
+        assert len(set(used_clips)) == 3
+        assert all(str(aid).startswith("crawl:screen-recording:clip-") for aid in used_clips)
+        assert prep_demo[3]["asset"] is None
+
+        # 2. Thuần quảng cáo (False) -> thay toàn bộ video bằng ảnh tĩnh, không gắn demo_clip
+        prep_ad = _make_prepared()
+        prep_ad[0]["asset_id"] = "crawl:screen-recording:clip-01"
+        prep_ad[0]["asset"] = c1
+        disabled = _apply_p1_demo_clips_mode(
+            prep_ad,
+            assets,
+            tmp_path,
+            {"asset_paths": assets, "crawl_assets": crawl_assets, "include_product_demo": False},
+            settings,
+            tpl_id,
+        )
+        assert disabled is False
+        assert all(
+            it["asset"] is None or Path(str(it["asset"])).suffix.lower() == ".png" for it in prep_ad
+        )
+        assert all(it.get("demo_clip") is None for it in prep_ad)
+
+
+def test_semantic_clip_matching_aligns_narration_to_action(tmp_path: Path) -> None:
+    from worker.render.demo_clips import match_demo_clips_semantic
+
+    clips = [
+        DemoClip(
+            "clip-01", tmp_path / "clip-01-overview.mp4", "Toàn cảnh Google AI Studio", "overview"
+        ),
+        DemoClip(
+            "clip-02", tmp_path / "clip-02-model-selector.mp4", "Chọn mô hình Gemini", "feature"
+        ),
+        DemoClip(
+            "clip-03", tmp_path / "clip-03-tools-toggle.mp4", "Bật công cụ Search & Code", "feature"
+        ),
+        DemoClip(
+            "clip-04",
+            tmp_path / "clip-04-chat-prompt.mp4",
+            "Nhập prompt và chạy tức thì",
+            "interaction",
+        ),
+        DemoClip(
+            "clip-05", tmp_path / "clip-05-left-sidebar.mp4", "Điều hướng thanh bên trái", "demo"
+        ),
+        DemoClip("clip-06", tmp_path / "clip-06-history-view.mp4", "Xem lại lịch sử phiên", "demo"),
+    ]
+    slots = [
+        {"role": "hook", "parent_id": "s01", "text": "Mở Google AI Studio ngay trên trình duyệt"},
+        {"role": "hook", "parent_id": "s01", "text": "không cần cài đặt phức tạp"},
+        {
+            "role": "demo",
+            "parent_id": "s02",
+            "text": "Ở thanh bên phải, chọn phiên bản mô hình phù hợp",
+        },
+        {"role": "demo", "parent_id": "s02", "text": "và bật ngay các công cụ hỗ trợ"},
+        {
+            "role": "demo",
+            "parent_id": "s03",
+            "text": "Chỉ cần nhập yêu cầu vào khung chat, bấm chạy",
+        },
+        {"role": "demo", "parent_id": "s03", "text": "xem lại lịch sử phiên làm việc dễ dàng"},
+        {"role": "pricing", "parent_id": "s04", "text": "Miễn phí bắt đầu, mở rộng theo nhu cầu"},
+        {
+            "role": "cta",
+            "parent_id": "s05",
+            "allow_video": False,
+            "text": "Truy cập aistudio.google.com",
+        },
+    ]
+    matched = match_demo_clips_semantic(slots, clips)
+    assert matched[0] is not None and matched[0].asset_id == "clip-01"
+    assert matched[1] is not None and matched[1].asset_id == "clip-01"
+    assert matched[2] is not None and matched[2].asset_id == "clip-02"
+    assert matched[3] is not None and matched[3].asset_id == "clip-03"
+    assert matched[4] is not None and matched[4].asset_id == "clip-04"
+    assert matched[5] is not None and matched[5].asset_id == "clip-06"
+    assert matched[6] is None  # Không nhét bừa clip khác vào cảnh bảng giá
+    assert matched[7] is None  # CTA giữ sạch

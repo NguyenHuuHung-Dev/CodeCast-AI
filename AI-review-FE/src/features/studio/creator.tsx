@@ -18,7 +18,7 @@ import { ProjectDetails } from "./project-details";
 import { useProductProcessing } from "./product-progress";
 import { useAuth } from "@/features/auth/provider";
 import { RequirementsReview } from "./requirements-review";
-import { resolveTemplateDuration, templateCapability } from "@/features/p1-local/modular-config";
+import { defaultIncludeProductDemo, resolveTemplateDuration, templateCapability } from "@/features/p1-local/modular-config";
 import { TemplatePickerTray, TemplatePickerTrigger } from "./template-picker-modal";
 import {
   DEFAULT_FREE_TEMPLATE,
@@ -31,6 +31,7 @@ export type P1StartExtra = {
   audioMode?: "music-sfx" | "voiceover";
   sfxSource?: "elevenlabs-fresh" | "default";
   scriptLanguage?: UiLanguage;
+  includeProductDemo?: boolean;
 };
 
 const MAX_P1_VIDEO_COUNT = 10;
@@ -63,6 +64,7 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
   const scriptLanguageOptions = getScriptLanguageOptions(language);
   const effectiveScriptLang = resolveEffectiveScriptLanguage(p1ScriptLangChoice, language);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
+  const [p1DemoOverrides, setP1DemoOverrides] = useState<Record<string, boolean>>({});
   const [upgradeGate, setUpgradeGate] = useState<{
     requiredPlan: "creator" | "pro";
     violations: EntitlementViolation[];
@@ -71,6 +73,7 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
   const validSource = (() => { try { normalizeSource(draft.sourceUrl); return true; } catch { return false; } })();
   const template = templateForStyle(draft.style);
   const p1Cap = localP1Start ? templateCapability(template.id) : null;
+  const effectiveIncludeProductDemo = p1DemoOverrides[template.id] ?? defaultIncludeProductDemo(template.id);
   const effectiveRatio = p1Cap?.lockedRatio ?? draft.ratio;
   const effectiveDuration = p1Cap ? resolveTemplateDuration(template.id, draft.duration) : draft.duration;
   const displayedCount = localP1Start ? Math.min(MAX_P1_VIDEO_COUNT, Math.max(1, draft.count)) : draft.count;
@@ -213,6 +216,7 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
           audioMode: p1Cap?.audioModeToggle ? p1AudioMode : undefined,
           sfxSource: (!p1Cap?.usesTtsVoice || (p1Cap?.audioModeToggle && p1AudioMode === "music-sfx")) ? p1SfxSource : undefined,
           scriptLanguage: effectiveScriptLang,
+          includeProductDemo: effectiveIncludeProductDemo,
         },
       );
       return;
@@ -394,6 +398,19 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
                 onClick={() => setTemplatePickerOpen(prev => !prev)}
               />
             </label>
+            {localP1Start && (
+              <label className="composer-strip-control">
+                <span>{t("Kiểu video", "Video mode")}</span>
+                <select
+                  aria-label={t("Kiểu nội dung video", "Video content mode")}
+                  value={effectiveIncludeProductDemo ? "demo" : "ad"}
+                  onChange={e => setP1DemoOverrides(prev => ({ ...prev, [template.id]: e.target.value === "demo" }))}
+                >
+                  <option value="demo">{t("Có thao tác sản phẩm", "With product demo")}</option>
+                  <option value="ad">{t("Thuần quảng cáo", "Pure ad")}</option>
+                </select>
+              </label>
+            )}
             <label className="composer-strip-control">
               <span>{t("Thời gian", "Duration")}</span>
               <select aria-label={t("Thời gian", "Duration")} value={effectiveDuration} onChange={e => update({ duration: Number(e.target.value) })}>

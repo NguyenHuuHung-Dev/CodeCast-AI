@@ -630,6 +630,12 @@ const TRANSLATIONS: Record<ExtraLanguage, Record<string, string>> = {
     "Free plan supports 1 video per run. Upgrade to Creator (3/run) or Pro (10/run).": "Free 套餐单次仅支持 1 条视频。请升级至 Creator（3 条/次）或 Pro（10 条/次）。",
     "ElevenLabs AI voices require the Creator or Pro plan.": "ElevenLabs AI 配音需要 Creator 或 Pro 套餐。",
     "ElevenLabs music and sound effects require the Creator or Pro plan.": "ElevenLabs 音乐与音效需要 Creator 或 Pro 套餐。",
+    "Video mode": "视频模式",
+    "Video content mode": "视频内容模式",
+    "With product demo": "含产品操作演示",
+    "Pure ad": "纯广告模式",
+    "Product demo mode active · no recorded clips in Step 2 yet, falling back to product screenshots.": "已开启产品操作演示 · 第 2 步尚未录制片段，暂时使用产品截图。",
+    "Pure ad mode active · keeps the original promotional template layout without demo video clips.": "已开启纯广告模式 · 保持模板原始广告样式，不拼接操作演示视频。",
   },
   hi: {
     // Common & Navigation
@@ -1187,6 +1193,12 @@ const TRANSLATIONS: Record<ExtraLanguage, Record<string, string>> = {
     "Free plan supports 1 video per run. Upgrade to Creator (3/run) or Pro (10/run).": "Free प्लान में एक बार में 1 वीडियो ही बनता है। Creator (3/बार) या Pro (10/बार) चुनें।",
     "ElevenLabs AI voices require the Creator or Pro plan.": "ElevenLabs AI वॉइस के लिए Creator या Pro प्लान आवश्यक है।",
     "ElevenLabs music and sound effects require the Creator or Pro plan.": "ElevenLabs म्यूज़िक व SFX के लिए Creator या Pro प्लान आवश्यक है।",
+    "Video mode": "वीडियो मोड",
+    "Video content mode": "वीडियो सामग्री मोड",
+    "With product demo": "प्रोडक्ट डेमो के साथ",
+    "Pure ad": "केवल विज्ञापन",
+    "Product demo mode active · no recorded clips in Step 2 yet, falling back to product screenshots.": "प्रोडक्ट डेमो मोड सक्रिय · चरण 2 में अभी कोई क्लिप रिकॉर्ड नहीं हुई, स्क्रीनशॉट का उपयोग किया जाएगा।",
+    "Pure ad mode active · keeps the original promotional template layout without demo video clips.": "शुद्ध विज्ञापन मोड सक्रिय · बिना डेमो क्लिप के मूल टेम्पलेट लेआउट बनाए रखता है।",
   },
   es: {
     // Common & Navigation
@@ -1744,6 +1756,12 @@ const TRANSLATIONS: Record<ExtraLanguage, Record<string, string>> = {
     "Free plan supports 1 video per run. Upgrade to Creator (3/run) or Pro (10/run).": "El plan Free permite 1 video por vez. Mejora a Creator (3/vez) o Pro (10/vez).",
     "ElevenLabs AI voices require the Creator or Pro plan.": "Las voces IA de ElevenLabs requieren el plan Creator o Pro.",
     "ElevenLabs music and sound effects require the Creator or Pro plan.": "La música y efectos de ElevenLabs requieren el plan Creator o Pro.",
+    "Video mode": "Modo de video",
+    "Video content mode": "Modo de contenido",
+    "With product demo": "Con demo del producto",
+    "Pure ad": "Solo anuncio",
+    "Product demo mode active · no recorded clips in Step 2 yet, falling back to product screenshots.": "Modo demo activo · aún no hay clips grabados en el Paso 2, se usarán capturas de pantalla.",
+    "Pure ad mode active · keeps the original promotional template layout without demo video clips.": "Modo solo anuncio activo · mantiene el diseño promocional original sin clips de demostración.",
   },
 };
 
