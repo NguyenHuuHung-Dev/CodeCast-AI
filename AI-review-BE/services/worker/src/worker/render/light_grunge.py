@@ -25,6 +25,13 @@ from typing import Any
 from urllib.parse import urlparse
 
 from worker.render.asset_paths import resolve_page_asset_path
+from worker.render.demo_clips import (
+    DemoClip,
+    collect_product_demo_clips,
+    extract_clip_frames_cached,
+    match_demo_clips_semantic,
+    resolve_include_product_demo,
+)
 from worker.render.design import extract_brand_colors
 from worker.render.light_grunge_script_gen import (
     LIGHT_GRUNGE_SCENE_TYPES,
@@ -59,6 +66,71 @@ log = logging.getLogger("worker.render.light_grunge")
 
 LIGHT_GRUNGE_STAGE_HTML = Path(__file__).resolve().parent / "assets" / "light_grunge_stage.html"
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+_GRUNGE_MEDIA_SCENE_TYPES = frozenset(
+    {
+        "grunge_title_intro",
+        "marquee_frame_feature",
+        "bracket_brush_reveal",
+        "shattered_collage_ui",
+        "typo_wall_showcase",
+        "dual_word_tilt_gallery",
+    }
+)
+
+
+def _grunge_scene_text(sc: dict[str, Any]) -> str:
+    parts = [str(sc.get("narration") or "").strip()]
+    data = sc.get("data")
+    if isinstance(data, dict):
+        for key in (
+            "kicker",
+            "title_main",
+            "title_accent",
+            "subtitle",
+            "top_label",
+            "marquee_text",
+            "keyword",
+            "caption",
+            "label_top_right",
+            "label_bottom_left",
+            "wall_word",
+            "top_word",
+            "bottom_word",
+        ):
+            val = str(data.get(key) or "").strip()
+            if val:
+                parts.append(val)
+    return " ".join(p for p in parts if p)
+
+
+def _plan_grunge_demo_clips(
+    timeline: list[dict[str, Any]],
+    demo_clips: list[DemoClip],
+) -> dict[int, DemoClip]:
+    """Khớp ngữ nghĩa clip thao tác cho các cảnh khung UI của light-grunge (opt-in)."""
+    if not timeline or not demo_clips:
+        return {}
+    slots: list[dict[str, Any]] = []
+    for sc in timeline:
+        st = str(sc.get("scene_type") or "").strip()
+        if st not in _GRUNGE_MEDIA_SCENE_TYPES:
+            slots.append({"role": "skip", "allow_video": False})
+            continue
+        role = (
+            "hook"
+            if st == "grunge_title_intro"
+            else ("demo" if st in {"marquee_frame_feature", "bracket_brush_reveal"} else "feature")
+        )
+        slots.append(
+            {
+                "role": role,
+                "text": _grunge_scene_text(sc),
+                "parent_id": str(sc.get("scene_id") or ""),
+                "allow_video": True,
+            }
+        )
+    matched = match_demo_clips_semantic(slots, demo_clips)
+    return {idx: clip for idx, clip in enumerate(matched) if clip is not None}
 
 
 def _probe_video(settings: Settings, video: Path) -> dict[str, Any]:
@@ -630,9 +702,41 @@ def render_light_grunge(
     image_uris = [p.resolve().as_uri() for p in image_assets[:6]]
     extra_assets = tuple(image_assets[:6])
 
+    include_demo = resolve_include_product_demo(options, "light-grunge")
+    demo_clips = collect_product_demo_clips(options, settings, max_clips=6) if include_demo else []
+    scene_clip_map = _plan_grunge_demo_clips(timeline, demo_clips)
+    frames_root = output_dir / "_clip_frames"
+    used_clip_ids: list[str] = []
+    clip_frames_by_idx: dict[int, dict[str, Any]] = {}
+
+    if demo_clips:
+        for idx, sc in enumerate(timeline):
+            clip = scene_clip_map.get(idx)
+            if clip is None:
+                continue
+            dur = max(1.0, float(sc.get("duration_s") or 3.2))
+            try:
+                info = extract_clip_frames_cached(
+                    settings,
+                    clip.path,
+                    duration_s=dur,
+                    out_root=frames_root,
+                    start_s=clip.start_s,
+                    clip_duration_s=clip.duration_s,
+                    fps=fps,
+                    max_width=1080,
+                )
+                clip_frames_by_idx[idx] = info
+                if clip.asset_id not in used_clip_ids:
+                    used_clip_ids.append(clip.asset_id)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("light-grunge tách frame cảnh %s lỗi: %s", sc.get("scene_id"), exc)
+
     scene_jobs: list[SceneJob] = []
     for idx, sc in enumerate(timeline):
         sid = str(sc["scene_id"])
+        scene_clip = scene_clip_map.get(idx)
+        sc["demo_clip_id"] = scene_clip.asset_id if scene_clip is not None else None
         payload = {
             "product_name": product_name,
             "domain": domain,
@@ -640,6 +744,7 @@ def render_light_grunge(
             "palette": palette,
             "visual_style": visual_style,
             "images": image_uris,
+            "clip_frames": clip_frames_by_idx.get(idx),
             "scene": sc,
             "scene_start_s": float(sc["start"]),
             "scene_duration_s": float(sc["duration_s"]),
@@ -712,6 +817,9 @@ def render_light_grunge(
         "sfx_preset": sfx_preset,
         "palette": palette,
         "visual_style": visual_style,
+        "include_product_demo": include_demo,
+        "product_demo_clips_used": len(used_clip_ids),
+        "product_demo_clip_ids": used_clip_ids,
         "scene_count": len(timeline),
         "scenes": [
             {
@@ -719,7 +827,10 @@ def render_light_grunge(
                 "scene_type": sc["scene_type"],
                 "start": sc["start"],
                 "end": sc["end"],
+                "start_s": sc["start"],
+                "end_s": sc["end"],
                 "duration_s": sc["duration_s"],
+                "demo_clip_id": sc.get("demo_clip_id"),
             }
             for sc in timeline
         ],
@@ -728,7 +839,7 @@ def render_light_grunge(
         "cache_hits": render_stats.cache_hits,
         "qa": {
             "technical_passed": technical,
-            "product_media_present": bool(image_assets),
+            "product_media_present": bool(image_assets or used_clip_ids),
             "passed": technical,
             "warnings": [],
         },

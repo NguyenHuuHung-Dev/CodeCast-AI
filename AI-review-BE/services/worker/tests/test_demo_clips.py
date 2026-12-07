@@ -607,3 +607,146 @@ def test_demo_showcase_3_templates_clip_planning(tmp_path: Path) -> None:
     assert kin_map[1][0].asset_id == "clip-02"
     assert kin_map[3][0].asset_id == "clip-04"
     assert _plan_kinetic_demo_clips(kin_scenes, []) == {}
+
+
+def test_final_4_opt_in_templates_clip_planning(tmp_path: Path) -> None:
+    from worker.render.brand_ribbon import _plan_ribbon_demo_clips
+    from worker.render.light_grunge import _plan_grunge_demo_clips
+    from worker.render.music_mv import _plan_music_mv_demo_clips
+    from worker.render.swiss_lab import _plan_swiss_demo_clips
+
+    clips = [
+        DemoClip("clip-01", tmp_path / "clip-01-overview.mp4", "Toàn cảnh trình duyệt", "overview"),
+        DemoClip(
+            "clip-02", tmp_path / "clip-02-model-selector.mp4", "Chọn mô hình Gemini", "feature"
+        ),
+        DemoClip("clip-03", tmp_path / "clip-03-tools-toggle.mp4", "Bật công cụ Search", "feature"),
+        DemoClip(
+            "clip-04", tmp_path / "clip-04-chat-prompt.mp4", "Nhập prompt khung chat", "interaction"
+        ),
+    ]
+
+    # 1. brand-ribbon
+    rib_tl = [
+        {"scene_id": "r01", "scene_type": "ribbon_wipe_intro", "narration": "Intro"},
+        {
+            "scene_id": "r02",
+            "scene_type": "quad_mask_gallery",
+            "narration": "Toàn cảnh trên trình duyệt",
+            "data": {},
+        },
+        {
+            "scene_id": "r03",
+            "scene_type": "dark_ui_strip",
+            "narration": "Chọn phiên bản mô hình Gemini",
+            "data": {},
+        },
+        {
+            "scene_id": "r04",
+            "scene_type": "ticker_marquee_showcase",
+            "narration": "Bật công cụ Google Search",
+            "data": {},
+        },
+        {"scene_id": "r05", "scene_type": "complex_to_simple_outro", "narration": "CTA"},
+    ]
+    rib_map, rib_cards = _plan_ribbon_demo_clips(rib_tl, clips)
+    assert 0 not in rib_map and 4 not in rib_map
+    assert rib_map[1].asset_id == "clip-01"
+    assert rib_map[2].asset_id == "clip-02"
+    assert rib_map[3].asset_id == "clip-03"
+    assert len(rib_cards[1]) == 3
+    assert _plan_ribbon_demo_clips(rib_tl, []) == ({}, {})
+
+    # 2. light-grunge
+    gr_tl = [
+        {
+            "scene_id": "g01",
+            "scene_type": "grunge_title_intro",
+            "narration": "Toàn cảnh trình duyệt",
+            "data": {},
+        },
+        {"scene_id": "g02", "scene_type": "ink_stagger_problem", "narration": "Vấn đề", "data": {}},
+        {
+            "scene_id": "g03",
+            "scene_type": "bracket_brush_reveal",
+            "narration": "Chọn phiên bản mô hình Gemini",
+            "data": {},
+        },
+        {
+            "scene_id": "g04",
+            "scene_type": "shattered_collage_ui",
+            "narration": "Nhập yêu cầu khung chat",
+            "data": {},
+        },
+        {"scene_id": "g05", "scene_type": "heart_outro_cta", "narration": "CTA", "data": {}},
+    ]
+    gr_map = _plan_grunge_demo_clips(gr_tl, clips)
+    assert set(gr_map.keys()) == {0, 2, 3}
+    assert gr_map[0].asset_id == "clip-01"
+    assert gr_map[2].asset_id == "clip-02"
+    assert gr_map[3].asset_id == "clip-04"
+    assert _plan_grunge_demo_clips(gr_tl, []) == {}
+
+    # 3. swiss-lab: depth_carousel gán clip cho các thẻ chẵn
+    sw_scenes = [
+        {"id": "sw01", "type": "init_radar", "data": {}},
+        {
+            "id": "sw05",
+            "type": "depth_carousel",
+            "data": {
+                "cards": [
+                    {"title": "Toàn cảnh trình duyệt"},
+                    {"title": "Hình học"},
+                    {"title": "Chọn mô hình Gemini"},
+                    {"title": "Nhịp điệu"},
+                    {"title": "Bật công cụ Search"},
+                    {"title": "Khởi chạy"},
+                ]
+            },
+        },
+    ]
+    sw_map = _plan_swiss_demo_clips(sw_scenes, clips)
+    assert sw_map[(1, 0)].asset_id == "clip-01"
+    assert sw_map[(1, 2)].asset_id == "clip-02"
+    assert sw_map[(1, 4)].asset_id == "clip-03"
+    assert (1, 1) not in sw_map
+    assert _plan_swiss_demo_clips(sw_scenes, []) == {}
+
+    # 4. music-mv: khớp clip vào các phân đoạn non-outro
+    mv_sections = [
+        {
+            "id": "mv01",
+            "section_name": "Intro",
+            "character_mode": "rap-left",
+            "lines": ["Mở Google AI Studio trên trình duyệt"],
+            "flashcard": {"title": "Toàn cảnh giao diện", "show_product_image": True},
+        },
+        {
+            "id": "mv02",
+            "section_name": "Verse 1",
+            "character_mode": "rap-right",
+            "lines": ["Chọn nhanh phiên bản mô hình Gemini"],
+            "flashcard": {"title": "Chọn mô hình", "show_product_image": True},
+        },
+        {
+            "id": "mv03",
+            "section_name": "Chorus",
+            "character_mode": "duet-dance",
+            "lines": ["Nhập prompt vào khung chat chạy tức thì"],
+            "flashcard": {"title": "Khung chat prompt", "show_product_image": True},
+        },
+        {
+            "id": "mv04",
+            "section_name": "Outro",
+            "character_mode": "outro-recap",
+            "lines": ["Truy cập ngay"],
+            "flashcard": {"title": "CTA", "show_product_image": False},
+        },
+    ]
+    mv_map = _plan_music_mv_demo_clips(mv_sections, clips)
+    assert set(mv_map.keys()) == {0, 1, 2}
+    assert mv_map[0].asset_id == "clip-01"
+    assert mv_map[1].asset_id == "clip-02"
+    assert mv_map[2].asset_id == "clip-04"
+    assert 3 not in mv_map
+    assert _plan_music_mv_demo_clips(mv_sections, []) == {}

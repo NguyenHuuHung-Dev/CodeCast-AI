@@ -1045,20 +1045,26 @@
 
       if (st === "quad_mask_gallery") {
         const corners = (d.corners || ["people", "always", "come first"]).slice(0, 3);
-        const img0 = imgs[0] || "";
-        const img1 = imgs[1] || img0;
-        const img2 = imgs[2] || img0;
+        const cfMain = payload.clip_frames;
+        const cfCards = Array.isArray(payload.card_clip_frames) ? payload.card_clip_frames : [];
+        const hasMainClip = Boolean(cfMain && cfMain.base && cfMain.count > 0);
+        const img0 = hasMainClip ? `${cfMain.base}0001.jpg` : (imgs[0] || "");
+        const cardSrcs = [0, 1, 2].map((i) => {
+          const cf = cfCards[i];
+          if (cf && cf.base && cf.count > 0) return { src: `${cf.base}0001.jpg`, isClip: true };
+          return { src: imgs[i] || imgs[0] || "", isClip: false };
+        });
         stage.innerHTML = `<div class="layer">
-          <div class="quad-hero" id="quad-hero">
-            ${img0 ? `<img src="${escHtml(img0)}" alt=""/>` : `<div style="width:100%;height:100%;background:linear-gradient(135deg,${rc[0]},${rc[1]});"></div>`}
+          <div class="quad-hero" id="quad-hero" style="${hasMainClip ? "background:#0b1120;" : ""}">
+            ${img0 ? `<img data-ribbon-main-clip="${hasMainClip ? "1" : "0"}" src="${escHtml(img0)}" alt="" style="${hasMainClip ? "object-fit:contain;background:#0b1120;" : ""}"/>` : `<div style="width:100%;height:100%;background:linear-gradient(135deg,${rc[0]},${rc[1]});"></div>`}
           </div>
           <div class="quad-dot" id="qdot-0" style="background:${rc[1]};"></div>
           <div class="quad-dot" id="qdot-1" style="background:${rc[4]};"></div>
           <div class="quad-dot" id="qdot-2" style="background:${rc[3]};"></div>
           <div class="quad-dot" id="qdot-3" style="background:${rc[0]};"></div>
           <div class="gallery-cards" id="gallery-cards">
-            ${[img0, img1, img2].map((u, i) => `<div class="g-card" data-gc="${i}">${
-              u ? `<img src="${escHtml(u)}" alt=""/>` : `<div style="width:100%;height:100%;background:linear-gradient(135deg,${rc[i % rc.length]},${rc[(i + 2) % rc.length]});"></div>`
+            ${cardSrcs.map((item, i) => `<div class="g-card" data-gc="${i}" style="${item.isClip ? "background:#0b1120;" : ""}">${
+              item.src ? `<img data-ribbon-card-clip="${item.isClip ? i : ""}" src="${escHtml(item.src)}" alt="" style="${item.isClip ? "object-fit:contain;background:#0b1120;" : ""}"/>` : `<div style="width:100%;height:100%;background:linear-gradient(135deg,${rc[i % rc.length]},${rc[(i + 2) % rc.length]});"></div>`
             }</div>`).join("")}
           </div>
           <div class="corner-word" id="cword-0">${escHtml(corners[0] || "")}</div>
@@ -1071,14 +1077,16 @@
       if (st === "dark_ui_strip") {
         const roles = (d.roles || ["creators", "teams", "builders"]).slice(0, 3);
         const bullets = (d.card_bullets || []).slice(0, 3);
-        const img0 = imgs[0] || "";
+        const cfMain = payload.clip_frames;
+        const hasMainClip = Boolean(cfMain && cfMain.base && cfMain.count > 0);
+        const img0 = hasMainClip ? `${cfMain.base}0001.jpg` : (imgs[0] || "");
         stage.innerHTML = `<div class="layer">
           <div class="dark-headline" id="dark-hl">${escHtml(d.headline || payload.product_name)}</div>
           <div class="figma-cursor" id="dark-cur-1">${cursorSvg(rc[2], -12)}</div>
           <div class="figma-cursor" id="dark-cur-2">${cursorSvg(rc[3], 18)}</div>
           <div class="dark-strip-stage" id="dark-strip">
-            <div class="dark-photo-tile" id="dark-photo">
-              ${img0 ? `<img src="${escHtml(img0)}" alt=""/>` : `<div style="width:100%;height:100%;background:linear-gradient(135deg,${rc[1]},${rc[4]});"></div>`}
+            <div class="dark-photo-tile" id="dark-photo" style="${hasMainClip ? "background:#0b1120;" : ""}">
+              ${img0 ? `<img data-ribbon-main-clip="${hasMainClip ? "1" : "0"}" src="${escHtml(img0)}" alt="" style="${hasMainClip ? "object-fit:contain;background:#0b1120;" : ""}"/>` : `<div style="width:100%;height:100%;background:linear-gradient(135deg,${rc[1]},${rc[4]});"></div>`}
             </div>
             <div class="dark-role-word" id="dark-role">${escHtml(roles[0] || "")}</div>
             <div class="dark-ui-card" id="dark-card">
@@ -1194,7 +1202,9 @@
       if (st === "ticker_marquee_showcase") {
         const topRep = `${escHtml(d.top_text || payload.product_name)}  ✦  `.repeat(6);
         const botRep = `${escHtml(d.bottom_text || "LIVE WORKSPACE")}  ✦  `.repeat(6);
-        const img0 = imgs[0] || "";
+        const cfMain = payload.clip_frames;
+        const hasMainClip = Boolean(cfMain && cfMain.base && cfMain.count > 0);
+        const img0 = hasMainClip ? `${cfMain.base}0001.jpg` : (imgs[0] || "");
         stage.innerHTML = `<div class="layer">
           <div class="marquee-band" id="mq-top" style="top:${isPortrait ? "12%" : "8%"};background:${rc[0]};color:#FFFFFF;transform:rotate(-2.5deg);">
             <div class="marquee-track" id="mq-track-top">${topRep}</div>
@@ -1204,8 +1214,8 @@
           </div>
           <div class="marquee-stage">
             <div class="marquee-badge" id="mq-badge">${escHtml(d.badge || "LIVE PREVIEW")}</div>
-            <div class="marquee-card" id="mq-card">
-              ${img0 ? `<img src="${escHtml(img0)}" alt=""/>` : `<div style="width:100%;height:100%;background:linear-gradient(135deg,${rc[1]},${rc[2]});"></div>`}
+            <div class="marquee-card" id="mq-card" style="${hasMainClip ? "background:#0b1120;" : ""}">
+              ${img0 ? `<img data-ribbon-main-clip="${hasMainClip ? "1" : "0"}" src="${escHtml(img0)}" alt="" style="${hasMainClip ? "object-fit:contain;background:#0b1120;" : ""}"/>` : `<div style="width:100%;height:100%;background:linear-gradient(135deg,${rc[1]},${rc[2]});"></div>`}
             </div>
           </div>
         </div>`;
@@ -1234,9 +1244,12 @@
 
       if (st === "heart_ribbon_mosaic") {
         const tags = (d.tags || ["Intuitive", "Reliable", "Unified"]).slice(0, 3);
-        const img0 = imgs[0] || "";
-        const img1 = imgs[1] || img0;
-        const img2 = imgs[2] || img0;
+        const cfCards = Array.isArray(payload.card_clip_frames) ? payload.card_clip_frames : [];
+        const cardSrcs = [0, 1, 2].map((i) => {
+          const cf = cfCards[i];
+          if (cf && cf.base && cf.count > 0) return { src: `${cf.base}0001.jpg`, isClip: true };
+          return { src: imgs[i] || imgs[0] || "", isClip: false };
+        });
         const vb = isPortrait ? "0 0 1080 1920" : "0 0 1920 1080";
         const loopD = isPortrait
           ? "M 540,1480 C 160,1180 120,740 340,560 C 460,460 540,580 540,680 C 540,580 620,460 740,560 C 960,740 920,1180 540,1480"
@@ -1246,8 +1259,8 @@
             ${rc.map((c, i) => `<path id="mpath-${i}" d="${loopD}" fill="none" stroke="${c}" stroke-width="${isPortrait ? 34 : 40}" stroke-linecap="round"/>`).join("")}
           </svg>
           <div class="mosaic-headline" id="mos-hl">${escHtml(d.headline || payload.product_name)}</div>
-          ${[img0, img1, img2].map((u, i) => `<div class="mosaic-tile" id="mtile-${i}">${
-            u ? `<img src="${escHtml(u)}" alt=""/>` : `<div style="width:100%;height:100%;background:linear-gradient(135deg,${rc[i % rc.length]},${rc[(i + 2) % rc.length]});"></div>`
+          ${cardSrcs.map((item, i) => `<div class="mosaic-tile" id="mtile-${i}" style="${item.isClip ? "background:#0b1120;" : ""}">${
+            item.src ? `<img data-ribbon-card-clip="${item.isClip ? i : ""}" src="${escHtml(item.src)}" alt="" style="${item.isClip ? "object-fit:contain;background:#0b1120;" : ""}"/>` : `<div style="width:100%;height:100%;background:linear-gradient(135deg,${rc[i % rc.length]},${rc[(i + 2) % rc.length]});"></div>`
           }</div>`).join("")}
           <div class="mosaic-tags">
             ${tags.map((t, i) => `<div class="mosaic-tag" data-mtag="${i}" style="background:${rc[i % rc.length]};color:${i >= 2 ? "#16161C" : "#FFFFFF"};">${escHtml(t)}</div>`).join("")}
@@ -1301,6 +1314,30 @@
       const dur = Math.max(0.5, Number(STATE.scene_duration_s || sc.duration_s || 4.0));
       const localT = Math.max(0, tGlobal - tStart);
       const prog = clamp01(localT / dur);
+
+      const pickRibbonFrame = (cf, frac) => {
+        if (!cf || !cf.base || !cf.count) return "";
+        const n = Math.max(1, Number(cf.count));
+        const idx = Math.min(n, Math.max(1, Math.floor(clamp01(frac) * (n - 1)) + 1));
+        return `${cf.base}${String(idx).padStart(4, "0")}.jpg`;
+      };
+      if (STATE.clip_frames && STATE.clip_frames.count > 0) {
+        const uMain = pickRibbonFrame(STATE.clip_frames, prog);
+        if (uMain) {
+          document.querySelectorAll('img[data-ribbon-main-clip="1"]').forEach((el) => {
+            if (el.getAttribute("src") !== uMain) el.setAttribute("src", uMain);
+          });
+        }
+      }
+      if (Array.isArray(STATE.card_clip_frames)) {
+        STATE.card_clip_frames.forEach((cf, i) => {
+          const uCard = pickRibbonFrame(cf, prog);
+          if (!uCard) return;
+          document.querySelectorAll(`img[data-ribbon-card-clip="${i}"]`).forEach((el) => {
+            if (el.getAttribute("src") !== uCard) el.setAttribute("src", uCard);
+          });
+        });
+      }
 
       if (st === "ribbon_wipe_intro") {
         const mark = document.getElementById("intro-mark");
@@ -1505,12 +1542,16 @@
         const idx = Math.min(pills.length - 1, Math.floor(cutProg * pills.length));
 
         if (bg) {
-          const pic = imgs.length ? imgs[idx % imgs.length] : "";
+          const cfMain = STATE.clip_frames;
+          const hasMainClip = Boolean(cfMain && cfMain.base && cfMain.count > 0);
+          const pic = hasMainClip
+            ? pickRibbonFrame(cfMain, prog)
+            : (imgs.length ? imgs[idx % imgs.length] : "");
           const bgKey = `${idx}:${pic}`;
           if (bg.getAttribute("data-k") !== bgKey) {
             bg.setAttribute("data-k", bgKey);
             bg.innerHTML = pic
-              ? `<img src="${escHtml(pic)}" alt=""/>`
+              ? `<img src="${escHtml(pic)}" alt="" style="${hasMainClip ? "object-fit:contain;background:#0b1120;" : ""}"/>`
               : `<div style="width:100%;height:100%;background:linear-gradient(135deg,${rc[idx % rc.length]},${rc[(idx + 1) % rc.length]});"></div>`;
           }
         }

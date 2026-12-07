@@ -1167,9 +1167,9 @@
       }
     }
 
-    function renderUiFrameHtml(imgSrc, productName, domain, idPrefix, extraClass = "") {
+    function renderUiFrameHtml(imgSrc, productName, domain, idPrefix, extraClass = "", isClip = false) {
       const inner = imgSrc
-        ? `<img src="${escHtml(imgSrc)}" alt="${escHtml(productName)}" />`
+        ? `<img${isClip ? ' data-grunge-clip="1" style="object-fit:contain;background:#0b1120;"' : ""} src="${escHtml(imgSrc)}" alt="${escHtml(productName)}" />`
         : `<div class="ui-fallback">
              <div class="ui-fallback-dots"><span></span><span></span><span></span></div>
              <div class="ui-fallback-body">
@@ -1183,7 +1183,7 @@
       return `
         <div class="ui-frame ${extraClass}" id="${idPrefix}-frame">
           <div class="ui-frame-offset"></div>
-          <div class="ui-frame-inner" id="${idPrefix}-inner">${inner}</div>
+          <div class="ui-frame-inner" id="${idPrefix}-inner"${isClip ? ' style="background:#0b1120;"' : ""}>${inner}</div>
         </div>
       `;
     }
@@ -1198,9 +1198,12 @@
       const st = sc.scene_type;
       const d = sc.data || {};
       const imgs = payload.images || [];
-      const img0 = imgs[0] || "";
-      const img1 = imgs[1] || img0;
-      const img2 = imgs[2] || img0;
+      const cf = payload.clip_frames;
+      const hasClip = Boolean(cf && cf.base && cf.count > 0);
+      const clipInit = hasClip ? `${cf.base}0001.jpg` : "";
+      const img0 = clipInit || imgs[0] || "";
+      const img1 = clipInit || imgs[1] || imgs[0] || "";
+      const img2 = clipInit || imgs[2] || imgs[0] || "";
       const pName = payload.product_name || "Product";
       const domain = payload.domain || "product.com";
 
@@ -1208,7 +1211,7 @@
         host.innerHTML = `
           <div class="intro-wrap">
             <div class="intro-brush-bar brush-rough-filter" id="intro-brush"></div>
-            ${renderUiFrameHtml(img0, pName, domain, "intro", "intro-frame")}
+            ${renderUiFrameHtml(img0, pName, domain, "intro", "intro-frame", hasClip)}
             <div class="intro-text-block" id="intro-text">
               <div class="intro-kicker" id="intro-kicker">${escHtml(d.kicker || "")}</div>
               <div class="intro-title-main" id="intro-main" data-fit-text>${escHtml(d.title_main || pName)}</div>
@@ -1251,7 +1254,7 @@
         host.innerHTML = `
           <div class="marquee-wrap">
             <div class="marquee-top-label" id="marq-top" data-fit-text>${escHtml(d.top_label || "Begin")}</div>
-            ${renderUiFrameHtml(img1, pName, domain, "marq", "marquee-photo")}
+            ${renderUiFrameHtml(img1, pName, domain, "marq", "marquee-photo", hasClip)}
             <div class="marquee-band" id="marq-band">
               <div class="marquee-track" id="marq-track">${chunk.repeat(6)}</div>
             </div>
@@ -1269,8 +1272,8 @@
               <div class="bracket-corner bc-bl" id="bc-bl"></div>
               <div class="bracket-corner bc-br" id="bc-br"></div>
               <div class="bracket-keyword" id="brk-kw" data-fit-text>${escHtml(d.keyword || "ELEGANT")}</div>
-              <div class="bracket-media" id="brk-media">
-                ${img0 ? `<img src="${escHtml(img0)}" alt="${escHtml(pName)}" />` : renderUiFrameHtml("", pName, domain, "brkfb")}
+              <div class="bracket-media" id="brk-media"${hasClip ? ' style="background:#0b1120;"' : ""}>
+                ${img0 ? `<img${hasClip ? ' data-grunge-clip="1" style="object-fit:contain;background:#0b1120;"' : ""} src="${escHtml(img0)}" alt="${escHtml(pName)}" />` : renderUiFrameHtml("", pName, domain, "brkfb")}
               </div>
             </div>
             <div class="bracket-caption" id="brk-cap" data-fit-text>${escHtml(d.caption || "")}</div>
@@ -1300,7 +1303,7 @@
       if (st === "shattered_collage_ui") {
         const tileImg = img2 || img0;
         const tileHtml = tileImg
-          ? [0, 1, 2, 3].map((i) => `<div class="collage-tile ct-${i}" id="ct-${i}"><img src="${escHtml(tileImg)}" alt="" /></div>`).join("")
+          ? [0, 1, 2, 3].map((i) => `<div class="collage-tile ct-${i}" id="ct-${i}"><img${hasClip ? ' data-grunge-clip="1"' : ""} src="${escHtml(tileImg)}" alt="" /></div>`).join("")
           : [0, 1, 2, 3].map((i) => `<div class="collage-tile ct-${i}" id="ct-${i}"><div class="ui-fallback"><div class="ui-fallback-title">${escHtml(pName)}</div></div></div>`).join("");
         host.innerHTML = `
           <div class="collage-wrap">
@@ -1344,7 +1347,7 @@
         host.innerHTML = `
           <div class="typowall-wrap">
             <div class="typo-rows">${rows}</div>
-            ${renderUiFrameHtml(img0, pName, domain, "twall", "typo-window")}
+            ${renderUiFrameHtml(img0, pName, domain, "twall", "typo-window", hasClip)}
             <div class="typo-caption-pill" id="twall-cap">${escHtml(d.caption || "")}</div>
           </div>`;
         return;
@@ -1359,7 +1362,7 @@
               ${[0, 1, 2].map((i) => `<div class="dual-row top-half" id="drow-t-${i}">${topW}</div>`).join("")}
               ${[0, 1, 2].map((i) => `<div class="dual-row bottom-half" id="drow-b-${i}">${botW}</div>`).join("")}
             </div>
-            ${renderUiFrameHtml(img1 || img0, pName, domain, "dual", "dual-tilt-frame")}
+            ${renderUiFrameHtml(img1 || img0, pName, domain, "dual", "dual-tilt-frame", hasClip)}
             <svg class="doodle-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
               <path id="dual-wipe" d="M -5 92 L 105 42"
                 fill="none" stroke="var(--accent)" stroke-width="14" stroke-linecap="round" opacity="0.32" />
@@ -1480,6 +1483,15 @@
       const tStart = Number(STATE.scene_start_s || 0);
       const dur = Math.max(0.5, Number(STATE.scene_duration_s || sc.duration_s || 3.5));
       const prog = clamp01((tGlobal - tStart) / dur);
+
+      if (STATE.clip_frames && STATE.clip_frames.base && STATE.clip_frames.count > 0) {
+        const n = Math.max(1, Number(STATE.clip_frames.count));
+        const idx = Math.min(n, Math.max(1, Math.floor(prog * (n - 1)) + 1));
+        const frameUrl = `${STATE.clip_frames.base}${String(idx).padStart(4, "0")}.jpg`;
+        document.querySelectorAll('img[data-grunge-clip="1"]').forEach((el) => {
+          if (el.getAttribute("src") !== frameUrl) el.setAttribute("src", frameUrl);
+        });
+      }
 
       if (st === "grunge_title_intro") {
         const brush = document.getElementById("intro-brush");
