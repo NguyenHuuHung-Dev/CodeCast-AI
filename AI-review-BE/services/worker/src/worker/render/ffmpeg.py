@@ -1390,7 +1390,7 @@ def _apply_template_media_rhythm(
             break
 
 
-_P1_DEMO_MODE_TEMPLATES = {"offset-shadow", "social-media"}
+_P1_DEMO_MODE_TEMPLATES = {"offset-shadow", "offset-shadow-lite", "social-media"}
 
 
 def _apply_p1_demo_clips_mode(

@@ -261,7 +261,7 @@ def test_offset_shadow_demo_mode_vs_pure_ad(tmp_path: Path) -> None:
         ]
 
     # 1. Có thao tác sản phẩm (mặc định True) -> phân bổ 3 clip khác nhau, giữ CTA sạch
-    for tpl_id in ("offset-shadow", "social-media"):
+    for tpl_id in ("offset-shadow", "offset-shadow-lite", "social-media"):
         prep_demo = _make_prepared()
         enabled = _apply_p1_demo_clips_mode(
             prep_demo,
