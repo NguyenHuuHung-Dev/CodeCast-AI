@@ -352,3 +352,141 @@ def test_semantic_clip_matching_aligns_narration_to_action(tmp_path: Path) -> No
     assert matched[5] is not None and matched[5].asset_id == "clip-06"
     assert matched[6] is None  # Không nhét bừa clip khác vào cảnh bảng giá
     assert matched[7] is None  # CTA giữ sạch
+
+
+def test_template_library_5_presets_demo_vs_pure_ad(tmp_path: Path) -> None:
+    from worker.render.template_library import LIBRARY_TEMPLATE_IDS, build_scene_specs
+
+    settings = _make_settings(tmp_path)
+    c2 = tmp_path / "clip-02-model-selector.mp4"
+    c3 = tmp_path / "clip-03-tools-toggle.mp4"
+    c4 = tmp_path / "clip-04-chat-prompt.mp4"
+    img = tmp_path / "hero.png"
+    for p in (c2, c3, c4, img):
+        p.write_bytes(b"Z" * 2048)
+
+    assets = {
+        "crawl:screenshot:hero": str(img),
+        "crawl:screen-recording:clip-02": str(c2),
+        "crawl:screen-recording:clip-03": str(c3),
+        "crawl:screen-recording:clip-04": str(c4),
+    }
+    crawl_assets = [
+        {
+            "asset_id": "crawl:screen-recording:clip-02",
+            "is_sliced_clip": True,
+            "label": "Chọn mô hình Gemini",
+            "duration_s": 4.0,
+            "width": 1280,
+            "height": 720,
+        },
+        {
+            "asset_id": "crawl:screen-recording:clip-03",
+            "is_sliced_clip": True,
+            "label": "Bật công cụ Search & Code",
+            "duration_s": 4.0,
+            "width": 1280,
+            "height": 720,
+        },
+        {
+            "asset_id": "crawl:screen-recording:clip-04",
+            "is_sliced_clip": True,
+            "label": "Nhập prompt và chạy tức thì",
+            "duration_s": 4.2,
+            "width": 1280,
+            "height": 720,
+        },
+    ]
+    script = {
+        "scenes": [
+            {
+                "scene_id": "s01",
+                "role": "hook",
+                "narration_segments": [
+                    {"segment_id": "s01-u01", "text": "Mở Google AI Studio trên trình duyệt."}
+                ],
+                "visual_plan": {"asset_id": "crawl:screenshot:hero"},
+                "claims": [],
+            },
+            {
+                "scene_id": "s02",
+                "role": "demo",
+                "headline": "Chọn mô hình Gemini",
+                "narration_segments": [
+                    {
+                        "segment_id": "s02-u01",
+                        "text": "Chọn phiên bản mô hình phù hợp ngay thanh bên phải.",
+                    }
+                ],
+                "visual_plan": {"asset_id": "crawl:screenshot:hero"},
+                "claims": [{"text": "Chuyển đổi mô hình linh hoạt", "segment_ids": ["s02-u01"]}],
+            },
+            {
+                "scene_id": "s03",
+                "role": "demo",
+                "headline": "Bật công cụ Search & Code",
+                "narration_segments": [
+                    {
+                        "segment_id": "s03-u01",
+                        "text": "Bật ngay các công cụ hỗ trợ tìm kiếm và chạy mã.",
+                    }
+                ],
+                "visual_plan": {},
+                "claims": [{"text": "Kích hoạt công cụ trong 1 chạm", "segment_ids": ["s03-u01"]}],
+            },
+            {
+                "scene_id": "s04",
+                "role": "demo",
+                "headline": "Nhập prompt và chạy",
+                "narration_segments": [
+                    {
+                        "segment_id": "s04-u01",
+                        "text": "Nhập yêu cầu vào khung chat rồi bấm chạy ngay.",
+                    }
+                ],
+                "visual_plan": {},
+                "claims": [{"text": "Xem kết quả phản hồi tức thì", "segment_ids": ["s04-u01"]}],
+            },
+            {
+                "scene_id": "s05",
+                "role": "cta",
+                "narration_segments": [
+                    {"segment_id": "s05-u01", "text": "Truy cập aistudio.google.com ngay."}
+                ],
+                "visual_plan": {},
+                "claims": [],
+            },
+        ]
+    }
+
+    for tid in LIBRARY_TEMPLATE_IDS:
+        # 1. Có thao tác sản phẩm (mặc định True)
+        specs_demo = build_scene_specs(
+            script,
+            {
+                "template": tid,
+                "asset_paths": assets,
+                "crawl_assets": crawl_assets,
+                "include_product_demo": True,
+            },
+            settings,
+        )
+        assert specs_demo[0].layout == "hook"
+        assert specs_demo[1].demo_clip_id == "crawl:screen-recording:clip-02"
+        assert specs_demo[2].demo_clip_id == "crawl:screen-recording:clip-03"
+        assert specs_demo[3].demo_clip_id == "crawl:screen-recording:clip-04"
+        assert all(s.layout == "feature_clip" for s in specs_demo[1:4])
+        assert specs_demo[4].layout == "cta" and specs_demo[4].clip is None
+
+        # 2. Thuần quảng cáo (False) -> 0 clip thao tác
+        specs_ad = build_scene_specs(
+            script,
+            {
+                "template": tid,
+                "asset_paths": assets,
+                "crawl_assets": crawl_assets,
+                "include_product_demo": False,
+            },
+            settings,
+        )
+        assert all(s.clip is None for s in specs_ad)
