@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent, type ChangeEvent } from "react";
-import { Plus, Play, Mic, AudioLines, Zap } from "lucide-react";
+import { Plus, Play, Mic, AudioLines, Zap, ChevronDown } from "lucide-react";
 import { useWorkspace } from "@/features/content-factory/workspace-provider";
 import { latestKnowledge } from "@/features/content-factory/model";
 import { useStudio } from "./provider";
@@ -32,6 +32,8 @@ export type P1StartExtra = {
   sfxSource?: "elevenlabs-fresh" | "default";
   scriptLanguage?: UiLanguage;
   includeProductDemo?: boolean;
+  requiresLogin?: boolean;
+  ownerContext?: string;
 };
 
 const MAX_P1_VIDEO_COUNT = 10;
@@ -41,7 +43,7 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
   const { projects } = useWorkspace();
   const { account } = useAuth();
   const processing = useProductProcessing();
-  const { t, number, videoView, language, workflowMode } = usePreferences();
+  const { t, number, videoView, language, workflowMode, composerStyle } = usePreferences();
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
@@ -60,11 +62,21 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
   const [countInput, setCountInput] = useState<string | null>(null);
   const [p1AudioMode, setP1AudioMode] = useState<"music-sfx" | "voiceover">("music-sfx");
   const [p1SfxSource, setP1SfxSource] = useState<"elevenlabs-fresh" | "default">("elevenlabs-fresh");
+  const [p1RequiresLogin, setP1RequiresLogin] = useState(false);
   const [p1ScriptLangChoice, setP1ScriptLangChoice] = useState<UiLanguage | null>(null);
   const scriptLanguageOptions = getScriptLanguageOptions(language);
   const effectiveScriptLang = resolveEffectiveScriptLanguage(p1ScriptLangChoice, language);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
-  const [p1DemoOverrides, setP1DemoOverrides] = useState<Record<string, boolean>>({});
+  const [p1DemoOverrides] = useState<Record<string, boolean>>(() => {
+    if (typeof window === "undefined") return {};
+    const params = new URLSearchParams(window.location.search);
+    const tpl = params.get("template");
+    const demo = params.get("demo");
+    if (tpl && (demo === "1" || demo === "0")) {
+      return { [tpl]: demo === "1" };
+    }
+    return {};
+  });
   const [upgradeGate, setUpgradeGate] = useState<{
     requiredPlan: "creator" | "pro";
     violations: EntitlementViolation[];
@@ -92,12 +104,27 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
     if (!ready || !account || projectId || appliedTemplateLink.current) return;
     const url = new URL(window.location.href);
     const id = url.searchParams.get("template");
-    const selectedTemplate = videoTemplates.find(item => item.id === id);
-    if (!selectedTemplate) return;
+    const rawSource = url.searchParams.get("url")?.trim() ?? "";
+    const ratioParam = url.searchParams.get("ratio");
+    const demoParam = url.searchParams.get("demo");
+    const selectedTemplate = id ? videoTemplates.find(item => item.id === id) : undefined;
+    const validRatio = ratioParam === "16:9" || ratioParam === "9:16" ? ratioParam : undefined;
+    if (!selectedTemplate && !rawSource && !validRatio && demoParam === null) return;
     try {
-      commit(state => ({ ...state, draft: { ...state.draft, style: selectedTemplate.id } }));
+      commit(state => ({
+        ...state,
+        draft: {
+          ...state.draft,
+          ...(selectedTemplate ? { style: selectedTemplate.id } : {}),
+          ...(rawSource ? { sourceUrl: rawSource, preparedUrl: "", requirementsReview: null } : {}),
+          ...(validRatio ? { ratio: validRatio } : {}),
+        },
+      }));
       appliedTemplateLink.current = true;
       url.searchParams.delete("template");
+      url.searchParams.delete("url");
+      url.searchParams.delete("ratio");
+      url.searchParams.delete("demo");
       router.replace(`${url.pathname}${url.search}${url.hash}`);
     } catch { /* Keep the URL so the selection can be retried. */ }
   }, [ready, account, projectId, commit, router]);
@@ -217,6 +244,8 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
           sfxSource: (!p1Cap?.usesTtsVoice || (p1Cap?.audioModeToggle && p1AudioMode === "music-sfx")) ? p1SfxSource : undefined,
           scriptLanguage: effectiveScriptLang,
           includeProductDemo: effectiveIncludeProductDemo,
+          requiresLogin: workflowMode === "automation" ? p1RequiresLogin : undefined,
+          ownerContext: draft.notes.trim() || undefined,
         },
       );
       return;
@@ -370,9 +399,41 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
             </label>
             <span className="composer-strip-cost" aria-live="polite" title={t("Token dự kiến (mẫu)", "Estimated tokens (sample)")}>{number(estimate)} <span>token</span></span>
           </div>
+          <div className="composer-dock-card">
           <div className="composer-input-surface">
           <div className="chat-input-area">
-            <label className="sr-only" htmlFor="source-url">{t("Link sản phẩm (bắt buộc)", "Product link (required)")}</label><input id="source-url" type="text" inputMode="url" value={draft.sourceUrl} onChange={e => update({ sourceUrl: e.target.value, productReview: null, preparedUrl: "" })} placeholder={t("Dán link sản phẩm · bắt buộc", "Paste a product link · required")} required />
+            <div className="composer-url-row">
+              <label className="sr-only" htmlFor="source-url">{t("Link sản phẩm (bắt buộc)", "Product link (required)")}</label>
+              <input id="source-url" type="text" inputMode="url" value={draft.sourceUrl} onChange={e => update({ sourceUrl: e.target.value, productReview: null, preparedUrl: "" })} placeholder={t("Dán link sản phẩm · bắt buộc", "Paste a product link · required")} required />
+              {!projectId && localP1Start && workflowMode === "automation" && composerStyle === "dock" && (
+                <label className={`composer-url-access-pill${p1RequiresLogin ? " is-auth" : ""}`} title={t("Truy cập URL", "URL access")}>
+                  <span className="composer-url-access-label">{p1RequiresLogin ? t("Cần đăng nhập", "Login required") : t("Công khai", "Public")}</span>
+                  <ChevronDown size={12} aria-hidden="true" />
+                  <select
+                    aria-label={t("Truy cập URL", "URL access")}
+                    value={p1RequiresLogin ? "authenticated" : "public"}
+                    onChange={e => setP1RequiresLogin(e.target.value === "authenticated")}
+                  >
+                    <option value="public">{t("Công khai", "Public")}</option>
+                    <option value="authenticated">{t("Cần đăng nhập", "Login required")}</option>
+                  </select>
+                </label>
+              )}
+            </div>
+            {localP1Start && (
+              <>
+                <label className="sr-only" htmlFor="creator-auto-note">{t("Ghi chú thêm cho AI", "Optional note for AI: highlights, style, audience…")}</label>
+                <input
+                  id="creator-auto-note"
+                  type="text"
+                  className="local-p1-auto-note-input"
+                  value={draft.notes}
+                  maxLength={500}
+                  onChange={e => update({ notes: e.target.value })}
+                  placeholder={t("Ghi chú thêm cho AI (tùy chọn): điểm nhấn, phong cách, khán giả…", "Optional note for AI: highlights, style, audience…")}
+                />
+              </>
+            )}
             {!localP1Start && <><label className="composer-description-label" htmlFor="video-description">{t("Mô tả / mong muốn về video", "Video description / preferences")}</label>
             <textarea id="video-description" aria-describedby="video-description-hint" maxLength={2000} value={draft.notes} onChange={e => update({ notes: e.target.value, preparedUrl: "" })} placeholder={t("Video dành cho ai? Bạn muốn nhấn mạnh điều gì, giọng điệu ra sao?", "Who is it for? What should it focus on, and what tone should it use?")} rows={2} onKeyDown={e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); formRef.current?.requestSubmit(); } }} />
             <p id="video-description-hint" className="field-hint">{t("Không cần viết sẵn kịch bản. Thông tin sản phẩm sẽ được kiểm tra ở bước xác nhận.", "No script needed. Product information is checked during review.")}</p>
@@ -381,7 +442,21 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
           <div className="compact-composer-actions">
             <div className="attachment-action"><button type="button" className="attach-button" aria-label={t("Thêm ảnh hoặc tài liệu tham khảo", "Add reference images or documents")} title={t("Thêm ảnh hoặc tài liệu tham khảo", "Add reference images or documents")} onClick={() => uploadRef.current?.click()}><Plus size={21} /></button><input ref={uploadRef} className="file-upload-input" type="file" aria-label={t("Tệp tham khảo", "Reference files")} accept={referenceAccept} multiple onChange={upload} /><button type="button" className="composer-custom-button" disabled={!validSource} title={validSource ? t("Xem thông tin sản phẩm và cấu hình", "Review product information and configuration") : t("Nhập link sản phẩm hợp lệ để mở Chi tiết", "Enter a valid product link to open Details")} onClick={openDetails}>{t("Chi tiết", "Details")} ↗</button>{uploading && <small role="status">{t("Đang thêm tệp…", "Adding files…")}</small>}</div>
             <div className="compact-build-controls">
-              <span className="composer-auto-badge" title={t("AI sẽ tự chọn cách dựng phù hợp. Hiện đang là bản mẫu giao diện.", "AI will choose a suitable production approach. This is currently a UI demo.")}>{t("AI tự chọn", "AI auto")}</span>
+              {!projectId && localP1Start && workflowMode === "automation" && composerStyle !== "dock" && (
+                <label className={`composer-url-access-pill${p1RequiresLogin ? " is-auth" : ""}`} title={t("Truy cập URL", "URL access")}>
+                  <span className="composer-url-access-label">{p1RequiresLogin ? t("Cần đăng nhập", "Login required") : t("Công khai", "Public")}</span>
+                  <ChevronDown size={12} aria-hidden="true" />
+                  <select
+                    aria-label={t("Truy cập URL", "URL access")}
+                    value={p1RequiresLogin ? "authenticated" : "public"}
+                    onChange={e => setP1RequiresLogin(e.target.value === "authenticated")}
+                  >
+                    <option value="public">{t("Công khai", "Public")}</option>
+                    <option value="authenticated">{t("Cần đăng nhập", "Login required")}</option>
+                  </select>
+                </label>
+              )}
+              <span className="composer-auto-badge" title={t("AI sẽ tự chọn cách dựng phù hợp. Hiện đang là bản mẫu giao diện.", "AI will choose a suitable production approach. This is currently a UI demo.")}>{localP1Start && workflowMode === "automation" ? t("Automation", "Automation") : t("AI tự chọn", "AI auto")}</span>
               <button type="button" className="composer-mic-button" aria-label={t("Nhập bằng giọng nói", "Voice input")} title={t("Nhập bằng giọng nói", "Voice input")} aria-haspopup="dialog" onClick={openVoice}><Mic size={18} /></button>
               <button type="submit" className="compact-send-button" aria-label={t("Tạo video", "Create video")} title={localP1Start ? (workflowMode === "automation" ? `${t("Chạy tự động ra video", "Run end-to-end automation")} · ${number(estimate)} token` : `${t("Mở quy trình 6 bước thủ công", "Open 6-step manual flow")} · ${number(estimate)} token`) : `${t("Tạo video", "Create video")} · ${number(estimate)} token`} disabled={!validSource || !user.active || !validCountInput || (localP1Start ? (workflowMode === "automation" && estimate > user.tokens) : estimate > user.tokens)}>{localP1Start && workflowMode === "automation" ? <Zap size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" />}<span>{localP1Start && workflowMode === "automation" ? t("Tự động", "Auto run") : t("Tạo", "Create")}</span></button>
             </div>
@@ -398,19 +473,6 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
                 onClick={() => setTemplatePickerOpen(prev => !prev)}
               />
             </label>
-            {localP1Start && (
-              <label className="composer-strip-control">
-                <span>{t("Kiểu video", "Video mode")}</span>
-                <select
-                  aria-label={t("Kiểu nội dung video", "Video content mode")}
-                  value={effectiveIncludeProductDemo ? "demo" : "ad"}
-                  onChange={e => setP1DemoOverrides(prev => ({ ...prev, [template.id]: e.target.value === "demo" }))}
-                >
-                  <option value="demo">{t("Có thao tác sản phẩm", "With product demo")}</option>
-                  <option value="ad">{t("Thuần quảng cáo", "Pure ad")}</option>
-                </select>
-              </label>
-            )}
             <label className="composer-strip-control">
               <span>{t("Thời gian", "Duration")}</span>
               <select aria-label={t("Thời gian", "Duration")} value={effectiveDuration} onChange={e => update({ duration: Number(e.target.value) })}>
@@ -421,6 +483,7 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
                   : p1Durations.map(n => <option key={n} value={n}>{n}s</option>)}
               </select>
             </label>
+          </div>
           </div>
         </fieldset>
       </form>

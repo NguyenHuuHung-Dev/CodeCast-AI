@@ -1152,6 +1152,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             sfxSource?: SfxSourceMode;
             scriptLanguage?: UiLanguage;
             includeProductDemo?: boolean;
+            requiresLogin?: boolean;
+            ownerContext?: string;
             autoRun?: boolean;
           } | null;
           if (intake?.url) {
@@ -1182,23 +1184,35 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               setExplainerHostLanguage(resolvedIntakeLang);
               if (resolvedTpl === "music-mv") setMusicMvLanguage(resolvedIntakeLang);
             }
+            if (intake.ownerContext) {
+              setOwnerContext(intake.ownerContext);
+            }
+            if (typeof intake.requiresLogin === "boolean") {
+              setManualLogin(intake.requiresLogin);
+              setDiscoveryMode(intake.requiresLogin ? "authenticated" : "public");
+            }
             localStorage.setItem(VIDEO_PREFS_KEY, JSON.stringify({ template: resolvedTpl, ratio: resolvedRatio, resolution: resolvedRes, transition: DEFAULT_VIDEO_PREFS.transition, voice: resolvedVoice }));
             if (intake.autoRun && !autoRunStartedRef.current) {
               autoRunStartedRef.current = true;
               localStorage.setItem(INTAKE_KEY, JSON.stringify({ ...intake, autoRun: false }));
-              void runAutomationPipeline({
-                targetUrl: intake.url,
-                targetTemplate: resolvedTpl,
-                targetRatio: resolvedRatio,
-                targetResolution: resolvedRes,
-                targetDuration: intake.duration || 42,
-                targetCount: resolvedCount,
-                targetVoice: resolvedVoice,
-                targetAudioMode: intake.audioMode,
-                targetSfxSource: intake.sfxSource,
-                targetScriptLanguage: resolvedIntakeLang,
-                targetIncludeProductDemo: intake.includeProductDemo,
-              });
+              if (intake.requiresLogin) {
+                void startAuthenticatedAutomation(intake.url, intake.ownerContext ?? "");
+              } else {
+                void runAutomationPipeline({
+                  targetUrl: intake.url,
+                  targetTemplate: resolvedTpl,
+                  targetRatio: resolvedRatio,
+                  targetResolution: resolvedRes,
+                  targetDuration: intake.duration || 42,
+                  targetCount: resolvedCount,
+                  targetVoice: resolvedVoice,
+                  targetAudioMode: intake.audioMode,
+                  targetSfxSource: intake.sfxSource,
+                  targetScriptLanguage: resolvedIntakeLang,
+                  targetIncludeProductDemo: intake.includeProductDemo,
+                  targetOwnerContext: intake.ownerContext,
+                });
+              }
             }
           }
         }
@@ -1495,6 +1509,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     targetGoal?: string;
     targetAudience?: string;
     targetOwnerContext?: string;
+    targetAuthSessionId?: string | null;
   }) {
     const cleanUrl = opts.targetUrl.trim();
     if (!cleanUrl) return;
@@ -1610,42 +1625,44 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       let captured: Json[] = [];
 
       // Luôn kiểm tra trên DB/Supabase để tái sử dụng kết quả crawl + PKB + ảnh/clip đã có của cùng sản phẩm
-      // (kể cả khi bấm "Tạo dự án mới" rồi dán lại cùng link hoặc đổi máy/trình duyệt).
-      try {
-        const hist = await api<Json>(`products/${productId}/history`);
-        const histJobs = list(hist.jobs);
-        const histPkbs = list(hist.pkb_versions);
-        const completedCrawl = histJobs.find(
-          j => text(j.job_type) === "crawl" && text(j.status) === "completed" && list(record(j.result_manifest).assets).length > 0,
-        );
-        const bestPkb = histPkbs.find(p => text(p.status) === "approved") ?? histPkbs[0];
-        const existingVersion = Number(completedCrawl?.pkb_version || bestPkb?.version || 0);
-        if (completedCrawl && Number.isInteger(existingVersion) && existingVersion >= 1) {
-          crawlJobId = text(completedCrawl.id);
-          version = existingVersion;
-          captured = list(record(completedCrawl.result_manifest).assets);
-          setCrawlJob(completedCrawl);
+      // (trừ khi vừa đăng nhập phiên mới qua targetAuthSessionId thì bắt buộc cào mới với phiên đã đăng nhập).
+      if (!opts.targetAuthSessionId) {
+        try {
+          const hist = await api<Json>(`products/${productId}/history`);
+          const histJobs = list(hist.jobs);
+          const histPkbs = list(hist.pkb_versions);
+          const completedCrawl = histJobs.find(
+            j => text(j.job_type) === "crawl" && text(j.status) === "completed" && list(record(j.result_manifest).assets).length > 0,
+          );
+          const bestPkb = histPkbs.find(p => text(p.status) === "approved") ?? histPkbs[0];
+          const existingVersion = Number(completedCrawl?.pkb_version || bestPkb?.version || 0);
+          if (completedCrawl && Number.isInteger(existingVersion) && existingVersion >= 1) {
+            crawlJobId = text(completedCrawl.id);
+            version = existingVersion;
+            captured = list(record(completedCrawl.result_manifest).assets);
+            setCrawlJob(completedCrawl);
+          }
+          const existingVideos = histJobs
+            .filter(j => text(j.job_type) === "video" && text(j.status) === "completed" && Boolean(record(record(j.result_manifest).qa).passed))
+            .reverse()
+            .map(j => {
+              const m = record(j.result_manifest);
+              const tplId = text(m.template, text(j.render_profile, "offset-shadow"));
+              return {
+                jobId: text(j.id),
+                templateName: TEMPLATE_CATALOG.find(item => item.id === tplId)?.name ?? tplId,
+                ratio: text(m.aspect_ratio, text(m.ratio, "16:9")),
+                resolution: text(m.resolution, "1080p"),
+                duration: String(m.duration_s ?? "—"),
+              };
+            })
+            .filter(item => Boolean(item.jobId));
+          if (existingVideos.length) {
+            setAutoCompletedVideos(existingVideos);
+          }
+        } catch {
+          // Chưa có lịch sử trên server thì chạy crawl mới bên dưới
         }
-        const existingVideos = histJobs
-          .filter(j => text(j.job_type) === "video" && text(j.status) === "completed" && Boolean(record(record(j.result_manifest).qa).passed))
-          .reverse()
-          .map(j => {
-            const m = record(j.result_manifest);
-            const tplId = text(m.template, text(j.render_profile, "offset-shadow"));
-            return {
-              jobId: text(j.id),
-              templateName: TEMPLATE_CATALOG.find(item => item.id === tplId)?.name ?? tplId,
-              ratio: text(m.aspect_ratio, text(m.ratio, "16:9")),
-              resolution: text(m.resolution, "1080p"),
-              duration: String(m.duration_s ?? "—"),
-            };
-          })
-          .filter(item => Boolean(item.jobId));
-        if (existingVideos.length) {
-          setAutoCompletedVideos(existingVideos);
-        }
-      } catch {
-        // Chưa có lịch sử trên server thì chạy crawl mới bên dưới
       }
 
       if (viewEpochRef.current !== runEpoch) return;
@@ -1656,8 +1673,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           ownerContext: ownerNote,
           audience: aud,
           videoGoal: goal,
-          manualLogin: false,
-          discoveryMode: "public",
+          manualLogin: Boolean(opts.targetAuthSessionId),
+          discoveryMode: opts.targetAuthSessionId ? "authenticated" : "public",
+          authSessionId: opts.targetAuthSessionId ?? undefined,
+          autoContinueAfterLogin: false,
           crawlJobId: undefined,
           pkbVersion: undefined,
           scriptRevision: undefined,
@@ -1667,7 +1686,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         }, runEpoch);
 
         // Automation luôn cào trực tiếp (Crawl4AI + tự động fallback Firecrawl nếu bị chặn/trắng),
-        // KHÔNG tự ý nhảy sang màn hình đăng nhập thủ công.
+        // hoặc dùng auth_session_id vừa đăng nhập nếu người dùng chọn "Cần đăng nhập".
         // 2. Crawl & thu tư liệu thật (M1 — hỗ trợ cào 2 lần: trực tiếp từ máy + AI Research)
         setAutoPhase("crawl");
         setStatus(
@@ -1682,7 +1701,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             ownerNote,
           ].filter(Boolean).join("\n") || null,
           creative_preferences: `Mục tiêu video: ${goal}`,
-          auth_session_id: null,
+          auth_session_id: opts.targetAuthSessionId ?? null,
           enable_research: enableResearch,
           research_focus: researchFocus.trim() || null,
           research_urls: parseResearchUrls(researchUrlsText),
@@ -2780,6 +2799,54 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     finally { setBusy(false); }
   }
 
+  async function startAuthenticatedAutomation(targetUrl: string, note: string) {
+    const cleanUrl = targetUrl.trim();
+    if (!cleanUrl) return;
+    clearError();
+    setBusy(true);
+    setStage("crawl");
+    setDiscoveryMode("authenticated");
+    setManualLogin(true);
+    setUrl(cleanUrl);
+    if (note) setOwnerContext(note);
+    try {
+      setStatus("Đang khởi tạo dự án cho website cần đăng nhập…");
+      await ensureMerchant(account?.name || "Creator").catch(() => undefined);
+      let product: Json;
+      try {
+        product = await post<Json>("products", { website_url: cleanUrl });
+      } catch (cause) {
+        if (!message(cause).includes("website_url đã tồn tại")) throw cause;
+        product = await api<Json>(`products/by-url?website_url=${encodeURIComponent(cleanUrl)}`);
+      }
+      const productId = text(product.id);
+      save({
+        productId,
+        url: cleanUrl,
+        ownerContext: note || ownerContext,
+        preferences,
+        audience,
+        videoGoal,
+        manualLogin: true,
+        discoveryMode: "authenticated",
+        enableResearch,
+        researchFocus,
+        researchUrlsText,
+        crawlJobId: undefined,
+        loginRequired: true,
+        loginUrl: cleanUrl,
+        loginReason: "owner_requested",
+        autoContinueAfterLogin: true,
+      });
+      setStatus("Website cần đăng nhập. Hãy đăng nhập trên Chrome rồi xác nhận để Automation tự chạy tiếp.");
+    } catch (cause) {
+      setStage("intake");
+      setError(message(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function finishLogin() {
     if (!session.productId) return;
     clearError(); setBusy(true);
@@ -2788,7 +2855,29 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       if (!result.authenticated) throw new Error("Trang vẫn đang ở màn hình đăng nhập. Hãy đăng nhập xong rồi xác nhận lại.");
       const authSessionId = text(result.auth_session_id);
       resetChromeSessionState();
-      save({ authSessionId, loginRequired: false });
+      const shouldAutoContinue = workflowMode === "automation" || Boolean(session.autoContinueAfterLogin);
+      save({ authSessionId, loginRequired: false, autoContinueAfterLogin: false });
+      if (shouldAutoContinue) {
+        const cap = templateCapability(template);
+        setBusy(false);
+        await runAutomationPipeline({
+          targetUrl: session.url || url,
+          targetTemplate: template,
+          targetRatio: cap.lockedRatio ?? ratio,
+          targetResolution: resolution,
+          targetDuration: resolveTemplateDuration(template, requestedDuration),
+          targetCount: autoVideoCount,
+          targetVoice: voice,
+          targetAudioMode: cap.audioModeToggle ? kineticAudioMode : undefined,
+          targetSfxSource: (!cap.usesTtsVoice || (cap.audioModeToggle && kineticAudioMode === "music-sfx")) ? sfxSource : undefined,
+          targetScriptLanguage: effectiveScriptLanguage,
+          targetGoal: videoGoal,
+          targetAudience: audience,
+          targetOwnerContext: session.ownerContext ?? ownerContext,
+          targetAuthSessionId: authSessionId,
+        });
+        return;
+      }
       await runCrawl(session.productId, authSessionId);
     } catch (cause) { setError(message(cause)); }
     finally { setBusy(false); }
@@ -4112,6 +4201,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       setUpgradeGate({ requiredPlan: autoEnt.requiredPlan, violations: autoEnt.violations });
       return;
     }
+    if (discoveryMode === "authenticated" || manualLogin) {
+      void startAuthenticatedAutomation(normalized, ownerContext);
+      return;
+    }
     void runAutomationPipeline({
       targetUrl: normalized,
       targetTemplate: template,
@@ -4491,18 +4584,21 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               </span>
             </div>
 
+            <div className="composer-dock-card">
             <div className="composer-input-surface">
               <div className="chat-input-area">
-                <label className="sr-only" htmlFor="auto-source-url">{t("Link sản phẩm", "Paste a product link · required")}</label>
-                <input
-                  id="auto-source-url"
-                  type="text"
-                  inputMode="url"
-                  value={url}
-                  onChange={event => setUrl(event.target.value)}
-                  placeholder={t("Dán link sản phẩm để AI tự động tạo video…", "Paste a product link for AI auto video…")}
-                  required
-                />
+                <div className="composer-url-row">
+                  <label className="sr-only" htmlFor="auto-source-url">{t("Link sản phẩm", "Paste a product link · required")}</label>
+                  <input
+                    id="auto-source-url"
+                    type="text"
+                    inputMode="url"
+                    value={url}
+                    onChange={event => setUrl(event.target.value)}
+                    placeholder={t("Dán link sản phẩm để AI tự động tạo video…", "Paste a product link for AI auto video…")}
+                    required
+                  />
+                </div>
                 <label className="sr-only" htmlFor="auto-note">{t("Ghi chú thêm cho AI", "Optional note for AI: highlights, style, audience…")}</label>
                 <input
                   id="auto-note"
@@ -4586,6 +4682,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                   <option value="720p">720p</option>
                 </select>
               </label>
+            </div>
             </div>
           </fieldset>
         </form>

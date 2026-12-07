@@ -19,6 +19,7 @@ export type P1Session = {
   revisionFeedback?: string;
   manualLogin?: boolean;
   discoveryMode?: "public" | "authenticated";
+  autoContinueAfterLogin?: boolean;
   enableResearch?: boolean;
   researchFocus?: string;
   researchUrlsText?: string;
