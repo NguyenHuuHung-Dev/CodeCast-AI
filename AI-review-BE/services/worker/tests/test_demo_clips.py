@@ -500,3 +500,110 @@ def test_template_library_5_presets_demo_vs_pure_ad(tmp_path: Path) -> None:
             settings,
         )
         assert all(s.clip is None for s in specs_ad)
+
+
+def test_demo_showcase_3_templates_clip_planning(tmp_path: Path) -> None:
+    from worker.render.explainer_host import _plan_explainer_demo_clips
+    from worker.render.kinetic_promo import _plan_kinetic_demo_clips
+    from worker.render.modular_saas import _plan_modular_demo_clips
+
+    clips = [
+        DemoClip("clip-01", tmp_path / "clip-01-overview.mp4", "Toàn cảnh trình duyệt", "overview"),
+        DemoClip(
+            "clip-02", tmp_path / "clip-02-model-selector.mp4", "Chọn mô hình Gemini", "feature"
+        ),
+        DemoClip("clip-03", tmp_path / "clip-03-tools-toggle.mp4", "Bật công cụ Search", "feature"),
+        DemoClip(
+            "clip-04", tmp_path / "clip-04-chat-prompt.mp4", "Nhập prompt khung chat", "interaction"
+        ),
+    ]
+
+    # 1. explainer-host: khớp đúng từng micro-scene media & bỏ qua cảnh chữ/CTA
+    exp_timeline = [
+        {"scene_id": "e01", "scene_type": "comment_pills", "headline": "Mở đầu"},
+        {
+            "scene_id": "e02",
+            "scene_type": "checklist_preview",
+            "headline": "Chọn phiên bản mô hình Gemini",
+            "data": {"items": ["Flash", "Pro"]},
+        },
+        {
+            "scene_id": "e03",
+            "scene_type": "fan_deck",
+            "headline": "Tính năng chính",
+            "data": {
+                "cards": [
+                    {"title": "Toàn cảnh giao diện", "subtitle": "Trình duyệt"},
+                    {"title": "Bật công cụ Search", "subtitle": "1 chạm"},
+                    {"title": "Nhập prompt chat", "subtitle": "Chạy ngay"},
+                ]
+            },
+        },
+        {
+            "scene_id": "e04",
+            "scene_type": "chat_demo",
+            "headline": "Nhập prompt khung chat",
+            "data": {"user_msg": "Chạy prompt", "reply_msg": "Phản hồi ngay"},
+        },
+        {"scene_id": "e05", "scene_type": "cta_outro", "headline": "Thử ngay"},
+    ]
+    exp_map, fan_map = _plan_explainer_demo_clips(exp_timeline, clips)
+    assert 0 not in exp_map and 4 not in exp_map
+    assert exp_map[1].asset_id == "clip-02"
+    assert exp_map[3].asset_id == "clip-04"
+    assert len(fan_map[2]) == 3
+    assert [c.asset_id for c in fan_map[2]] == ["clip-01", "clip-03", "clip-04"]
+    assert _plan_explainer_demo_clips(exp_timeline, []) == ({}, {})
+
+    # 2. modular-saas: chỉ gắn vào 3 cảnh media (hero_modal, bento_showcase, ai_tree_builder)
+    mod_scenes = [
+        {"id": "m01", "type": "minimal_story", "data": {}},
+        {"id": "m03", "type": "hero_modal", "data": {"title": "Toàn cảnh trên trình duyệt"}},
+        {
+            "id": "m04",
+            "type": "bento_showcase",
+            "data": {"top_left": "Chọn mô hình Gemini", "center": "Nhanh gọn"},
+        },
+        {"id": "m05", "type": "ai_prompt_modal", "data": {"label": "Prompt"}},
+        {
+            "id": "m07",
+            "type": "ai_tree_builder",
+            "data": {"header": "Bật công cụ Google Search", "prompt": "Code execution"},
+        },
+        {"id": "m11", "type": "skyline_outro", "data": {}},
+    ]
+    mod_map = _plan_modular_demo_clips(mod_scenes, clips)
+    assert set(mod_map.keys()) == {1, 2, 4}
+    assert mod_map[1].asset_id == "clip-01"
+    assert mod_map[2].asset_id == "clip-02"
+    assert mod_map[4].asset_id == "clip-03"
+    assert _plan_modular_demo_clips(mod_scenes, []) == {}
+
+    # 3. kinetic-promo (opt-in): nâng cấp tối đa 2 portfolio_flash với clip khác nhau, giữ hook/CTA
+    kin_scenes = [
+        {"id": "k01", "type": "cursor_pill_headline", "narration": "Google AI Studio"},
+        {
+            "id": "k02",
+            "type": "portfolio_flash",
+            "narration": "Chọn phiên bản mô hình Gemini",
+            "data": {"slides": []},
+        },
+        {"id": "k03", "type": "eye_pillars", "narration": "Bật công cụ Search và Code", "data": {}},
+        {
+            "id": "k04",
+            "type": "logo_grid_worldwide",
+            "narration": "Nhập yêu cầu khung chat rồi chạy",
+            "data": {},
+        },
+        {"id": "k05", "type": "cta_move", "narration": "Truy cập ngay"},
+    ]
+    kin_map = _plan_kinetic_demo_clips(kin_scenes, clips)
+    assert len(kin_map) == 2
+    assert kin_scenes[0]["type"] == "cursor_pill_headline"
+    assert kin_scenes[4]["type"] == "cta_move"
+    assert kin_scenes[3]["type"] == "portfolio_flash"
+    all_kin_ids = [c.asset_id for grp in kin_map.values() for c in grp]
+    assert len(all_kin_ids) == 4 and len(set(all_kin_ids)) == 4
+    assert kin_map[1][0].asset_id == "clip-02"
+    assert kin_map[3][0].asset_id == "clip-04"
+    assert _plan_kinetic_demo_clips(kin_scenes, []) == {}

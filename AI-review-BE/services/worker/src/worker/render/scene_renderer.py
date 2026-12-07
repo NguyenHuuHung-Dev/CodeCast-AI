@@ -169,7 +169,7 @@ def compute_scene_cache_key(job: SceneJob, start_frame: int, end_frame: int) -> 
         _file_sha256(p) for p in job.extra_asset_paths if isinstance(p, Path) and p.is_file()
     ]
     material = {
-        "v": 1,
+        "v": 2,
         "ns": job.cache_namespace,
         "html": _file_sha256(job.stage_html),
         "utils": _file_sha256(STAGE_UTILS_PATH) if STAGE_UTILS_PATH.is_file() else "none",
@@ -490,9 +490,38 @@ def _render_scene_on_context(
         init_payload = {**job.payload, "transparent_bg": use_alpha}
         page.evaluate("(payload) => window.initScript(payload)", init_payload)
 
+        set_time_and_decode_js = """async (t) => {
+          await window.setTime(t);
+          const imgs = document.querySelectorAll('img');
+          if (!imgs.length) return;
+          await Promise.all(
+            Array.from(imgs).map((img) => {
+              const src = img.getAttribute('src');
+              if (!src) return Promise.resolve();
+              if (img.complete && img.naturalWidth > 0) {
+                return typeof img.decode === 'function'
+                  ? img.decode().catch(() => {})
+                  : Promise.resolve();
+              }
+              return new Promise((res) => {
+                const done = () => {
+                  if (typeof img.decode === 'function') {
+                    img.decode().catch(() => {}).finally(res);
+                  } else {
+                    res();
+                  }
+                };
+                img.addEventListener('load', done, { once: true });
+                img.addEventListener('error', res, { once: true });
+                setTimeout(res, 1500);
+              });
+            })
+          );
+        }"""
+
         for f_idx in range(start_frame, end_frame):
             t_sec = f_idx / job.fps
-            page.evaluate("(t) => window.setTime(t)", t_sec)
+            page.evaluate(set_time_and_decode_js, t_sec)
             if use_alpha:
                 frame_bytes = page.screenshot(type="png", omit_background=True)
             else:

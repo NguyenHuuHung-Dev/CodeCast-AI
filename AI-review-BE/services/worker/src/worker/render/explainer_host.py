@@ -24,6 +24,13 @@ from typing import Any
 from urllib.parse import urlparse
 
 from worker.render.asset_paths import resolve_page_asset_path
+from worker.render.demo_clips import (
+    DemoClip,
+    collect_product_demo_clips,
+    extract_clip_frames_cached,
+    match_demo_clips_semantic,
+    resolve_include_product_demo,
+)
 from worker.render.design import extract_brand_colors, normalize_hex
 from worker.render.explainer_script_gen import (
     DEFAULT_DURATION_BY_SCENE,
@@ -59,6 +66,94 @@ log = logging.getLogger("worker.render.explainer_host")
 
 EXPLAINER_STAGE_HTML = Path(__file__).resolve().parent / "assets" / "explainer_host_stage.html"
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+_EXPLAINER_MEDIA_SCENE_TYPES = frozenset(
+    {"checklist_preview", "fan_deck", "chat_demo", "platform_checks"}
+)
+
+
+def _explainer_scene_text(sc: dict[str, Any]) -> str:
+    parts: list[str] = [
+        str(sc.get("headline") or "").strip(),
+        str(sc.get("narration") or "").strip(),
+    ]
+    data = sc.get("data")
+    if isinstance(data, dict):
+        for key in ("preview_label", "user_msg", "reply_msg", "card_title", "card_sub"):
+            val = str(data.get(key) or "").strip()
+            if val:
+                parts.append(val)
+        items = data.get("items")
+        if isinstance(items, list):
+            parts.extend(str(it).strip() for it in items if str(it).strip())
+        cards = data.get("cards")
+        if isinstance(cards, list):
+            for c in cards:
+                if isinstance(c, dict):
+                    parts.append(str(c.get("title") or "").strip())
+                    parts.append(str(c.get("subtitle") or "").strip())
+    return " ".join(p for p in parts if p)
+
+
+def _plan_explainer_demo_clips(
+    timeline: list[dict[str, Any]],
+    demo_clips: list[DemoClip],
+) -> tuple[dict[int, DemoClip], dict[int, list[DemoClip]]]:
+    """Khớp ngữ nghĩa danh sách clip thao tác vào các micro-scene có khung sản phẩm."""
+    if not timeline or not demo_clips:
+        return {}, {}
+
+    slots: list[dict[str, Any]] = []
+    for sc in timeline:
+        st = str(sc.get("scene_type") or "").strip()
+        if st not in _EXPLAINER_MEDIA_SCENE_TYPES:
+            slots.append({"role": "skip", "allow_video": False})
+            continue
+        role = "demo" if st in {"checklist_preview", "chat_demo"} else "feature"
+        slots.append(
+            {
+                "role": role,
+                "text": _explainer_scene_text(sc),
+                "parent_id": str(sc.get("scene_id") or ""),
+                "allow_video": True,
+            }
+        )
+
+    matched = match_demo_clips_semantic(slots, demo_clips)
+    scene_clips: dict[int, DemoClip] = {}
+    fan_card_clips: dict[int, list[DemoClip]] = {}
+    for idx, clip in enumerate(matched):
+        if clip is not None:
+            scene_clips[idx] = clip
+
+    # Riêng fan_deck có 3-5 thẻ xòe quạt: ghép clip riêng cho từng thẻ để toàn bộ quạt sống động
+    for idx, sc in enumerate(timeline):
+        if str(sc.get("scene_type") or "") != "fan_deck":
+            continue
+        data = sc.get("data") if isinstance(sc.get("data"), dict) else {}
+        raw_cards = data.get("cards") if isinstance(data, dict) else None
+        cards = (
+            [c for c in raw_cards if isinstance(c, dict)][:5] if isinstance(raw_cards, list) else []
+        )
+        if not cards:
+            continue
+        card_slots = [
+            {
+                "role": "feature",
+                "text": f"{c.get('title') or ''} {c.get('subtitle') or ''}".strip(),
+                "parent_id": f"{sc.get('scene_id') or 'fan'}_{ci}",
+                "allow_video": True,
+            }
+            for ci, c in enumerate(cards)
+        ]
+        card_matches = match_demo_clips_semantic(card_slots, demo_clips)
+        resolved_cards: list[DemoClip] = []
+        for ci, c_clip in enumerate(card_matches):
+            resolved_cards.append(c_clip or demo_clips[ci % len(demo_clips)])
+        fan_card_clips[idx] = resolved_cards
+        if idx not in scene_clips and resolved_cards:
+            scene_clips[idx] = resolved_cards[0]
+
+    return scene_clips, fan_card_clips
 
 
 def _probe_video(settings: Settings, video: Path) -> dict[str, Any]:
@@ -701,9 +796,67 @@ def render_explainer_host(
     image_uris = [p.resolve().as_uri() for p in image_assets[:6]]
     extra_assets = tuple(image_assets[:6])
 
+    include_demo = resolve_include_product_demo(options, "explainer-host")
+    demo_clips = collect_product_demo_clips(options, settings, max_clips=6) if include_demo else []
+    scene_clip_map, fan_clip_map = _plan_explainer_demo_clips(timeline, demo_clips)
+    frames_root = output_dir / "_clip_frames"
+    used_clip_ids: list[str] = []
+    clip_frames_by_idx: dict[int, dict[str, Any]] = {}
+    fan_frames_by_idx: dict[int, list[dict[str, Any]]] = {}
+
+    if demo_clips:
+        for idx, sc in enumerate(timeline):
+            st = str(sc.get("scene_type") or "")
+            dur = max(1.0, float(sc.get("duration_s") or 3.6))
+            if st == "fan_deck" and idx in fan_clip_map:
+                packs: list[dict[str, Any]] = []
+                for f_clip in fan_clip_map[idx]:
+                    try:
+                        pack = extract_clip_frames_cached(
+                            settings,
+                            f_clip.path,
+                            duration_s=dur,
+                            out_root=frames_root,
+                            start_s=f_clip.start_s,
+                            clip_duration_s=f_clip.duration_s,
+                            fps=fps,
+                            max_width=640,
+                        )
+                        packs.append(pack)
+                        if f_clip.asset_id not in used_clip_ids:
+                            used_clip_ids.append(f_clip.asset_id)
+                    except Exception as exc:  # noqa: BLE001
+                        log.warning("explainer-host tách frame fan_deck lỗi: %s", exc)
+                        packs.append({})
+                if any(p.get("count") for p in packs):
+                    fan_frames_by_idx[idx] = packs
+            if idx in scene_clip_map and st != "fan_deck":
+                s_clip = scene_clip_map[idx]
+                max_w = 480 if st == "platform_checks" else 1080
+                try:
+                    info = extract_clip_frames_cached(
+                        settings,
+                        s_clip.path,
+                        duration_s=dur,
+                        out_root=frames_root,
+                        start_s=s_clip.start_s,
+                        clip_duration_s=s_clip.duration_s,
+                        fps=fps,
+                        max_width=max_w,
+                    )
+                    clip_frames_by_idx[idx] = info
+                    if s_clip.asset_id not in used_clip_ids:
+                        used_clip_ids.append(s_clip.asset_id)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning(
+                        "explainer-host tách frame cảnh %s lỗi: %s", sc.get("scene_id"), exc
+                    )
+
     scene_jobs: list[SceneJob] = []
     for idx, sc in enumerate(timeline):
         sid = str(sc["scene_id"])
+        scene_clip = scene_clip_map.get(idx)
+        sc["demo_clip_id"] = scene_clip.asset_id if scene_clip is not None else None
         payload = {
             "product_name": product_name,
             "domain": domain,
@@ -713,6 +866,8 @@ def render_explainer_host(
             "fps": fps,
             "character": character,
             "images": image_uris,
+            "clip_frames": clip_frames_by_idx.get(idx),
+            "fan_clip_frames": fan_frames_by_idx.get(idx),
             "scene": sc,
             "scene_start_s": float(sc["start"]),
             "scene_duration_s": float(sc["duration_s"]),
@@ -792,6 +947,9 @@ def render_explainer_host(
         },
         "character": character,
         "character_label": describe_character_vi(character),
+        "include_product_demo": include_demo,
+        "product_demo_clips_used": len(used_clip_ids),
+        "product_demo_clip_ids": used_clip_ids,
         "scene_count": len(timeline),
         "scenes": [
             {
@@ -801,7 +959,10 @@ def render_explainer_host(
                 "pose": sc["pose"],
                 "start": sc["start"],
                 "end": sc["end"],
+                "start_s": sc["start"],
+                "end_s": sc["end"],
                 "duration_s": sc["duration_s"],
+                "demo_clip_id": sc.get("demo_clip_id"),
             }
             for sc in timeline
         ],
@@ -810,7 +971,7 @@ def render_explainer_host(
         "cache_hits": render_stats.cache_hits,
         "qa": {
             "technical_passed": technical,
-            "product_media_present": bool(image_assets),
+            "product_media_present": bool(image_assets or used_clip_ids),
             "passed": technical,
             "warnings": [],
         },

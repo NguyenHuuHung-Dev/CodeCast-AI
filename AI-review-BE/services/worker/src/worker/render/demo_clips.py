@@ -718,23 +718,32 @@ def extract_clip_frames_cached(
     duration_s: float,
     out_root: Path,
     start_s: float = 0.0,
+    clip_duration_s: float | None = None,
     fps: int = 24,
-    max_width: int = 960,
+    max_width: int = 1280,
     min_speed: float = 0.65,
     max_speed: float = 2.0,
 ) -> dict[str, Any]:
     """Tách đoạn clip thành chuỗi ảnh JPEG `NNNN.jpg` (có cache) cho các cảnh biến dạng CSS/3D."""
     w, h, raw_dur = _probe_video_meta(settings, clip)
     st = clip.resolve().stat()
-    avail_dur = max(0.5, raw_dur - max(0.0, start_s)) if raw_dur > 0 else duration_s
-    speed = (
-        1.0 if avail_dur <= 0 else min(max_speed, max(min_speed, avail_dur / max(0.4, duration_s)))
+    raw_avail = max(0.5, raw_dur - max(0.0, start_s)) if raw_dur > 0 else duration_s
+    if clip_duration_s is not None and clip_duration_s > 0:
+        avail_dur = min(raw_avail, float(clip_duration_s))
+    else:
+        avail_dur = raw_avail
+    speed = compute_clip_playback_speed(
+        avail_dur,
+        max(0.4, duration_s),
+        min_speed=min_speed,
+        max_speed=max_speed,
     )
     scale_w = min(max_width, max(64, w)) // 2 * 2
 
     sig_payload = (
-        f"{clip.resolve()}:{st.st_size}:{st.st_mtime_ns}:"
-        f"{round(start_s, 3)}:{round(duration_s, 3)}:{fps}:{scale_w}:{round(speed, 3)}"
+        f"v2:{clip.resolve()}:{st.st_size}:{st.st_mtime_ns}:"
+        f"{round(start_s, 3)}:{round(avail_dur, 3)}:{round(duration_s, 3)}:"
+        f"{fps}:{scale_w}:{round(speed, 3)}"
     )
     key = hashlib.sha256(sig_payload.encode("utf-8")).hexdigest()[:16]
     out_dir = out_root / f"frames_{key}"
@@ -752,6 +761,7 @@ def extract_clip_frames_cached(
         old.unlink(missing_ok=True)
 
     seek_args = ["-ss", f"{start_s:.3f}"] if start_s > 0.01 else []
+    read_dur = min(avail_dur, max(0.4, duration_s) * speed)
     done = subprocess.run(
         [
             settings.ffmpeg_bin,
@@ -762,11 +772,11 @@ def extract_clip_frames_cached(
             "-i",
             str(clip),
             "-t",
-            f"{max(0.4, duration_s) * speed:.3f}",
+            f"{read_dur:.3f}",
             "-vf",
-            f"setpts=(PTS-STARTPTS)/{speed:.4f},fps={fps},scale={scale_w}:-2:flags=bicubic",
+            f"setpts=(PTS-STARTPTS)/{speed:.4f},fps={fps},scale={scale_w}:-2:flags=lanczos",
             "-q:v",
-            "4",
+            "3",
             str(out_dir / "%04d.jpg"),
         ],
         capture_output=True,

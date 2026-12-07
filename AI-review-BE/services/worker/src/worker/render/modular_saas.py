@@ -18,6 +18,13 @@ from typing import Any
 from urllib.parse import urlparse
 
 from worker.render.asset_paths import resolve_page_asset_path
+from worker.render.demo_clips import (
+    DemoClip,
+    collect_product_demo_clips,
+    extract_clip_frames_cached,
+    match_demo_clips_semantic,
+    resolve_include_product_demo,
+)
 from worker.render.design import extract_brand_colors
 from worker.render.elevenlabs_audio import (
     DEFAULT_MUSIC_PROMPT,
@@ -417,6 +424,66 @@ def _collect_image_assets(options: dict[str, Any], settings: Settings) -> list[P
             seen.add(str(path))
             found.append(path)
     return found
+
+
+_MODULAR_MEDIA_SCENE_TYPES = frozenset({"hero_modal", "bento_showcase", "ai_tree_builder"})
+
+
+def _modular_scene_text(sc: dict[str, Any]) -> str:
+    data = sc.get("data") if isinstance(sc.get("data"), dict) else {}
+    parts: list[str] = []
+    if isinstance(data, dict):
+        for key in (
+            "title",
+            "top_left",
+            "center",
+            "bottom_right",
+            "header",
+            "prompt",
+            "tag1",
+            "tag2",
+        ):
+            val = str(data.get(key) or "").strip()
+            if val:
+                parts.append(val)
+        nodes = data.get("nodes")
+        if isinstance(nodes, list):
+            for nd in nodes:
+                if isinstance(nd, dict):
+                    t = str(nd.get("title") or "").strip()
+                    if t:
+                        parts.append(t)
+    return " ".join(parts)
+
+
+def _plan_modular_demo_clips(
+    scenes: list[dict[str, Any]],
+    demo_clips: list[DemoClip],
+) -> dict[int, DemoClip]:
+    """Khớp ngữ nghĩa clip thao tác cho các cảnh hỗ trợ media của modular-saas."""
+    if not scenes or not demo_clips:
+        return {}
+    slots: list[dict[str, Any]] = []
+    for sc in scenes:
+        stype = str(sc.get("type") or "").strip()
+        if stype not in _MODULAR_MEDIA_SCENE_TYPES:
+            slots.append({"role": "skip", "allow_video": False})
+            continue
+        role = (
+            "hook"
+            if stype == "hero_modal"
+            else ("demo" if stype == "bento_showcase" else "feature")
+        )
+        slots.append(
+            {
+                "role": role,
+                "text": _modular_scene_text(sc),
+                "parent_id": str(sc.get("id") or ""),
+                "allow_video": True,
+            }
+        )
+    matched = match_demo_clips_semantic(slots, demo_clips)
+    return {idx: clip for idx, clip in enumerate(matched) if clip is not None}
 
 
 def _apply_media_slots(scenes: list[dict[str, Any]], image_assets: list[Path]) -> None:
@@ -1300,25 +1367,54 @@ def render_modular_saas(
     if not scenes:
         raise ValueError("script không có cảnh hợp lệ cho modular-saas")
 
+    include_demo = resolve_include_product_demo(options, "modular-saas")
+    demo_clips = collect_product_demo_clips(options, settings, max_clips=6) if include_demo else []
+    planned_clips = _plan_modular_demo_clips(scenes, demo_clips)
+    used_clip_ids: list[str] = []
+
     timeline: list[dict[str, Any]] = []
     cursor = 0.0
-    for sc in scenes:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    frames_root = output_dir / "_clip_frames"
+    for idx, sc in enumerate(scenes):
         base_dur = float(sc.get("duration_s") or 4.0)
         dur = max(1.5, round(base_dur * tempo_scale, 3))
+        data = dict(sc.get("data") or {})
+        clip = planned_clips.get(idx)
+        demo_clip_id: str | None = None
+        if clip is not None:
+            max_w = 1280 if str(sc.get("type") or "") == "hero_modal" else 960
+            try:
+                info = extract_clip_frames_cached(
+                    settings,
+                    clip.path,
+                    duration_s=dur,
+                    out_root=frames_root,
+                    start_s=clip.start_s,
+                    clip_duration_s=clip.duration_s,
+                    fps=fps,
+                    max_width=max_w,
+                )
+                data["clip_frames"] = info
+                demo_clip_id = clip.asset_id
+                if clip.asset_id not in used_clip_ids:
+                    used_clip_ids.append(clip.asset_id)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("modular-saas tách frame cảnh %s lỗi: %s", sc.get("id"), exc)
         timeline.append(
             {
                 "id": str(sc["id"]),
                 "type": str(sc["type"]),
                 "start": round(cursor, 4),
                 "end": round(cursor + dur, 4),
-                "data": sc.get("data") or {},
+                "data": data,
+                "demo_clip_id": demo_clip_id,
             }
         )
         cursor += dur
 
     total_s = cursor
     total_frames = max(1, int(math.ceil(total_s * fps)))
-    output_dir.mkdir(parents=True, exist_ok=True)
 
     master_wav, audio_source = _assemble_music_and_sfx(
         timeline,
@@ -1472,6 +1568,9 @@ def render_modular_saas(
         "bgm_preset": bgm_preset,
         "template_effects": True,
         "custom_modular_script": custom is not None,
+        "include_product_demo": include_demo,
+        "product_demo_clips_used": len(used_clip_ids),
+        "product_demo_clip_ids": used_clip_ids,
         "render_seconds": round(time.monotonic() - started, 3),
         "scene_render_stats": {
             "total_scenes": render_stats.total_scenes,
@@ -1486,7 +1585,8 @@ def render_modular_saas(
                 "start_s": item["start"],
                 "end_s": item["end"],
                 "layout": item["type"],
-                "has_product_media": bool(image_assets),
+                "demo_clip_id": item.get("demo_clip_id"),
+                "has_product_media": bool(image_assets or item.get("demo_clip_id")),
             }
             for item in timeline
         ],
