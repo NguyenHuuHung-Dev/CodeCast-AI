@@ -115,7 +115,7 @@ export function LandingAccountMenu({ summary }: { summary: PublicAccountSummary 
       <Link
         className="public-plan-badge"
         href="/price"
-        aria-label={t(`Gói hiện tại: ${summary.planName}`, `Current plan: ${summary.planName}`)}
+        aria-label={`${t("Gói hiện tại", "Current plan")}: ${summary.planName}`}
       >
         {summary.role === "admin" ? summary.planName : `${t("Gói", "Plan")} ${summary.planName}`}
       </Link>
@@ -123,7 +123,7 @@ export function LandingAccountMenu({ summary }: { summary: PublicAccountSummary 
       <Menu.Root modal={false}>
         <Menu.Trigger
           className="public-user-trigger"
-          aria-label={t(`Tài khoản ${summary.displayName}`, `Account ${summary.displayName}`)}
+          aria-label={`${t("Tài khoản", "Account")} ${summary.displayName}`}
         >
           <span className="public-user-avatar" aria-hidden="true">{summary.initials}</span>
           <span className="public-user-name">{summary.displayName}</span>
@@ -136,7 +136,7 @@ export function LandingAccountMenu({ summary }: { summary: PublicAccountSummary 
                 <span>{summary.email}</span>
                 <div className="public-user-summary-meta">
                   <span>{summary.role === "admin" ? "Admin" : `${t("Gói", "Plan")} ${summary.planName}`}</span>
-                  {summary.role !== "admin" && <span>{number(summary.tokens)} token</span>}
+                  {summary.role !== "admin" && <span>{number(summary.tokens)} {t("token", "tokens")}</span>}
                 </div>
               </div>
               <Menu.Separator className="public-settings-separator" />
@@ -160,7 +160,7 @@ export function LandingAccountMenu({ summary }: { summary: PublicAccountSummary 
 }
 
 export function LandingSettings() {
-  const { t, language, theme, setLanguage, setTheme, isLanding } = usePreferences();
+  const { t, language, theme, setLanguage, setTheme } = usePreferences();
   return <>
   <Menu.Root modal={false}>
     <Menu.Trigger className="public-settings-trigger public-language-trigger" aria-label={t("Chọn ngôn ngữ", "Choose language")}>
@@ -171,7 +171,7 @@ export function LandingSettings() {
         <Menu.Popup className="public-settings-menu public-language-menu studio-dialog" aria-label={t("Ngôn ngữ", "Language")}>
           <Menu.Group>
             <Menu.RadioGroup value={language} onValueChange={value => setLanguage(value)}>
-              {(isLanding ? LANDING_LANGUAGES : UI_LANGUAGES.map(option => [option.id, option.label] as const)).map(([code, label]) => (
+              {LANDING_LANGUAGES.map(([code, label]) => (
                 <Menu.RadioItem key={code} className="public-settings-item" value={code} lang={code}>
                   {label}<Menu.RadioItemIndicator><Check size={14} aria-hidden="true" /></Menu.RadioItemIndicator>
                 </Menu.RadioItem>

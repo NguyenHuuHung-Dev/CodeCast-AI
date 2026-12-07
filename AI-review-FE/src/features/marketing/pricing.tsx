@@ -63,7 +63,7 @@ export function PricePage() {
 }
 
 function PricePageContent() {
-  const { t, number } = usePreferences();
+  const { t, language, number } = usePreferences();
   const router = useRouter();
   const [tokenInput, setTokenInput] = useState<string>("2500");
   const parsedTokens = Number(tokenInput);
@@ -124,7 +124,7 @@ function PricePageContent() {
                   onChange={e => setTokenInput(e.target.value)}
                   style={{ width: 136, minHeight: 40, textAlign: "right", fontWeight: 700 }}
                 />
-                <span style={{ fontSize: 13, opacity: 0.72 }}>token</span>
+                <span style={{ fontSize: 13, opacity: 0.72 }}>{t("token", "tokens")}</span>
                 <div style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
                   {QUICK_TOKEN_PRESETS.map(val => (
                     <button
@@ -149,12 +149,14 @@ function PricePageContent() {
               <div style={{ textAlign: "right" }}>
                 {customPricing ? (
                   <>
-                    <div style={{ fontSize: 22, fontWeight: 800 }}>{number(customPricing.priceVnd)}đ</div>
+                    <div style={{ fontSize: 22, fontWeight: 800 }}>
+                      {number(customPricing.priceVnd)}{language === "vi" ? "đ" : " VND"}
+                    </div>
                     <div style={{ fontSize: 12.5, opacity: 0.72 }}>{formatUsdFromCents(customPricing.priceUsdCents)} USD</div>
                   </>
                 ) : (
                   <div style={{ fontSize: 13, opacity: 0.72 }}>
-                    {number(CUSTOM_TOKEN_MIN)}–{number(CUSTOM_TOKEN_MAX)} token
+                    {number(CUSTOM_TOKEN_MIN)}–{number(CUSTOM_TOKEN_MAX)} {t("token", "tokens")}
                   </div>
                 )}
               </div>
