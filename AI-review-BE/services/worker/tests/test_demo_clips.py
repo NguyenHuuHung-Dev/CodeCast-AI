@@ -261,7 +261,7 @@ def test_offset_shadow_demo_mode_vs_pure_ad(tmp_path: Path) -> None:
         ]
 
     # 1. Có thao tác sản phẩm (mặc định True) -> phân bổ 3 clip khác nhau, giữ CTA sạch
-    for tpl_id in ("offset-shadow", "offset-shadow-lite", "social-media"):
+    for tpl_id in ("offset-shadow", "offset-shadow-lite", "social-media", "review-pro"):
         prep_demo = _make_prepared()
         enabled = _apply_p1_demo_clips_mode(
             prep_demo,
@@ -352,6 +352,16 @@ def test_semantic_clip_matching_aligns_narration_to_action(tmp_path: Path) -> No
     assert matched[5] is not None and matched[5].asset_id == "clip-06"
     assert matched[6] is None  # Không nhét bừa clip khác vào cảnh bảng giá
     assert matched[7] is None  # CTA giữ sạch
+
+    # Trường hợp tách đôi 1 câu mà beat 2 mang từ khóa chính còn beat 1 chỉ là mệnh đề dẫn:
+    # beat 1 phải giữ tiếp nối cùng clip với beat 2, không bị gán nhầm clip-05 (sidebar trái).
+    split_slots = [
+        {"role": "demo", "parent_id": "s02", "text": "Ở thanh điều khiển bên phải, bạn dễ dàng"},
+        {"role": "demo", "parent_id": "s02", "text": "chọn phiên bản mô hình Gemini phù hợp"},
+    ]
+    split_matched = match_demo_clips_semantic(split_slots, clips)
+    assert split_matched[0] is not None and split_matched[0].asset_id == "clip-02"
+    assert split_matched[1] is not None and split_matched[1].asset_id == "clip-02"
 
 
 def test_template_library_5_presets_demo_vs_pure_ad(tmp_path: Path) -> None:

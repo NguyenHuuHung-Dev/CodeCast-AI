@@ -416,11 +416,79 @@ def score_clip_for_scene_text(
             score += 6.0 + min(3.0, scene_hits * 1.2) + min(2.0, clip_hits * 0.8)
 
     # 2. Trùng từ trực tiếp giữa nội dung cảnh và nhãn/tên file clip
+    # Loại các âm tiết tiếng Việt chung dễ trùng nhầm
+    # (vd: "điều khiển bên phải" vs "điều hướng bên trái")
     s_words = _norm_words(text_low)
     c_words = _norm_words(f"{clip.label} {clip.path.stem.replace('-', ' ')}")
-    stop = {"clip", "the", "and", "cho", "cua", "của", "các", "với", "trên", "ngay", "tại"}
+    stop = {
+        "clip",
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "cho",
+        "cua",
+        "của",
+        "các",
+        "với",
+        "trên",
+        "ngay",
+        "tại",
+        "thanh",
+        "bên",
+        "điều",
+        "hướng",
+        "khiển",
+        "xem",
+        "chọn",
+        "bật",
+        "nhập",
+        "giao",
+        "diện",
+        "công",
+        "tính",
+        "năng",
+        "làm",
+        "việc",
+        "nhanh",
+        "bạn",
+        "chỉ",
+        "cần",
+        "vào",
+        "lại",
+        "mở",
+        "từ",
+        "và",
+        "để",
+        "khi",
+        "này",
+        "một",
+        "những",
+        "được",
+        "không",
+        "view",
+        "left",
+        "right",
+    }
     overlap = (s_words & c_words) - stop
-    score += min(4.0, len(overlap) * 1.4)
+    score += min(2.4, len(overlap) * 0.8)
+
+    # Trừ điểm mạnh nếu lời thoại nói rõ 1 phía ("bên phải"/"right")
+    # nhưng clip lại là phía ngược lại ("bên trái"/"left")
+    scene_mentions_right = any(
+        k in text_low
+        for k in ("bên phải", "cột phải", "panel phải", "right panel", "right sidebar")
+    )
+    scene_mentions_left = any(
+        k in text_low for k in ("bên trái", "cột trái", "panel trái", "left panel", "left sidebar")
+    )
+    clip_is_left = any(k in clip_hay for k in ("left", "bên trái", "trái"))
+    clip_is_right = any(k in clip_hay for k in ("right", "bên phải", "phải"))
+    if (scene_mentions_right and clip_is_left and not clip_is_right) or (
+        scene_mentions_left and clip_is_right and not clip_is_left
+    ):
+        score -= 6.0
 
     # 3. Ưu tiên nhẹ nếu kịch bản đã gán sẵn đúng clip này cho cảnh gốc
     if preferred_asset_id and str(preferred_asset_id).strip() == clip.asset_id:
@@ -519,14 +587,21 @@ def match_demo_clips_semantic(
             # Không gán bừa clip khác vào cảnh bảng giá khi không có clip bảng giá thật
             continue
         parent_id = str(slots[s_idx].get("parent_id") or "")
-        if parent_id and s_idx > 0:
-            prev_parent = str(slots[s_idx - 1].get("parent_id") or "")
-            if prev_parent == parent_id and assigned[s_idx - 1] is not None:
-                # Chỉ giữ clip trước nếu không có clip chưa dùng nào khớp >= 2.0
+        if parent_id:
+            # Kiểm tra cả beat liền trước lẫn beat liền sau có cùng parent_id (cùng 1 câu tách đôi)
+            sibling_clip: DemoClip | None = None
+            for adj_idx in (s_idx - 1, s_idx + 1):
+                if 0 <= adj_idx < n_slots:
+                    adj_parent = str(slots[adj_idx].get("parent_id") or "")
+                    if adj_parent == parent_id and assigned[adj_idx] is not None:
+                        sibling_clip = assigned[adj_idx]
+                        break
+            if sibling_clip is not None:
+                # Chỉ giữ clip của beat anh em nếu không có clip chưa dùng nào khớp >= 2.0
                 unused = [ci for ci in range(len(clips)) if ci not in used_clips]
                 best_unused = max((scores[(s_idx, ci)] for ci in unused), default=0.0)
                 if best_unused < 2.0:
-                    assigned[s_idx] = assigned[s_idx - 1]
+                    assigned[s_idx] = sibling_clip
                     used_count += 1
                     continue
 

@@ -1390,7 +1390,12 @@ def _apply_template_media_rhythm(
             break
 
 
-_P1_DEMO_MODE_TEMPLATES = {"offset-shadow", "offset-shadow-lite", "social-media"}
+_P1_DEMO_MODE_TEMPLATES = {
+    "offset-shadow",
+    "offset-shadow-lite",
+    "social-media",
+    "review-pro",
+}
 
 
 def _apply_p1_demo_clips_mode(
@@ -1523,9 +1528,10 @@ def _apply_p1_demo_clips_mode(
     assigned = match_demo_clips_semantic(slots_payload, demo_clips)
     for idx, (item, clip) in enumerate(zip(prepared, assigned, strict=True)):
         if clip is not None:
-            # Nếu beat tiếp theo giữ tiếp nối đúng clip của beat trước cùng 1 cảnh,
-            # tự chia nửa đầu/nửa sau clip để hình chạy liền mạch không phát lại từ 0.0s.
+            # Nếu 2 beat liên tiếp cùng chia sẻ 1 clip (cùng 1 cảnh tách đôi),
+            # tự chia nửa đầu (beat 1) và nửa sau (beat 2) để hình chạy liền mạch không lặp lại.
             prev_clip = assigned[idx - 1] if idx > 0 else None
+            next_clip = assigned[idx + 1] if idx + 1 < len(assigned) else None
             if (
                 prev_clip is not None
                 and prev_clip.asset_id == clip.asset_id
@@ -1540,6 +1546,24 @@ def _apply_p1_demo_clips_mode(
                     zone=clip.zone,
                     duration_s=round(max(0.8, clip.duration_s - half), 3),
                     start_s=round(clip.start_s + half, 2),
+                    width=clip.width,
+                    height=clip.height,
+                    is_sliced=clip.is_sliced,
+                )
+            elif (
+                next_clip is not None
+                and next_clip.asset_id == clip.asset_id
+                and clip.duration_s >= 2.0
+            ):
+                half = round(clip.duration_s * 0.52, 3)
+                clip = DemoClip(
+                    asset_id=clip.asset_id,
+                    path=clip.path,
+                    label=clip.label,
+                    scene_role=clip.scene_role,
+                    zone=clip.zone,
+                    duration_s=round(max(0.8, half), 3),
+                    start_s=clip.start_s,
                     width=clip.width,
                     height=clip.height,
                     is_sliced=clip.is_sliced,
