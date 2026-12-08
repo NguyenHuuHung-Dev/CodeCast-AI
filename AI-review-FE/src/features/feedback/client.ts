@@ -41,46 +41,17 @@ async function authedFeedbackFetch(url: string, init?: RequestInit): Promise<Res
 export async function submitUserFeedback(
   payload: FeedbackCreatePayload,
 ): Promise<{ item: FeedbackItem; savedRemotely: boolean }> {
-  try {
-    const res = await authedFeedbackFetch("/api/feedback", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { item: FeedbackItem };
-      const merged = mergeFeedbackLists([data.item], readLocalFeedback());
-      writeLocalFeedback(merged);
-      return { item: data.item, savedRemotely: true };
-    }
-    if (res.status === 400) {
-      const err = (await res.json().catch(() => ({}))) as { detail?: string };
-      throw new Error(err.detail || "Nội dung phản hồi chưa hợp lệ.");
-    }
-  } catch (err) {
-    if (err instanceof Error && err.message.includes("ký tự")) {
-      throw err;
-    }
+  const res = await authedFeedbackFetch("/api/feedback", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { detail?: string };
+    throw new Error(err.detail || "Chưa gửi được phản hồi. Hãy thử lại.");
   }
+  const data = (await res.json()) as { item: FeedbackItem };
+  return { item: data.item, savedRemotely: true };
 
-  // Fallback cục bộ nếu server tạm thời không phản hồi hoặc đang chạy demo offline
-  const now = new Date().toISOString();
-  const localItem: FeedbackItem = {
-    id: crypto.randomUUID(),
-    userId: "demo",
-    userName: payload.userName?.trim() || "Người dùng",
-    userEmail: payload.userEmail?.trim() || "",
-    planName: payload.planName?.trim() || "Free",
-    category: payload.category,
-    rating: payload.rating,
-    message: payload.message.trim(),
-    pagePath: payload.pagePath ?? "",
-    status: "new",
-    adminNote: "",
-    createdAt: now,
-    updatedAt: now,
-  };
-  writeLocalFeedback([localItem, ...readLocalFeedback()]);
-  return { item: localItem, savedRemotely: false };
 }
 
 export async function fetchAdminFeedbacks(): Promise<{
