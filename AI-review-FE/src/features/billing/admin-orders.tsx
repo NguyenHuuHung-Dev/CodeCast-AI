@@ -4,22 +4,22 @@ import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { usePreferences } from "@/features/studio/preferences";
 import { formatUsdFromCents } from "./catalog";
-import { fetchAdminBillingOrders } from "./client";
+import { fetchAdminBillingOrders, getCachedAdminBillingOrders } from "./client";
 import type { AdminBillingOrdersResponse, BillingOrder } from "./model";
 import "./billing.css";
 
 export function AdminOrdersView() {
   const { t, number, date } = usePreferences();
-  const [data, setData] = useState<AdminBillingOrdersResponse | null>(null);
+  const [data, setData] = useState<AdminBillingOrdersResponse | null>(() => getCachedAdminBillingOrders());
   const [providerFilter, setProviderFilter] = useState<"all" | "payos" | "polar">("all");
   const [statusFilter, setStatusFilter] = useState<"all" | BillingOrder["status"]>("all");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !getCachedAdminBillingOrders());
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetchAdminBillingOrders();
+      const res = await fetchAdminBillingOrders({ force: true });
       setData(res);
       setError("");
     } catch (err) {

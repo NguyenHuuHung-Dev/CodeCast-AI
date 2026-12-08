@@ -38,15 +38,23 @@ type StoredUserStudio = {
   name?: string;
 };
 
+let cachedAdminClient: { key: string; client: SupabaseClient } | null = null;
+
 function getAdminClient(): SupabaseClient {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   if (!url || !serviceKey) {
     throw new Error("Thiếu cấu hình NEXT_PUBLIC_SUPABASE_URL hoặc SUPABASE_SERVICE_ROLE_KEY.");
   }
-  return createClient(url, serviceKey, {
+  const cacheKey = `${url}\0${serviceKey}`;
+  if (cachedAdminClient && cachedAdminClient.key === cacheKey) {
+    return cachedAdminClient.client;
+  }
+  const client = createClient(url, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+  cachedAdminClient = { key: cacheKey, client };
+  return client;
 }
 
 function isAdminUser(user: AuthUser): boolean {
@@ -131,11 +139,7 @@ function resolveUserRecord(authUser: AuthUser, plans: Plan[]): User {
   };
 }
 
-async function loadAllStudioData(supabaseAdmin: SupabaseClient) {
-  const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 200 });
-  if (error) throw new Error(error.message);
-  const allAuthUsers = data.users ?? [];
-
+function buildStudioDataFromUsers(allAuthUsers: AuthUser[]) {
   let plans = structuredClone(initialStudio.plans);
   for (const u of allAuthUsers) {
     if (isAdminUser(u) && Array.isArray(u.app_metadata?.studio_plans)) {
@@ -151,6 +155,24 @@ async function loadAllStudioData(supabaseAdmin: SupabaseClient) {
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
   return { allAuthUsers, plans, users, transactions };
+}
+
+function replaceAuthUser(allAuthUsers: AuthUser[], updated: AuthUser): AuthUser[] {
+  let replaced = false;
+  const next = allAuthUsers.map(u => {
+    if (u.id === updated.id) {
+      replaced = true;
+      return updated;
+    }
+    return u;
+  });
+  return replaced ? next : [...next, updated];
+}
+
+async function loadAllStudioData(supabaseAdmin: SupabaseClient) {
+  const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 200 });
+  if (error) throw new Error(error.message);
+  return buildStudioDataFromUsers(data.users ?? []);
 }
 
 function buildResponsePayload(
@@ -246,7 +268,7 @@ export async function POST(request: Request) {
         ...prevTxs,
       ].slice(0, MAX_TX_PER_USER);
 
-      const { error: updErr } = await supabaseAdmin.auth.admin.updateUserById(targetAuth.id, {
+      const { data: updData, error: updErr } = await supabaseAdmin.auth.admin.updateUserById(targetAuth.id, {
         app_metadata: {
           ...(targetAuth.app_metadata ?? {}),
           studio: {
@@ -260,7 +282,9 @@ export async function POST(request: Request) {
       });
       if (updErr) throw new Error(updErr.message);
 
-      const updated = await loadAllStudioData(supabaseAdmin);
+      const updated = updData?.user
+        ? buildStudioDataFromUsers(replaceAuthUser(allAuthUsers, updData.user))
+        : await loadAllStudioData(supabaseAdmin);
       const freshCaller = updated.allAuthUsers.find(u => u.id === caller.id) ?? caller;
       return Response.json(buildResponsePayload(freshCaller, updated), {
         headers: { "cache-control": "no-store" },
@@ -300,7 +324,7 @@ export async function POST(request: Request) {
 
       // Lưu cấu hình gói vào app_metadata của admin hiện tại (và đồng bộ nếu có nhiều admin)
       const adminAuth = allAuthUsers.find(u => u.id === caller.id) ?? caller;
-      const { error: updErr } = await supabaseAdmin.auth.admin.updateUserById(adminAuth.id, {
+      const { data: updData, error: updErr } = await supabaseAdmin.auth.admin.updateUserById(adminAuth.id, {
         app_metadata: {
           ...(adminAuth.app_metadata ?? {}),
           studio_plans: nextPlans,
@@ -308,7 +332,9 @@ export async function POST(request: Request) {
       });
       if (updErr) throw new Error(updErr.message);
 
-      const updated = await loadAllStudioData(supabaseAdmin);
+      const updated = updData?.user
+        ? buildStudioDataFromUsers(replaceAuthUser(allAuthUsers, updData.user))
+        : await loadAllStudioData(supabaseAdmin);
       const freshCaller = updated.allAuthUsers.find(u => u.id === caller.id) ?? caller;
       return Response.json(buildResponsePayload(freshCaller, updated), {
         headers: { "cache-control": "no-store" },
@@ -323,6 +349,7 @@ export async function POST(request: Request) {
     const current = resolveUserRecord(targetAuth, plans);
     const prevTxs = parseUserTransactions(targetAuth.app_metadata?.studio_tx, targetAuth.id);
 
+    let updatedAuthUser: AuthUser | null = null;
     if (action === "change_plan") {
       const nextPlanId = typeof body.planId === "string" ? body.planId.trim() : "";
       const nextPlan = plans.find(p => p.id === nextPlanId);
@@ -348,7 +375,7 @@ export async function POST(request: Request) {
           ].slice(0, MAX_TX_PER_USER)
           : prevTxs;
 
-      const { error: updErr } = await supabaseAdmin.auth.admin.updateUserById(targetAuth.id, {
+      const { data: updData, error: updErr } = await supabaseAdmin.auth.admin.updateUserById(targetAuth.id, {
         app_metadata: {
           ...(targetAuth.app_metadata ?? {}),
           studio: {
@@ -361,6 +388,7 @@ export async function POST(request: Request) {
         },
       });
       if (updErr) throw new Error(updErr.message);
+      updatedAuthUser = updData?.user ?? null;
     } else if (action === "reset_tokens") {
       const plan = plans.find(p => p.id === current.planId) ?? plans[0];
       const targetTokens = plan?.tokens ?? WELCOME_TOKENS;
@@ -384,7 +412,7 @@ export async function POST(request: Request) {
           ].slice(0, MAX_TX_PER_USER)
           : prevTxs;
 
-      const { error: updErr } = await supabaseAdmin.auth.admin.updateUserById(targetAuth.id, {
+      const { data: updData, error: updErr } = await supabaseAdmin.auth.admin.updateUserById(targetAuth.id, {
         app_metadata: {
           ...(targetAuth.app_metadata ?? {}),
           studio: {
@@ -397,6 +425,7 @@ export async function POST(request: Request) {
         },
       });
       if (updErr) throw new Error(updErr.message);
+      updatedAuthUser = updData?.user ?? null;
     } else if (action === "adjust_tokens") {
       const amount = Number(body.amount);
       const reason = typeof body.reason === "string" ? body.reason.trim() : "";
@@ -418,7 +447,7 @@ export async function POST(request: Request) {
         ...prevTxs,
       ].slice(0, MAX_TX_PER_USER);
 
-      const { error: updErr } = await supabaseAdmin.auth.admin.updateUserById(targetAuth.id, {
+      const { data: updData, error: updErr } = await supabaseAdmin.auth.admin.updateUserById(targetAuth.id, {
         app_metadata: {
           ...(targetAuth.app_metadata ?? {}),
           studio: {
@@ -431,6 +460,7 @@ export async function POST(request: Request) {
         },
       });
       if (updErr) throw new Error(updErr.message);
+      updatedAuthUser = updData?.user ?? null;
     } else if (action === "update_user") {
       const nextName = typeof body.name === "string" && body.name.trim() ? body.name.trim() : current.name;
       const nextPlanId = typeof body.planId === "string" ? body.planId.trim() : current.planId;
@@ -456,7 +486,7 @@ export async function POST(request: Request) {
           ].slice(0, MAX_TX_PER_USER)
           : prevTxs;
 
-      const { error: updErr } = await supabaseAdmin.auth.admin.updateUserById(targetAuth.id, {
+      const { data: updData, error: updErr } = await supabaseAdmin.auth.admin.updateUserById(targetAuth.id, {
         user_metadata: {
           ...(targetAuth.user_metadata ?? {}),
           name: nextName,
@@ -473,11 +503,14 @@ export async function POST(request: Request) {
         },
       });
       if (updErr) throw new Error(updErr.message);
+      updatedAuthUser = updData?.user ?? null;
     } else {
       return Response.json({ detail: `Hành động không hỗ trợ: ${action}` }, { status: 400 });
     }
 
-    const updated = await loadAllStudioData(supabaseAdmin);
+    const updated = updatedAuthUser
+      ? buildStudioDataFromUsers(replaceAuthUser(allAuthUsers, updatedAuthUser))
+      : await loadAllStudioData(supabaseAdmin);
     const freshCaller = updated.allAuthUsers.find(u => u.id === caller.id) ?? caller;
     return Response.json(buildResponsePayload(freshCaller, updated), {
       headers: { "cache-control": "no-store" },

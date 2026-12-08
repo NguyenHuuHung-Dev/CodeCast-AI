@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, CheckCheck, RefreshCw, Star, Trash2 } from "lucide-react";
 import { usePreferences } from "@/features/studio/preferences";
-import { deleteAdminFeedback, fetchAdminFeedbacks, updateAdminFeedback } from "./client";
+import { deleteAdminFeedback, fetchAdminFeedbacks, getCachedAdminFeedbacks, updateAdminFeedback } from "./client";
 import {
   FEEDBACK_CATEGORY_META,
   FEEDBACK_CHANGED_EVENT,
@@ -18,8 +18,8 @@ import "./feedback.css";
 
 export function AdminFeedbackView() {
   const { t, number, date } = usePreferences();
-  const [items, setItems] = useState<FeedbackItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<FeedbackItem[]>(() => getCachedAdminFeedbacks()?.items ?? []);
+  const [loading, setLoading] = useState(() => !getCachedAdminFeedbacks());
   const [busyId, setBusyId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | FeedbackStatus>("all");
@@ -32,7 +32,7 @@ export function AdminFeedbackView() {
     setLoading(true);
     setError("");
     try {
-      const res = await fetchAdminFeedbacks();
+      const res = await fetchAdminFeedbacks({ force: true });
       setItems(res.items);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("Không tải được danh sách phản hồi.", "Could not load feedback list."));
@@ -43,8 +43,8 @@ export function AdminFeedbackView() {
 
   useEffect(() => {
     let alive = true;
-    const sync = () => {
-      fetchAdminFeedbacks()
+    const sync = (force = false) => {
+      fetchAdminFeedbacks({ force })
         .then(res => {
           if (!alive) return;
           setItems(res.items);
@@ -58,13 +58,14 @@ export function AdminFeedbackView() {
           if (alive) setLoading(false);
         });
     };
-    sync();
-    window.addEventListener(FEEDBACK_CHANGED_EVENT, sync);
-    window.addEventListener("storage", sync);
+    sync(false);
+    const onChanged = () => sync(false);
+    window.addEventListener(FEEDBACK_CHANGED_EVENT, onChanged);
+    window.addEventListener("storage", onChanged);
     return () => {
       alive = false;
-      window.removeEventListener(FEEDBACK_CHANGED_EVENT, sync);
-      window.removeEventListener("storage", sync);
+      window.removeEventListener(FEEDBACK_CHANGED_EVENT, onChanged);
+      window.removeEventListener("storage", onChanged);
     };
   }, [t]);
 
@@ -92,9 +93,11 @@ export function AdminFeedbackView() {
   }, [items, query, statusFilter, categoryFilter]);
 
   async function handleStatusChange(item: FeedbackItem, nextStatus: FeedbackStatus) {
+    const previous = item;
     setBusyId(item.id);
     setNotice("");
     setError("");
+    setItems(prev => prev.map(entry => (entry.id === item.id ? { ...entry, status: nextStatus, updatedAt: new Date().toISOString() } : entry)));
     try {
       const updated = await updateAdminFeedback(item.id, { status: nextStatus });
       if (updated) {
@@ -105,8 +108,11 @@ export function AdminFeedbackView() {
             `Marked ${item.userName}'s feedback as "${FEEDBACK_STATUS_META[nextStatus].en}".`,
           ),
         );
+      } else {
+        setItems(prev => prev.map(entry => (entry.id === item.id ? previous : entry)));
       }
     } catch {
+      setItems(prev => prev.map(entry => (entry.id === item.id ? previous : entry)));
       setError(t("Không cập nhật được trạng thái phản hồi.", "Could not update feedback status."));
     } finally {
       setBusyId(null);
@@ -114,10 +120,13 @@ export function AdminFeedbackView() {
   }
 
   async function handleSaveNote(item: FeedbackItem) {
+    const previous = item;
     const draftNote = (noteDrafts[item.id] ?? item.adminNote).trim();
+    const nextStatus: FeedbackStatus = item.status === "new" ? "read" : item.status;
     setBusyId(item.id);
     setNotice("");
     setError("");
+    setItems(prev => prev.map(entry => (entry.id === item.id ? { ...entry, adminNote: draftNote, status: nextStatus, updatedAt: new Date().toISOString() } : entry)));
     try {
       const updated = await updateAdminFeedback(item.id, {
         adminNote: draftNote,
@@ -126,8 +135,11 @@ export function AdminFeedbackView() {
       if (updated) {
         setItems(prev => prev.map(entry => (entry.id === item.id ? updated : entry)));
         setNotice(t("Đã lưu ghi chú quản trị viên.", "Saved admin note."));
+      } else {
+        setItems(prev => prev.map(entry => (entry.id === item.id ? previous : entry)));
       }
     } catch {
+      setItems(prev => prev.map(entry => (entry.id === item.id ? previous : entry)));
       setError(t("Không lưu được ghi chú.", "Could not save note."));
     } finally {
       setBusyId(null);
@@ -138,14 +150,16 @@ export function AdminFeedbackView() {
     if (!window.confirm(t(`Xóa phản hồi của ${item.userName}?`, `Delete feedback from ${item.userName}?`))) {
       return;
     }
+    const snapshot = items;
     setBusyId(item.id);
     setNotice("");
     setError("");
+    setItems(prev => prev.filter(entry => entry.id !== item.id));
     try {
       await deleteAdminFeedback(item.id);
-      setItems(prev => prev.filter(entry => entry.id !== item.id));
       setNotice(t("Đã xóa phản hồi.", "Feedback deleted."));
     } catch {
+      setItems(snapshot);
       setError(t("Không xóa được phản hồi.", "Could not delete feedback."));
     } finally {
       setBusyId(null);

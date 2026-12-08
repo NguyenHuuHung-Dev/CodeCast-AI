@@ -24,6 +24,9 @@ test('login return paths remain internal and role-aware', () => {
   assert.equal(loginDestination('/creator/create?template=modular-saas', 'creator'), '/creator/create?template=modular-saas');
   assert.equal(loginDestination('/admin/pkb', 'creator'), '/creator/create');
   assert.equal(loginDestination('/admin/pkb', 'admin'), '/admin/pkb');
+  assert.equal(loginDestination('/admin', 'admin'), '/admin/users');
+  assert.equal(loginDestination('/creator/create', 'admin'), '/admin/users');
+  assert.equal(loginDestination('/creator/create?url=https%3A%2F%2Fexample.com', 'admin'), '/admin/users');
   assert.equal(loginDestination('https://evil.example', 'creator'), '/creator/create');
   assert.equal(loginDestination(null, 'admin'), '/admin/users');
 });

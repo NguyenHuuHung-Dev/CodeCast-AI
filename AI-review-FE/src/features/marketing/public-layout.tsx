@@ -174,7 +174,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
               {summary ? (
                 <>
                   <Link href={summary.workspaceHref} className="primary-button">
-                    {t("Mở Studio", "Open Studio")}
+                    {summary.role === "admin" ? t("Mở trang quản trị", "Open Admin") : t("Mở Studio", "Open Studio")}
                     <ArrowUpRight size={15} aria-hidden="true" />
                   </Link>
                   <button type="button" className="public-mobile-signout" onClick={() => void signOut()}>
