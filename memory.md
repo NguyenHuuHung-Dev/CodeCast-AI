@@ -94,6 +94,11 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-08 — Sửa CI thiếu bản dịch phản hồi
+- Bổ sung bản dịch tiếng Trung, Hindi và Tây Ban Nha cho khu vực phản hồi và thông báo đăng nhập.
+- Tệp: `AI-review-FE/src/features/marketing/landing-translations.json`; toàn bộ 60 test frontend đã đạt.
+
+
 
 ### 2026-12-08 — Giao diện phản hồi trang Giới thiệu
 - Thêm nút giữa trang, mở biểu mẫu cho tài khoản; khách thấy toast có thanh thời gian và nút đóng trước khi chuyển đăng nhập.
