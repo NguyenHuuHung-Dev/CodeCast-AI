@@ -94,6 +94,15 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-08 — Đồng bộ nhật ký PR phản hồi và sitemap
+- Giải quyết conflict `memory.md` bằng cách giữ nhật ký của cả hai nhánh; mã chức năng giữ theo hai nhánh đã có.
+
+### 2026-12-08 — Sửa định dạng kiểm thử sitemap cho CI
+- Định dạng `tests/test_sitemap_relative.py` theo Ruff; kiểm tra lint, format và kiểm thử sitemap tại local đều đạt.
+
+### 2026-12-08 — Sửa sitemap tương đối khi thu thập website
+- `AI-review-BE/services/worker/src/worker/m1/crawl/discover.py`: chuẩn hóa đường dẫn sitemap và sitemap con; bỏ qua URL sitemap không hợp lệ.
+- `AI-review-BE/services/worker/tests/test_sitemap_relative.py`: kiểm thử sitemap tương đối; pytest và Ruff đạt. Người dùng đã chạy lại và thu thập được website Amway sau khi khởi động lại runner.
 ### 2026-12-08 — Sửa CI thiếu bản dịch phản hồi
 - Bổ sung bản dịch tiếng Trung, Hindi và Tây Ban Nha cho khu vực phản hồi và thông báo đăng nhập.
 - Tệp: `AI-review-FE/src/features/marketing/landing-translations.json`; toàn bộ 60 test frontend đã đạt.
