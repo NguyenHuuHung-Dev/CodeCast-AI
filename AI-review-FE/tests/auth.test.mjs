@@ -27,3 +27,11 @@ test('login return paths remain internal and role-aware', () => {
   assert.equal(loginDestination('https://evil.example', 'creator'), '/creator/create');
   assert.equal(loginDestination(null, 'admin'), '/admin/users');
 });
+
+
+test("feedback login returns to about and rejects external redirects", async () => {
+  const { loginDestination } = await import("../src/features/auth/model.ts");
+  assert.equal(loginDestination("/about#feedback", "creator"), "/about#feedback");
+  assert.equal(loginDestination("/about#feedback", "admin"), "/about#feedback");
+  assert.equal(loginDestination("//example.com", "creator"), "/creator/create");
+});

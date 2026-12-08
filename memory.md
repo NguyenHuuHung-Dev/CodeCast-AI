@@ -94,6 +94,29 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-08 — Nút đóng thông báo phản hồi
+- Thay chữ Hủy bằng nút × có nhãn hỗ trợ truy cập; đóng thông báo đồng thời hủy chuyển trang.
+- Tệp: `AI-review-FE/src/features/marketing/about.tsx`, `public.css`. Kiểm tra trên local: bấm ×, sau 3,5 giây vẫn ở trang Giới thiệu.
+
+
+### 2026-12-08 — Sửa thanh thời gian phản hồi đứng yên
+- Thanh bị tắt bởi `prefers-reduced-motion`; giữ riêng chuyển động tuyến tính nhẹ vì nó thể hiện thời gian tự chuyển trang.
+- Tệp: `AI-review-FE/src/features/marketing/public.css`. Kiểm tra trong trình duyệt khi bật giảm chuyển động: thanh thu từ 99% xuống 72% trong khoảng 0,8 giây.
+
+
+### 2026-12-08 — Chỉnh thông báo đăng nhập phản hồi
+- Đưa toast lên góc phải phía trên, bỏ số đếm, thanh thời gian chạy liên tục; vẫn cho hủy và chuyển đăng nhập sau 3 giây. Hỗ trợ giảm chuyển động.
+- Tệp: `AI-review-FE/src/features/marketing/about.tsx`, `public.css`.
+- Đã xem toast và kiểm tra chuyển sang trang đăng nhập trên local.
+
+
+### 2026-12-08 — Phản hồi trên trang Giới thiệu
+- Thêm khu vực phản hồi chính giữa, thông báo và đếm ngược tới đăng nhập với đường quay lại `/about#feedback`, dùng lại biểu mẫu phản hồi.
+- API yêu cầu xác thực, lấy danh tính từ Supabase, giới hạn 5 phản hồi/tài khoản/giờ trên kho hiện có; client không còn báo gửi thành công khi chỉ lưu local.
+- Tệp: `AI-review-FE/src/features/marketing/about.tsx`, `public.css`, `src/features/auth/model.ts`, `src/features/feedback/client.ts`, `feedback-modal.tsx`, `src/app/api/feedback/route.ts`, `tests/auth.test.mjs`.
+- Kiểm tra: ESLint, TypeScript, 9 bài test; luồng khách hiển thị đếm ngược và tới đăng nhập, API khách trả 401. Cần kiểm tra gửi bằng tài khoản thật và chuyển kho tệp sang kho dùng chung trước khi triển khai nhiều instance/serverless. Postman CLI không hỗ trợ status; chưa tra được dependency ngoài repository.
+
+
 ### 2026-12-07 (lần 25) — Căn giữa dọc & ôm sát viền nút `Công khai / Cần đăng nhập`
 - **Tóm tắt:** Hiển thị trực tiếp nhãn `.composer-url-access-label` + mũi tên `ChevronDown` bên trong `.composer-url-access-pill` (`height: 28px; line-height: 1; display: inline-flex; align-items: center`) và phủ `<select>` trong suốt (`position: absolute; inset: 0; opacity: 0`) trong `creator.tsx` + `studio.css`, giúp viên thuốc ôm khít đúng độ rộng chữ đang chọn (không còn khoảng thừa khi chọn `Công khai`) và chữ căn giữa tuyệt đối theo chiều dọc.
 - **File sửa:** `AI-review-FE/src/features/studio/creator.tsx`, `AI-review-FE/src/app/studio.css`, `memory.md`.
