@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { initialStudio, STUDIO_KEY, type Plan, type StudioState, type Transaction, type User } from "./model";
 import { persistStudio, restoreStudio } from "./storage";
 import { useAuth } from "@/features/auth/provider";
@@ -27,10 +27,18 @@ type Store = StudioState & {
   error: boolean;
   serverSynced: boolean;
   commit: (update: (state: StudioState) => StudioState) => void;
+  patchLocal: (update: (state: StudioState) => StudioState) => void;
   syncAction: (payload: StudioSyncAction) => Promise<void>;
-  refreshFromServer: () => Promise<void>;
+  refreshFromServer: (options?: { force?: boolean }) => Promise<void>;
   resetStorage: () => void;
 };
+
+const PASSIVE_REFRESH_MIN_GAP_MS = 3_000;
+const PASSIVE_POLL_INTERVAL_MS = 30_000;
+
+function remoteSnapshotSignature(plans: Plan[], users: User[], transactions: Transaction[]): string {
+  return JSON.stringify({ plans, users, transactions });
+}
 
 const Context = createContext<Store | null>(null);
 
@@ -61,6 +69,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const storageKey = account && !["demo", "admin-demo"].includes(account.id) ? `${STUDIO_KEY}.${account.id}` : STUDIO_KEY;
   const [state, setState] = useState(initialStudio);
   const current = useRef(state);
+  const lastRemoteSig = useRef("");
+  const refreshInFlight = useRef<Promise<void> | null>(null);
+  const lastRefreshAt = useRef(0);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
   const [serverSynced, setServerSynced] = useState(false);
@@ -75,9 +86,18 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         if (!me) return;
         const mappedUser: User = { ...me, id: "demo" };
         const mappedTxs: Transaction[] = remote.transactions.map(tx => ({ ...tx, userId: "demo" }));
+        const nextPlans = remote.plans.length ? remote.plans : base.plans;
+        const sig = remoteSnapshotSignature(nextPlans, [mappedUser], mappedTxs);
+        if (sig === lastRemoteSig.current) {
+          setError(false);
+          setReady(true);
+          setServerSynced(true);
+          return;
+        }
+        lastRemoteSig.current = sig;
         next = {
           ...base,
-          plans: remote.plans.length ? remote.plans : base.plans,
+          plans: nextPlans,
           users: [mappedUser],
           transactions: mappedTxs,
         };
@@ -88,9 +108,18 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           // Bỏ qua conflict cục bộ; dữ liệu từ server luôn là nguồn chuẩn.
         }
       } else {
+        const nextPlans = remote.plans.length ? remote.plans : base.plans;
+        const sig = remoteSnapshotSignature(nextPlans, remote.users, remote.transactions);
+        if (sig === lastRemoteSig.current) {
+          setError(false);
+          setReady(true);
+          setServerSynced(true);
+          return;
+        }
+        lastRemoteSig.current = sig;
         next = {
           ...base,
-          plans: remote.plans.length ? remote.plans : base.plans,
+          plans: nextPlans,
           users: remote.users,
           transactions: remote.transactions,
         };
@@ -104,18 +133,32 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     [account],
   );
 
-  const refreshFromServer = useCallback(async () => {
+  const refreshFromServer = useCallback(async (options?: { force?: boolean }) => {
     if (!account) return;
-    try {
-      const res = await fetchStudioSync({ method: "GET" });
-      if (!res || !res.ok) return;
-      const data = (await res.json()) as RemoteStudioPayload;
-      if (data && Array.isArray(data.plans) && Array.isArray(data.users)) {
-        applyRemoteSnapshot(data);
-      }
-    } catch {
-      // Giữ trạng thái local khi mất kết nối tạm thời
+    const now = Date.now();
+    if (!options?.force && now - lastRefreshAt.current < PASSIVE_REFRESH_MIN_GAP_MS) {
+      return;
     }
+    if (refreshInFlight.current) {
+      return refreshInFlight.current;
+    }
+    lastRefreshAt.current = now;
+    const task = (async () => {
+      try {
+        const res = await fetchStudioSync({ method: "GET" });
+        if (!res || !res.ok) return;
+        const data = (await res.json()) as RemoteStudioPayload;
+        if (data && Array.isArray(data.plans) && Array.isArray(data.users)) {
+          applyRemoteSnapshot(data);
+        }
+      } catch {
+        // Giữ trạng thái local khi mất kết nối tạm thời
+      } finally {
+        refreshInFlight.current = null;
+      }
+    })();
+    refreshInFlight.current = task;
+    return task;
   }, [account, applyRemoteSnapshot]);
 
   useEffect(() => {
@@ -136,7 +179,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     };
     queueMicrotask(() => {
       restore();
-      if (alive) void refreshFromServer();
+      if (alive) void refreshFromServer({ force: true });
     });
     const sync = (event: StorageEvent) => {
       if ([storageKey, STUDIO_KEY, null].includes(event.key)) restore();
@@ -148,11 +191,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       void refreshFromServer();
     };
     const onBillingChanged = () => {
-      void refreshFromServer();
+      void refreshFromServer({ force: true });
     };
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void refreshFromServer();
-    }, 10_000);
+    }, PASSIVE_POLL_INTERVAL_MS);
     window.addEventListener("storage", sync);
     window.addEventListener("focus", onFocus);
     window.addEventListener(BILLING_CHANGED_EVENT, onBillingChanged);
@@ -167,21 +210,29 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     };
   }, [account, storageKey, refreshFromServer]);
 
-  function commit(update: (state: StudioState) => StudioState) {
+  const commit = useCallback((update: (state: StudioState) => StudioState) => {
     if (!ready || !account) throw new Error("storage");
     try {
       const next = { ...update(current.current), revision: current.current.revision + 1 };
       persistStudio(localStorage, account, next);
       current.current = next;
+      lastRemoteSig.current = "";
       setState(next);
       setError(false);
     } catch {
       setError(true);
       throw new Error("storage");
     }
-  }
+  }, [ready, account]);
 
-  async function syncAction(payload: StudioSyncAction): Promise<void> {
+  const patchLocal = useCallback((update: (state: StudioState) => StudioState) => {
+    const next = update(current.current);
+    current.current = next;
+    lastRemoteSig.current = "";
+    setState(next);
+  }, []);
+
+  const syncAction = useCallback(async (payload: StudioSyncAction): Promise<void> => {
     const res = await fetchStudioSync({
       method: "POST",
       body: JSON.stringify(payload),
@@ -192,32 +243,35 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       throw new Error(body.detail || `Không lưu được thay đổi (${res.status}).`);
     }
     if (Array.isArray(body.plans) && Array.isArray(body.users)) {
+      lastRefreshAt.current = Date.now();
       applyRemoteSnapshot(body as RemoteStudioPayload);
     }
-  }
+  }, [applyRemoteSnapshot]);
 
-  function resetStorage() {
+  const resetStorage = useCallback(() => {
     try {
       localStorage.removeItem(STUDIO_KEY);
       if (storageKey !== STUDIO_KEY) localStorage.removeItem(storageKey);
       if (!account) return;
       const restored = restoreStudio(localStorage, account);
       current.current = restored;
+      lastRemoteSig.current = "";
       setState(restored);
       setError(false);
       setReady(true);
-      void refreshFromServer();
+      void refreshFromServer({ force: true });
     } catch {
       setError(true);
       setReady(false);
     }
-  }
+  }, [account, storageKey, refreshFromServer]);
 
-  return (
-    <Context.Provider value={{ ...state, ready, error, serverSynced, commit, syncAction, refreshFromServer, resetStorage }}>
-      {children}
-    </Context.Provider>
+  const value = useMemo<Store>(
+    () => ({ ...state, ready, error, serverSynced, commit, patchLocal, syncAction, refreshFromServer, resetStorage }),
+    [state, ready, error, serverSynced, commit, patchLocal, syncAction, refreshFromServer, resetStorage],
   );
+
+  return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
 export function useStudio() {

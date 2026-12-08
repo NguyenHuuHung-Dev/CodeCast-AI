@@ -10,13 +10,21 @@ export function hasSupabaseAdminConfig(): boolean {
   );
 }
 
+let cachedAdminClient: { key: string; client: SupabaseClient } | null = null;
+
 export function getSupabaseAdminClient(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   if (!url || !key) return null;
-  return createClient(url, key, {
+  const cacheKey = `${url}\0${key}`;
+  if (cachedAdminClient && cachedAdminClient.key === cacheKey) {
+    return cachedAdminClient.client;
+  }
+  const client = createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+  cachedAdminClient = { key: cacheKey, client };
+  return client;
 }
 
 export function bearerTokenFromRequest(request: Request): string | null {
