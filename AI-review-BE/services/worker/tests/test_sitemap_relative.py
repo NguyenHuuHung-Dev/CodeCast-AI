@@ -23,8 +23,13 @@ def test_relative_sitemap_and_child_locations_are_resolved():
             raise AssertionError(url)
 
     http = FakeHttp()
-    result = asyncio.run(fetch_sitemap_urls(
-        ["/sitemap.xml"], "https://www.amway.com.vn/vn/", Throttle(0), http, CrawlSettings()
-    ))
-    assert http.requested == ["https://www.amway.com.vn/sitemap.xml", "https://www.amway.com.vn/maps/pages.xml"]
+    result = asyncio.run(
+        fetch_sitemap_urls(
+            ["/sitemap.xml"], "https://www.amway.com.vn/vn/", Throttle(0), http, CrawlSettings()
+        )
+    )
+    assert http.requested == [
+        "https://www.amway.com.vn/sitemap.xml",
+        "https://www.amway.com.vn/maps/pages.xml",
+    ]
     assert result == ["https://www.amway.com.vn/vn/product"]
