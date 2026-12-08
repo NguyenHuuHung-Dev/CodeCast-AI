@@ -247,12 +247,20 @@ async def fetch_sitemap_urls(
     settings: CrawlSettings,
 ) -> list[str]:
     """Đọc sitemap (và tối đa `max_child_sitemaps` sitemap con). Trả danh sách URL."""
-    queue = list(sitemaps) or [urljoin(base, "/sitemap.xml")]
+    queue = [urljoin(base, sm.strip()) for sm in sitemaps if sm.strip()]
+    if not queue:
+        queue = [urljoin(base, "/sitemap.xml")]
     seen: set[str] = set()
     urls: list[str] = []
     child_budget = settings.max_child_sitemaps
     while queue and len(urls) < settings.max_sitemap_urls:
         sm = queue.pop(0)
+        try:
+            parsed = urlsplit(sm)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                continue
+        except ValueError:
+            continue
         if sm in seen:
             continue
         seen.add(sm)
@@ -276,7 +284,7 @@ async def fetch_sitemap_urls(
             )
             take = locs[:child_budget]
             child_budget -= len(take)
-            queue.extend(take)
+            queue.extend(urljoin(sm, child) for child in take)
         else:
-            urls.extend(locs)
+            urls.extend(urljoin(sm, loc) for loc in locs)
     return urls[: settings.max_sitemap_urls]

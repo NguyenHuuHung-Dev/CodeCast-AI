@@ -94,6 +94,10 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-08 — Sửa sitemap tương đối khi thu thập website
+- `AI-review-BE/services/worker/src/worker/m1/crawl/discover.py`: chuẩn hóa đường dẫn sitemap và sitemap con; bỏ qua URL sitemap không hợp lệ.
+- `AI-review-BE/services/worker/tests/test_sitemap_relative.py`: kiểm thử sitemap tương đối; pytest và Ruff đạt. Người dùng đã chạy lại và thu thập được website Amway sau khi khởi động lại runner.
+
 ### 2026-12-08 (lần 1) — Sửa điều hướng đăng nhập tài khoản Admin về Dashboard `/admin/users` & tối ưu triệt để độ trễ/lag khi click trang Admin (nhánh `fix/admin-login-and-performance`)
 - **Tóm tắt:**
   - **Sửa điều hướng đăng nhập Admin (`auth/model.ts`, `workspace/header.tsx`, `studio/creator.tsx`, `marketing/public-layout.tsx`, `tests/auth.test.mjs`):**
