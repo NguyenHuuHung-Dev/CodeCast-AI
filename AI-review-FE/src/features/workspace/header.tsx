@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, PanelLeftClose, PanelLeftOpen, LayoutGrid, List, ArrowUpRight, Trash2, Plus, Workflow, Sun, Moon, PanelBottom, Rows3 } from "lucide-react";
 import { usePreferences } from "@/features/studio/preferences";
 import { UI_LANGUAGES } from "@/features/studio/i18n";
@@ -15,6 +15,7 @@ import { useAuth } from "@/features/auth/provider";
 import { useWorkspace } from "@/features/content-factory/workspace-provider";
 import { P1_INTAKE_KEY, P1_OPEN_EVENT, P1_PENDING_OPEN_KEY, P1_SESSIONS_EVENT, P1_SESSION_KEY, P1_SESSION_HISTORY_KEY, P1_TITLE_EVENT, ensureP1StorageOwner, p1DisplayTitle, readP1Sessions, type P1Session } from "@/features/p1-local/sessions";
 import { fetchP1ProjectsFromServer, p1AuthHeaders } from "@/features/p1-local/auth";
+import { navigateAdminInstant } from "@/features/studio/admin-workspace";
 
 function normalizeSearch(value: string): string {
   return value
@@ -79,6 +80,7 @@ export function Header() {
     return () => { alive = false; media.removeEventListener("change", resize); document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
   }, []);
   useEffect(() => {
+    if (admin) return;
     let alive = true;
     let fetchSeq = 0;
     let lastListSig = "";
@@ -164,7 +166,7 @@ export function Header() {
       window.removeEventListener("reviewlab:p1-new", handleNewOrStorage);
       window.removeEventListener("storage", handleNewOrStorage);
     };
-  }, [account?.id]);
+  }, [account?.id, admin]);
   useEffect(() => {
     if (!admin) return;
     let alive = true;
@@ -181,7 +183,7 @@ export function Header() {
       window.removeEventListener(FEEDBACK_CHANGED_EVENT, syncUnread);
       window.removeEventListener("storage", syncUnread);
     };
-  }, [admin, pathname]);
+  }, [admin]);
 
   const navigation = [
     { label: t("Người dùng", "Users"), href: "/admin/users" },
@@ -191,7 +193,7 @@ export function Header() {
     { label: "PKB", href: "/admin/pkb" },
     { label: t("Phản hồi", "Feedback"), href: "/admin/feedback", badge: unreadFeedbackCount },
   ];
-  const projects = projectHistory(requests);
+  const projects = useMemo(() => projectHistory(requests), [requests]);
   const needle = normalizeSearch(query);
   const closeSearch = () => {
     setSearchFocused(false);
@@ -199,6 +201,7 @@ export function Header() {
     setActiveSearchIndex(0);
   };
   const searchResults: SearchResultItem[] = (() => {
+    if (!searchFocused && !needle) return [];
     if (admin) {
       const adminItems: SearchResultItem[] = [];
       for (const u of users) {
@@ -213,7 +216,7 @@ export function Header() {
             badge: t("Người dùng", "User"),
             onSelect: () => {
               closeSearch();
-              if (!pathname.startsWith("/admin/users")) router.push("/admin/users");
+              if (!pathname.startsWith("/admin/users")) navigateAdminInstant("/admin/users", pathname);
               window.setTimeout(() => window.dispatchEvent(new CustomEvent<string>("reviewlab:admin-search", { detail: u.email })), 60);
             },
           });
@@ -227,7 +230,7 @@ export function Header() {
             title: `${t("Gói", "Plan")} ${p.name}`,
             subtitle: `${number(p.price)} VND · ${number(p.tokens)} token/${t("tháng", "mo")}`,
             badge: t("Gói", "Plan"),
-            onSelect: () => { closeSearch(); router.push("/admin/plans"); },
+            onSelect: () => { closeSearch(); navigateAdminInstant("/admin/plans", pathname); },
           });
         }
       }
@@ -239,7 +242,7 @@ export function Header() {
             title: pkbItem.name,
             subtitle: pkbItem.url,
             badge: "PKB",
-            onSelect: () => { closeSearch(); router.push(`/admin/pkb/${pkbItem.id}`); },
+            onSelect: () => { closeSearch(); navigateAdminInstant(`/admin/pkb/${pkbItem.id}`, pathname); },
           });
         }
       }
@@ -371,7 +374,10 @@ export function Header() {
     } catch (cause) { setError(cause instanceof Error ? cause.message : t("Chưa xóa được dự án.", "Could not delete project.")); }
   }
   function logout() {
-    signOut().catch(() => setError(t("Chưa đăng xuất được. Hãy thử lại.", "Could not sign out. Please retry.")));
+    setSettings(false);
+    signOut()
+      .then(() => router.replace("/login"))
+      .catch(() => setError(t("Chưa đăng xuất được. Hãy thử lại.", "Could not sign out. Please retry.")));
   }
   const collapseButton = (
     <button
@@ -394,7 +400,7 @@ export function Header() {
         <Link className="studio-brand" href="/" onClick={() => setSidebar(false)}>reviewlab<span>.</span></Link>
         {expanded && collapseButton}
       </div>
-      {admin ? <nav className="sidebar-nav" aria-label={t("Điều hướng", "Navigation")}>{navigation.map(item => <Link key={item.href} href={item.href} className={`admin-nav-link-row${pathname.startsWith(item.href) ? " active" : ""}`} aria-current={pathname.startsWith(item.href) ? "page" : undefined} onClick={() => setSidebar(false)}><span>{item.label}</span>{item.badge ? <span className="admin-nav-badge">{item.badge}</span> : null}</Link>)}</nav> : <>
+      {admin ? <nav className="sidebar-nav" aria-label={t("Điều hướng", "Navigation")}>{navigation.map(item => <Link key={item.href} href={item.href} prefetch={false} className={`admin-nav-link-row${pathname.startsWith(item.href) ? " active" : ""}`} aria-current={pathname.startsWith(item.href) ? "page" : undefined} onClick={event => { setSidebar(false); if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigateAdminInstant(item.href, pathname); } }}><span>{item.label}</span>{item.badge ? <span className="admin-nav-badge">{item.badge}</span> : null}</Link>)}</nav> : <>
         <div className="sidebar-actions">
           <button className="new-project-button" type="button" disabled={!ready} onClick={newProject}><Plus size={16} aria-hidden="true" /><span>{t("Tạo dự án mới", "New project")}</span></button>
           <Link className={`pipeline-link${pathname.startsWith("/creator/pipeline") ? " active" : ""}`} href="/creator/pipeline" aria-current={pathname.startsWith("/creator/pipeline") ? "page" : undefined} onClick={() => setSidebar(false)}><Workflow size={15} aria-hidden="true" /><span>{t("Pipeline thật", "Live pipeline")}</span></Link>

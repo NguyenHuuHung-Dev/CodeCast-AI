@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Theme } from "./model";
 import { getUiLocale, normalizeUiLanguage, translateUi, type UiLanguage } from "./i18n";
 
@@ -67,63 +67,97 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     document.documentElement.dataset.composerStyle = composerStyle;
   }, [language, theme, composerStyle]);
 
-  function save(key: string, value: string) {
+  const save = useCallback((key: string, value: string) => {
     try {
       localStorage.setItem(key, value);
     } catch {
       // Ignore storage quota errors
     }
-  }
+  }, []);
+
+  const setLanguage = useCallback((value: UiLanguage) => {
+    const safe = normalizeUiLanguage(value);
+    changeLanguage(safe);
+    save("reviewlab.language", safe);
+  }, [save]);
+
+  const setTheme = useCallback((value: Theme) => {
+    changeTheme(value);
+    save("reviewlab.theme", value);
+  }, [save]);
+
+  const setVideoView = useCallback((value: VideoView) => {
+    changeVideoView(value);
+    save("reviewlab.video-view", value);
+  }, [save]);
+
+  const setComposerStyle = useCallback((value: ComposerStyle) => {
+    changeComposerStyle(value);
+    save("reviewlab.composer-style", value);
+  }, [save]);
+
+  const setSidebarCollapsed = useCallback((value: boolean) => {
+    changeSidebarCollapsed(value);
+    save("reviewlab.sidebar", value ? "collapsed" : "expanded");
+  }, [save]);
+
+  const setWorkflowMode = useCallback((value: WorkflowMode) => {
+    changeWorkflowMode(value);
+    save("reviewlab.workflow-mode", value);
+  }, [save]);
 
   const locale = getUiLocale(language);
 
-  return (
-    <Context.Provider
-      value={{
-        language,
-        theme,
-        videoView,
-        composerStyle,
-        sidebarCollapsed,
-        workflowMode,
-        setLanguage: value => {
-          const safe = normalizeUiLanguage(value);
-          changeLanguage(safe);
-          save("reviewlab.language", safe);
-        },
-        setTheme: value => {
-          changeTheme(value);
-          save("reviewlab.theme", value);
-        },
-        setVideoView: value => {
-          changeVideoView(value);
-          save("reviewlab.video-view", value);
-        },
-        setComposerStyle: value => {
-          changeComposerStyle(value);
-          save("reviewlab.composer-style", value);
-        },
-        setSidebarCollapsed: value => {
-          changeSidebarCollapsed(value);
-          save("reviewlab.sidebar", value ? "collapsed" : "expanded");
-        },
-        setWorkflowMode: value => {
-          changeWorkflowMode(value);
-          save("reviewlab.workflow-mode", value);
-        },
-        t: (vi, en) => translateUi(language, vi, en),
-        number: value => value.toLocaleString(locale),
-        date: value =>
-          new Date(value).toLocaleString(locale, {
-            timeZone: "Asia/Ho_Chi_Minh",
-            dateStyle: "short",
-            timeStyle: "short",
-          }),
-      }}
-    >
-      {children}
-    </Context.Provider>
+  const t = useCallback((vi: string, en: string) => translateUi(language, vi, en), [language]);
+  const number = useCallback((value: number) => value.toLocaleString(locale), [locale]);
+  const date = useCallback(
+    (value: string) =>
+      new Date(value).toLocaleString(locale, {
+        timeZone: "Asia/Ho_Chi_Minh",
+        dateStyle: "short",
+        timeStyle: "short",
+      }),
+    [locale],
   );
+
+  const contextValue = useMemo<Preferences>(
+    () => ({
+      language,
+      theme,
+      videoView,
+      composerStyle,
+      sidebarCollapsed,
+      workflowMode,
+      setLanguage,
+      setTheme,
+      setVideoView,
+      setComposerStyle,
+      setSidebarCollapsed,
+      setWorkflowMode,
+      t,
+      number,
+      date,
+    }),
+    [
+      language,
+      theme,
+      videoView,
+      composerStyle,
+      sidebarCollapsed,
+      workflowMode,
+      setLanguage,
+      setTheme,
+      setVideoView,
+      setComposerStyle,
+      setSidebarCollapsed,
+      setWorkflowMode,
+      t,
+      number,
+      date,
+    ],
+  );
+
+  return <Context.Provider value={contextValue}>{children}</Context.Provider>;
 }
 
 export function usePreferences() {

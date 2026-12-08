@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { getSupabase } from "@/lib/supabase/client";
 import { clearP1LocalCache } from "@/features/p1-local/sessions";
 import { accountFromUser, normalizeEmail, validateRegistration, type Account } from "./model";
@@ -29,10 +29,20 @@ function isRevokedSessionError(failure: { status?: number; code?: string } | nul
   );
 }
 
+function sameAccount(a: Account | null, b: Account | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.id === b.id && a.name === b.name && a.email === b.email && a.role === b.role;
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [account, setAccount] = useState<Account | null>(null);
+  const [account, setAccountState] = useState<Account | null>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
+
+  const setAccount = useCallback((next: Account | null) => {
+    setAccountState(prev => (sameAccount(prev, next) ? prev : next));
+  }, []);
 
   useEffect(() => {
     const supabase = getSupabase();
@@ -67,22 +77,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (alive) setAccount(session ? accountFromUser(session.user) : null);
     });
     return () => { alive = false; subscription.unsubscribe(); };
-  }, []);
+  }, [setAccount]);
 
-  function client() {
+  const client = useCallback(() => {
     const supabase = getSupabase();
     if (!supabase || error) throw new Error("config");
     return supabase;
-  }
-  async function signIn(email: string, password: string) {
+  }, [error]);
+  const signIn = useCallback(async (email: string, password: string) => {
     const { data, error: failure } = await client().auth.signInWithPassword({ email: normalizeEmail(email), password });
     if (failure || !data.user) throw new Error(failure?.code === "invalid_credentials" || failure?.status === 400 ? "credentials" : "network");
     clearActiveP1Workspace();
     const next = accountFromUser(data.user);
     setAccount(next);
     return next;
-  }
-  async function signUp(name: string, email: string, password: string, confirmation: string) {
+  }, [client, setAccount]);
+  const signUp = useCallback(async (name: string, email: string, password: string, confirmation: string) => {
     validateRegistration(name, email, password, confirmation);
     const { data, error: failure } = await client().auth.signUp({ email: normalizeEmail(email), password, options: { data: { name: name.trim() } } });
     if (failure) throw new Error(failure.code === "user_already_exists" ? "duplicate" : "network");
@@ -93,15 +103,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const next = accountFromUser(data.user);
     setAccount(next);
     return next;
-  }
-  async function signOut() {
+  }, [client, setAccount]);
+  const signOut = useCallback(async () => {
     clearActiveP1Workspace();
     // Chỉ đăng xuất phiên trên trình duyệt hiện tại (`scope: "local"`), tránh thu hồi
     // phiên đang mở ở trình duyệt/tab khác cùng tài khoản (scope mặc định là "global").
     await getSupabase()?.auth.signOut({ scope: "local" }).catch(() => undefined);
     setAccount(null);
-  }
-  return <Context.Provider value={{ account, ready, error, signIn, signUp, signOut }}>{children}</Context.Provider>;
+  }, [setAccount]);
+  const value = useMemo<Auth>(() => ({ account, ready, error, signIn, signUp, signOut }), [account, ready, error, signIn, signUp, signOut]);
+  return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
 export function useAuth() {

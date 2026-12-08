@@ -1,4 +1,4 @@
-import { createClient, type User as AuthUser } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient, type User as AuthUser } from "@supabase/supabase-js";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -31,13 +31,21 @@ function hasSupabaseConfig(): boolean {
   return Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() && process.env.SUPABASE_SERVICE_ROLE_KEY?.trim());
 }
 
-function getSupabaseAdmin() {
+let cachedSupabaseAdmin: { key: string; client: SupabaseClient } | null = null;
+
+function getSupabaseAdmin(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   if (!url || !key) return null;
-  return createClient(url, key, {
+  const cacheKey = `${url}\0${key}`;
+  if (cachedSupabaseAdmin && cachedSupabaseAdmin.key === cacheKey) {
+    return cachedSupabaseAdmin.client;
+  }
+  const client = createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+  cachedSupabaseAdmin = { key: cacheKey, client };
+  return client;
 }
 
 function bearerToken(request: Request): string | null {

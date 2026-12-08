@@ -54,9 +54,30 @@ export async function fetchBillingOverview(): Promise<BillingOverviewResponse> {
   return parseJsonOrThrow<BillingOverviewResponse>(res, "Không tải được thông tin thanh toán");
 }
 
-export async function fetchAdminBillingOrders(): Promise<AdminBillingOrdersResponse> {
-  const res = await billingFetch("/api/billing/overview?scope=admin", { method: "GET" });
-  return parseJsonOrThrow<AdminBillingOrdersResponse>(res, "Không tải được danh sách đơn hàng");
+let cachedAdminOrders: { data: AdminBillingOrdersResponse; fetchedAt: number } | null = null;
+let inFlightAdminOrders: Promise<AdminBillingOrdersResponse> | null = null;
+const ADMIN_ORDERS_CACHE_TTL_MS = 2_000;
+
+export function getCachedAdminBillingOrders(): AdminBillingOrdersResponse | null {
+  return cachedAdminOrders?.data ?? null;
+}
+
+export async function fetchAdminBillingOrders(options?: { force?: boolean }): Promise<AdminBillingOrdersResponse> {
+  if (!options?.force && cachedAdminOrders && Date.now() - cachedAdminOrders.fetchedAt < ADMIN_ORDERS_CACHE_TTL_MS) {
+    return cachedAdminOrders.data;
+  }
+  if (inFlightAdminOrders) return inFlightAdminOrders;
+
+  inFlightAdminOrders = (async () => {
+    const res = await billingFetch("/api/billing/overview?scope=admin", { method: "GET" });
+    const data = await parseJsonOrThrow<AdminBillingOrdersResponse>(res, "Không tải được danh sách đơn hàng");
+    cachedAdminOrders = { data, fetchedAt: Date.now() };
+    return data;
+  })().finally(() => {
+    inFlightAdminOrders = null;
+  });
+
+  return inFlightAdminOrders;
 }
 
 export async function createBillingCheckout(params: {

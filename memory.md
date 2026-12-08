@@ -94,6 +94,7 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+
 ### 2026-12-08 — Giao diện phản hồi trang Giới thiệu
 - Thêm nút giữa trang, mở biểu mẫu cho tài khoản; khách thấy toast có thanh thời gian và nút đóng trước khi chuyển đăng nhập.
 - Tệp: `AI-review-FE/src/features/marketing/about.tsx`, `public.css`, `src/features/feedback/feedback-modal.tsx`. Kiểm tra trình duyệt local và ESLint.
@@ -125,6 +126,23 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 - API yêu cầu xác thực, lấy danh tính từ Supabase, giới hạn 5 phản hồi/tài khoản/giờ trên kho hiện có; client không còn báo gửi thành công khi chỉ lưu local.
 - Tệp: `AI-review-FE/src/features/marketing/about.tsx`, `public.css`, `src/features/auth/model.ts`, `src/features/feedback/client.ts`, `feedback-modal.tsx`, `src/app/api/feedback/route.ts`, `tests/auth.test.mjs`.
 - Kiểm tra: ESLint, TypeScript, 9 bài test; luồng khách hiển thị đếm ngược và tới đăng nhập, API khách trả 401. Cần kiểm tra gửi bằng tài khoản thật và chuyển kho tệp sang kho dùng chung trước khi triển khai nhiều instance/serverless. Postman CLI không hỗ trợ status; chưa tra được dependency ngoài repository.
+
+
+### 2026-12-08 (lần 1) — Sửa điều hướng đăng nhập tài khoản Admin về Dashboard `/admin/users` & tối ưu triệt để độ trễ/lag khi click trang Admin (nhánh `fix/admin-login-and-performance`)
+- **Tóm tắt:**
+  - **Sửa điều hướng đăng nhập Admin (`auth/model.ts`, `workspace/header.tsx`, `studio/creator.tsx`, `marketing/public-layout.tsx`, `tests/auth.test.mjs`):**
+    - Sửa `loginDestination(next, role)`: khi `role === "admin"`, luôn mở `/admin/users` (hoặc giữ nguyên đường dẫn `/admin/...` nội bộ), không còn bị đẩy sang `/creator/create` khi URL đăng nhập mang theo `?next=/creator/...` (sau khi đăng xuất từ trang Creator hoặc bấm `Sáng tạo` lúc chưa đăng nhập).
+    - `logout()` trong `Header` điều hướng thẳng về `/login` gọn gàng; đồng bộ nhãn nút menu mobile `Mở trang quản trị` cho Admin; thêm fallback `user` trong `CreatorStudio` tránh crash `TypeError: Cannot read properties of undefined (reading 'tokens')` nếu Admin chủ động chuyển sang `Mở Creator`.
+  - **Khử lag & độ trễ click trên toàn bộ trang Admin (`admin-workspace.tsx`, `app/admin/layout.tsx`, `header.tsx`, `preferences.tsx`, `auth/provider.tsx`, `studio/provider.tsx`, `admin.tsx`, `admin-orders.tsx`, `admin-feedback.tsx`, `feedback/client.ts`, `billing/client.ts`, `api/studio/sync/route.ts`, `api/feedback/route.ts`, `billing/auth.ts`):**
+    - Đưa 6 tab Admin (`/admin/users`, `/admin/tokens`, `/admin/plans`, `/admin/orders`, `/admin/pkb`, `/admin/feedback`) và chi tiết `/admin/pkb/[id]` vào `AdminWorkspace` trong `src/app/admin/layout.tsx`, chuyển tab tức thì trên client qua `window.history.pushState` (giữ nguyên URL, F5 SSR, nút Back/Forward và mở tab mới), xóa bỏ round-trip `_rsc` 150–310ms mỗi lần bấm tab.
+    - Ngừng gọi `/api/p1/products` thừa trên trang Admin (trước đó gọi 2 lần ~350–376ms mỗi lần tải); bỏ `pathname` khỏi effect đếm phản hồi chưa đọc trong `Header` (trước đó bắn `/api/feedback` mỗi lần đổi tab); tính lười `searchResults` chỉ khi ô tìm kiếm mở/có từ khóa.
+    - Thêm SWR cache + gom request trùng (`in-flight deduplication`) trong `feedback/client.ts` và `billing/client.ts` (xóa 2–3 request trùng trên `/admin/orders` & `/admin/feedback`, loại bỏ màn hình nháy "Đang tải…" khi chuyển qua lại).
+    - Memoize `PreferencesProvider` (`t`, `number`, `date`, setters), chống tạo lại object `account` không đổi trong `AuthProvider`, và thêm dedup/throttle 3s + chu kỳ poll 30s + bỏ qua `setState` khi dữ liệu server không đổi trong `StudioProvider`.
+    - Cập nhật lạc quan (optimistic UI) + khóa theo từng dòng (`busyUserId`) trên `AdminManagement` (`Đổi gói`, `Reset token`) và `AdminFeedbackView` (`Đã đọc`, `Đã xử lý`, `Lưu ghi chú`, `Xóa`).
+    - Dùng singleton Supabase Admin client cho `/api/studio/sync`, `/api/feedback`, `billing/auth.ts` và bỏ lượt `listUsers` thừa thứ 2 sau `updateUserById` trong `POST /api/studio/sync`.
+- **File tạo/sửa:** `AI-review-FE/src/features/auth/model.ts`, `AI-review-FE/src/features/auth/provider.tsx`, `AI-review-FE/src/features/studio/admin-workspace.tsx` (mới), `AI-review-FE/src/app/admin/layout.tsx` (mới), `AI-review-FE/src/app/admin/{users,tokens,plans,orders,pkb,pkb/[id],feedback}/page.tsx`, `AI-review-FE/src/features/workspace/header.tsx`, `AI-review-FE/src/features/studio/admin.tsx`, `AI-review-FE/src/features/studio/creator.tsx`, `AI-review-FE/src/features/studio/preferences.tsx`, `AI-review-FE/src/features/studio/provider.tsx`, `AI-review-FE/src/features/billing/{admin-orders.tsx,auth.ts,client.ts}`, `AI-review-FE/src/features/feedback/{admin-feedback.tsx,client.ts}`, `AI-review-FE/src/features/marketing/public-layout.tsx`, `AI-review-FE/src/app/api/studio/sync/route.ts`, `AI-review-FE/src/app/api/feedback/route.ts`, `AI-review-FE/tests/auth.test.mjs`, `memory.md`.
+- **Kết quả kiểm tra:** `tsc.cmd --noEmit` (**0 errors**), `eslint.cmd` trên toàn bộ file sửa/tạo (**0 errors**), `corepack pnpm test` (**59 passed, 0 failed**); đo thực tế bằng Playwright trên server local: `/login?next=/creator/create` với `admin@gmail.com` chuyển thẳng sang `/admin/users`, số request khi mở Admin giảm từ 6 xuống 2 (0 request trùng/thừa), thời gian chuyển tab Admin giảm từ **150–311ms** (kèm `_rsc` + `/api/feedback`) xuống **44–56ms** (`net: []`, ~5–15ms phản hồi thực tế), nút Back trình duyệt và `/creator/create` hoạt động **0 lỗi**.
+- **Lưu ý còn mở:** Chưa chạy `pnpm build` vì server `next dev` đang chạy sống trên cổng `3000` (tránh ghi đè thư mục `.next`).
 
 
 ### 2026-12-07 (lần 25) — Căn giữa dọc & ôm sát viền nút `Công khai / Cần đăng nhập`
