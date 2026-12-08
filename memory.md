@@ -94,6 +94,11 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-08 — Giao diện phản hồi trang Giới thiệu
+- Thêm nút giữa trang, mở biểu mẫu cho tài khoản; khách thấy toast có thanh thời gian và nút đóng trước khi chuyển đăng nhập.
+- Tệp: `AI-review-FE/src/features/marketing/about.tsx`, `public.css`, `src/features/feedback/feedback-modal.tsx`. Kiểm tra trình duyệt local và ESLint.
+
+
 ### 2026-12-08 — Bảo vệ API phản hồi
 - Yêu cầu phiên Supabase hợp lệ, gắn danh tính người gửi từ phiên, giới hạn gửi trên kho local và báo lỗi thật thay vì lưu giả thành công.
 - Tệp: `AI-review-FE/src/app/api/feedback/route.ts`, `src/features/feedback/client.ts`. Cần kho dùng chung để hỗ trợ serverless và nhiều instance.

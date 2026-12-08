@@ -173,7 +173,7 @@ export function FeedbackModal({
               )}
             />
             <div className="feedback-char-count">
-              <span>{t(`Gửi từ: ${userName} (${planName})`, `From: ${userName} (${planName})`)}</span>
+              <span>{t(`Gửi từ: ${userName}${planName ? ` (${planName})` : ""}`, `From: ${userName}${planName ? ` (${planName})` : ""}`)}</span>
               <span>{message.trim().length} / 2000</span>
             </div>
           </div>
