@@ -51,7 +51,11 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
     2. `crawl_site_with_firecrawl`: fallback cấp job trong `Crawl4AICrawlStep` & CLI nếu `crawl_product` dừng sớm do host chặn `urllib`/Crawl4AI (`WAF_CHALLENGE`, `ROBOTS_UNAVAILABLE`, `NO_CONTENT`, `HOME_UNREACHABLE` — trừ `ROBOTS_DISALLOW`, `INVALID_URL`, `LOGIN_REDIRECT`).
     3. `capture_screenshots_with_firecrawl`: fallback trong `HomepageCaptureStep` khi Playwright chụp trang chủ bị chặn/trắng — lấy ảnh full-page từ Firecrawl (1 credit) và cắt thành tối đa 3 khung 16:9 (`top`/`middle`/`bottom`) cho video.
   - **Cấu hình Firecrawl (`AI-review-BE/services/worker/.env`):** Đã mở sẵn biến `FIRECRAWL_API_KEY=` (dòng 23) và `FIRECRAWL_MAX_PAGES=10` (chờ người dùng dán key `fc-...`).
-  - **Luồng đăng nhập FE (`flow.tsx`):** Chế độ **Automation** (với **Website công khai**) không tự gọi `/discovery/preflight`; màn hình mở trình duyệt chỉ kích hoạt khi chọn **Cần đăng nhập**.
+  - **Luồng đăng nhập FE (`creator.tsx`, `entry.tsx`, `flow.tsx`):**
+    - **Chế độ Automation:** Đã bỏ nút chọn `Công khai / Cần đăng nhập` trên thanh nhập liệu; khi bấm chạy cho URL mới, hệ thống hiển thị **câu hỏi gợi ý dạng tin nhắn đoạn chat** kèm các nút chọn nhanh gọn nhẹ (`.local-p1-auto-chat-thread` / `.local-p1-auto-reply-pill`) ngay trong không gian Automation:
+      - *Website này có cần đăng nhập không?* → Nếu chọn **Không cần đăng nhập**, chạy tự động một mạch cào → PKB → kịch bản → xuất video.
+      - Nếu chọn **Cần đăng nhập**, giữ nguyên trong đoạn chat Automation (`useAutoChatWorkspace` giữ cả khi `session.loginRequired = true`), tự động mở cửa sổ Chrome thật (`startAuthenticatedAutomation` → `POST /login/browser`) và hiển thị nút **Đã đăng nhập, chạy tự động** + **Mở lại Chrome** + **Chọn lại**; khi bấm hoàn tất sẽ tự chạy `POST /login/ai-tour` (nếu chưa quay sẵn clip và không còn ở trang đăng nhập) + `POST /login/finish` rồi chạy tiếp hết luồng Automation.
+    - **Chế độ Thủ công:** Giữ nguyên chọn `Website công khai` vs `Cần đăng nhập` ở Bước 1 (Intake) và bảng điều khiển Chrome thật (ghi thủ công + AI UI Tour) ở Bước 2.
   - **Chrome thật (CDP), Quay video thô hợp nhất & Tách cảnh kèm Smart-Zoom chọn lọc (`worker/auth/browser.py`, `worker/auth/tour.py`, `worker/auth/playbooks.py`, `worker/auth/slicer.py`):**
     - Mở trực tiếp Google Chrome thật trên máy với hồ sơ bền vững `<local_auth_dir>/chrome-profile` (không gắn `--enable-automation` nên Google không chặn đăng nhập) hoặc gắn vào `cdp_url` ngoài đang mở sẵn (`http://127.0.0.1:9222`).
     - **Bộ 4 mẫu thao tác theo nhóm sản phẩm (`playbooks.py`) + Gemini Vision (`gemini-4-hydrogen`):** Hỗ trợ `auto` (`detect_playbook_from_dom` tự nhận diện từ DOM và cho phép Gemini Vision xác nhận/điều chỉnh qua ảnh chụp) hoặc chọn tay 4 nhóm: `ai-workspace` (AI Workspace / Chat Studio), `saas-dashboard` (SaaS Dashboard / Quản trị), `creative-editor` (Creative / Editor Tool), `landing-product` (Landing Page / Showcase); mỗi mẫu kèm chiến lược vùng, câu gõ mẫu an toàn và ví dụ JSON few-shot riêng trước khi bật `CdpScreencastRecorder`.
@@ -93,6 +97,21 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 ---
 
 ## 2. Nhật ký công việc đã làm (Session Log)
+
+### 2026-12-09 (lần 1) — Bỏ nút `Công khai / Cần đăng nhập` trên thanh chat Automation và chuyển sang hỏi đăng nhập ngay trong đoạn chat (nhánh `feat/automation-chat-login-prompt`)
+- **Tóm tắt:**
+  - **Frontend gỡ nút `Công khai / Cần đăng nhập` & xử lý hỏi đăng nhập gọn trong đoạn chat Automation (`creator.tsx`, `entry.tsx`, `flow.tsx`, `studio.css`, `local-p1.css`, `i18n.ts`, `tests/feedback.test.mjs`):**
+    - Gỡ bỏ hoàn toàn nút `.composer-url-access-pill` (`Công khai / Cần đăng nhập`), state `p1RequiresLogin` và CSS tương ứng khỏi thanh nhập liệu Automation (`creator.tsx`, `entry.tsx`, `studio.css`).
+    - Trên **Automation (`flow.tsx`)**, khi bấm tạo/chạy cho URL mới, hiển thị câu hỏi gợi ý dạng tin nhắn đoạn chat (`.local-p1-auto-chat-thread` / `.local-p1-auto-reply-pill`): *Website này có cần đăng nhập không?*
+      - Chọn **Không cần đăng nhập** → chạy tự động một mạch toàn bộ luồng cào → PKB → kịch bản → xuất video như bình thường.
+      - Chọn **Cần đăng nhập** → giữ nguyên trong giao diện đoạn chat Automation (`useAutoChatWorkspace` vẫn bật khi `session.loginRequired = true`), tự động mở Chrome thật (`startAuthenticatedAutomation` → `POST /login/browser`) và hiển thị 3 nút pill ngay trong chat (**Đã đăng nhập, chạy tự động**, **Mở lại Chrome** / **Mở Chrome thật**, **Chọn lại**). Khi người dùng bấm **Đã đăng nhập, chạy tự động**, `finishLogin()` tự chạy `POST /login/ai-tour` (nếu chưa quay sẵn clip và không còn ở màn hình login), gọi `POST /login/finish` rồi chạy tiếp luồng Automation.
+    - Theo quyết định của người dùng (bỏ tùy chọn *không thao tác* vì cần thao tác mới biết các trang bên trong web có gì), đã hoàn nguyên toàn bộ phần `view_only` / `interaction_mode` trên Backend (`git checkout HEAD -- AI-review-BE`) và gỡ phần chọn chế độ tương tác tương ứng trên Frontend (`sessions.ts`, `flow.tsx`, `local-p1.css`, `i18n.ts`).
+    - Giữ đầy đủ bản dịch 5 ngôn ngữ (`vi`, `en`, `zh`, `hi`, `es`) cho các câu hỏi & nút trong đoạn chat Automation ở `i18n.ts` và kiểm tra trong `tests/feedback.test.mjs`.
+- **File sửa:** `AI-review-FE/src/features/studio/{creator.tsx,i18n.ts}`, `AI-review-FE/src/features/p1-local/{entry.tsx,flow.tsx,local-p1.css}`, `AI-review-FE/src/app/studio.css`, `AI-review-FE/tests/feedback.test.mjs`, `memory.md` (`AI-review-BE` và `sessions.ts` sạch so với `HEAD`).
+- **Kết quả kiểm tra:**
+  - Backend (sau hoàn nguyên): `pytest tests/test_auth_tour.py` (**14 passed, 0 failed**).
+  - Frontend: `tsc.cmd --noEmit` (với `NODE_OPTIONS=--max-old-space-size=4096`, **0 errors**), `eslint.cmd` trên `creator.tsx`, `i18n.ts`, `entry.tsx`, `sessions.ts`, `flow.tsx` (**0 errors**, còn 2 warning `exhaustive-deps` có sẵn ở `flow.tsx`), `corepack pnpm test` (**59 passed, 0 failed**).
+- **Lưu ý còn mở:** Chưa chạy `pnpm build` để tránh xung đột `.next` nếu dev server đang chạy; chưa kiểm tra end-to-end với một website thật cần đăng nhập qua Chrome.
 
 ### 2026-12-08 (lần 1) — Sửa điều hướng đăng nhập tài khoản Admin về Dashboard `/admin/users` & tối ưu triệt để độ trễ/lag khi click trang Admin (nhánh `fix/admin-login-and-performance`)
 - **Tóm tắt:**

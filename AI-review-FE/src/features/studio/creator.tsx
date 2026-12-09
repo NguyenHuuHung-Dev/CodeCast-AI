@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent, type ChangeEvent } from "react";
-import { Plus, Play, Mic, AudioLines, Zap, ChevronDown } from "lucide-react";
+import { Plus, Play, Mic, AudioLines, Zap } from "lucide-react";
 import { useWorkspace } from "@/features/content-factory/workspace-provider";
 import { latestKnowledge } from "@/features/content-factory/model";
 import { useStudio } from "./provider";
@@ -32,7 +32,6 @@ export type P1StartExtra = {
   sfxSource?: "elevenlabs-fresh" | "default";
   scriptLanguage?: UiLanguage;
   includeProductDemo?: boolean;
-  requiresLogin?: boolean;
   ownerContext?: string;
 };
 
@@ -43,7 +42,7 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
   const { projects } = useWorkspace();
   const { account } = useAuth();
   const processing = useProductProcessing();
-  const { t, number, videoView, language, workflowMode, composerStyle } = usePreferences();
+  const { t, number, videoView, language, workflowMode } = usePreferences();
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
@@ -62,7 +61,6 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
   const [countInput, setCountInput] = useState<string | null>(null);
   const [p1AudioMode, setP1AudioMode] = useState<"music-sfx" | "voiceover">("music-sfx");
   const [p1SfxSource, setP1SfxSource] = useState<"elevenlabs-fresh" | "default">("elevenlabs-fresh");
-  const [p1RequiresLogin, setP1RequiresLogin] = useState(false);
   const [p1ScriptLangChoice, setP1ScriptLangChoice] = useState<UiLanguage | null>(null);
   const scriptLanguageOptions = getScriptLanguageOptions(language);
   const effectiveScriptLang = resolveEffectiveScriptLanguage(p1ScriptLangChoice, language);
@@ -244,7 +242,6 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
           sfxSource: (!p1Cap?.usesTtsVoice || (p1Cap?.audioModeToggle && p1AudioMode === "music-sfx")) ? p1SfxSource : undefined,
           scriptLanguage: effectiveScriptLang,
           includeProductDemo: effectiveIncludeProductDemo,
-          requiresLogin: workflowMode === "automation" ? p1RequiresLogin : undefined,
           ownerContext: draft.notes.trim() || undefined,
         },
       );
@@ -405,20 +402,6 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
             <div className="composer-url-row">
               <label className="sr-only" htmlFor="source-url">{t("Link sản phẩm (bắt buộc)", "Product link (required)")}</label>
               <input id="source-url" type="text" inputMode="url" value={draft.sourceUrl} onChange={e => update({ sourceUrl: e.target.value, productReview: null, preparedUrl: "" })} placeholder={t("Dán link sản phẩm · bắt buộc", "Paste a product link · required")} required />
-              {!projectId && localP1Start && workflowMode === "automation" && composerStyle === "dock" && (
-                <label className={`composer-url-access-pill${p1RequiresLogin ? " is-auth" : ""}`} title={t("Truy cập URL", "URL access")}>
-                  <span className="composer-url-access-label">{p1RequiresLogin ? t("Cần đăng nhập", "Login required") : t("Công khai", "Public")}</span>
-                  <ChevronDown size={12} aria-hidden="true" />
-                  <select
-                    aria-label={t("Truy cập URL", "URL access")}
-                    value={p1RequiresLogin ? "authenticated" : "public"}
-                    onChange={e => setP1RequiresLogin(e.target.value === "authenticated")}
-                  >
-                    <option value="public">{t("Công khai", "Public")}</option>
-                    <option value="authenticated">{t("Cần đăng nhập", "Login required")}</option>
-                  </select>
-                </label>
-              )}
             </div>
             {localP1Start && (
               <>
@@ -442,20 +425,6 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
           <div className="compact-composer-actions">
             <div className="attachment-action"><button type="button" className="attach-button" aria-label={t("Thêm ảnh hoặc tài liệu tham khảo", "Add reference images or documents")} title={t("Thêm ảnh hoặc tài liệu tham khảo", "Add reference images or documents")} onClick={() => uploadRef.current?.click()}><Plus size={21} /></button><input ref={uploadRef} className="file-upload-input" type="file" aria-label={t("Tệp tham khảo", "Reference files")} accept={referenceAccept} multiple onChange={upload} /><button type="button" className="composer-custom-button" disabled={!validSource} title={validSource ? t("Xem thông tin sản phẩm và cấu hình", "Review product information and configuration") : t("Nhập link sản phẩm hợp lệ để mở Chi tiết", "Enter a valid product link to open Details")} onClick={openDetails}>{t("Chi tiết", "Details")} ↗</button>{uploading && <small role="status">{t("Đang thêm tệp…", "Adding files…")}</small>}</div>
             <div className="compact-build-controls">
-              {!projectId && localP1Start && workflowMode === "automation" && composerStyle !== "dock" && (
-                <label className={`composer-url-access-pill${p1RequiresLogin ? " is-auth" : ""}`} title={t("Truy cập URL", "URL access")}>
-                  <span className="composer-url-access-label">{p1RequiresLogin ? t("Cần đăng nhập", "Login required") : t("Công khai", "Public")}</span>
-                  <ChevronDown size={12} aria-hidden="true" />
-                  <select
-                    aria-label={t("Truy cập URL", "URL access")}
-                    value={p1RequiresLogin ? "authenticated" : "public"}
-                    onChange={e => setP1RequiresLogin(e.target.value === "authenticated")}
-                  >
-                    <option value="public">{t("Công khai", "Public")}</option>
-                    <option value="authenticated">{t("Cần đăng nhập", "Login required")}</option>
-                  </select>
-                </label>
-              )}
               <span className="composer-auto-badge" title={t("AI sẽ tự chọn cách dựng phù hợp. Hiện đang là bản mẫu giao diện.", "AI will choose a suitable production approach. This is currently a UI demo.")}>{localP1Start && workflowMode === "automation" ? t("Automation", "Automation") : t("AI tự chọn", "AI auto")}</span>
               <button type="button" className="composer-mic-button" aria-label={t("Nhập bằng giọng nói", "Voice input")} title={t("Nhập bằng giọng nói", "Voice input")} aria-haspopup="dialog" onClick={openVoice}><Mic size={18} /></button>
               <button type="submit" className="compact-send-button" aria-label={t("Tạo video", "Create video")} title={localP1Start ? (workflowMode === "automation" ? `${t("Chạy tự động ra video", "Run end-to-end automation")} · ${number(estimate)} token` : `${t("Mở quy trình 6 bước thủ công", "Open 6-step manual flow")} · ${number(estimate)} token`) : `${t("Tạo video", "Create video")} · ${number(estimate)} token`} disabled={!validSource || !user.active || !validCountInput || (localP1Start ? (workflowMode === "automation" && estimate > user.tokens) : estimate > user.tokens)}>{localP1Start && workflowMode === "automation" ? <Zap size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" />}<span>{localP1Start && workflowMode === "automation" ? t("Tự động", "Auto run") : t("Tạo", "Create")}</span></button>

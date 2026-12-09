@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
-import { Globe, Lock, RotateCcw, Sparkles, Zap, Check, ArrowRight, AudioLines, Pause, Play, Square, Download, SlidersHorizontal, Search, Layers, Video, Camera } from "lucide-react";
+import { ArrowLeft, ArrowRight, AudioLines, Camera, Check, Download, Globe, Layers, Lock, Pause, Play, RotateCcw, Search, SlidersHorizontal, Sparkles, Square, Video, Zap } from "lucide-react";
 import "./local-p1.css";
 import { Wave3DCanvas } from "./wave-3d";
 import { getP1AccessToken, p1AuthHeaders, p1MediaUrl, recoverOrClearStaleP1Session } from "./auth";
@@ -790,6 +790,24 @@ const AUTO_PHASE_META: Record<AutoPhase, { range: readonly [number, number]; cap
   done: { range: [100, 100], captionVi: "Video đã sẵn sàng.", captionEn: "Video is ready." },
 };
 
+type AutoPromptStep = "none" | "ask_login";
+type PendingAutoConfig = {
+  targetUrl: string;
+  targetTemplate: string;
+  targetRatio: string;
+  targetResolution: string;
+  targetDuration: number;
+  targetCount: number;
+  targetVoice: string;
+  targetAudioMode?: KineticAudioMode;
+  targetSfxSource?: SfxSourceMode;
+  targetScriptLanguage?: UiLanguage;
+  targetIncludeProductDemo?: boolean;
+  targetGoal?: string;
+  targetAudience?: string;
+  targetOwnerContext?: string;
+};
+
 type TourPlaybookId = "auto" | "ai-workspace" | "saas-dashboard" | "creative-editor" | "landing-product";
 type SceneClipSummary = {
   id: string;
@@ -823,6 +841,7 @@ const AI_TOUR_PLAYBOOK_LABELS: Record<string, string> = {
   "saas-dashboard": "SaaS Dashboard",
   "creative-editor": "Creative Editor",
   "landing-product": "Landing Page",
+  "view-only": "Mở trang & cuộn",
 };
 
 function formatClock(totalSeconds: number): string {
@@ -868,6 +887,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const [videoGoal, setVideoGoal] = useState("brand");
   const [manualLogin, setManualLogin] = useState(false);
   const [discoveryMode, setDiscoveryMode] = useState<"public" | "authenticated">("public");
+  const [autoPromptStep, setAutoPromptStep] = useState<AutoPromptStep>("none");
+  const [pendingAutoConfig, setPendingAutoConfig] = useState<PendingAutoConfig | null>(null);
   const [enableResearch, setEnableResearch] = useState(true);
   const [researchFocus, setResearchFocus] = useState("");
   const [researchUrlsText, setResearchUrlsText] = useState("");
@@ -1065,6 +1086,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         videoJobId: undefined,
       });
       setAutoRunning(false);
+      setAutoPromptStep("none");
+      setPendingAutoConfig(null);
       setAutoBatchTotal(1);
       setAutoBatchCurrent(1);
       setBusy(false);
@@ -1152,7 +1175,6 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             sfxSource?: SfxSourceMode;
             scriptLanguage?: UiLanguage;
             includeProductDemo?: boolean;
-            requiresLogin?: boolean;
             ownerContext?: string;
             autoRun?: boolean;
           } | null;
@@ -1187,32 +1209,27 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             if (intake.ownerContext) {
               setOwnerContext(intake.ownerContext);
             }
-            if (typeof intake.requiresLogin === "boolean") {
-              setManualLogin(intake.requiresLogin);
-              setDiscoveryMode(intake.requiresLogin ? "authenticated" : "public");
-            }
             localStorage.setItem(VIDEO_PREFS_KEY, JSON.stringify({ template: resolvedTpl, ratio: resolvedRatio, resolution: resolvedRes, transition: DEFAULT_VIDEO_PREFS.transition, voice: resolvedVoice }));
             if (intake.autoRun && !autoRunStartedRef.current) {
               autoRunStartedRef.current = true;
               localStorage.setItem(INTAKE_KEY, JSON.stringify({ ...intake, autoRun: false }));
-              if (intake.requiresLogin) {
-                void startAuthenticatedAutomation(intake.url, intake.ownerContext ?? "");
-              } else {
-                void runAutomationPipeline({
-                  targetUrl: intake.url,
-                  targetTemplate: resolvedTpl,
-                  targetRatio: resolvedRatio,
-                  targetResolution: resolvedRes,
-                  targetDuration: intake.duration || 42,
-                  targetCount: resolvedCount,
-                  targetVoice: resolvedVoice,
-                  targetAudioMode: intake.audioMode,
-                  targetSfxSource: intake.sfxSource,
-                  targetScriptLanguage: resolvedIntakeLang,
-                  targetIncludeProductDemo: intake.includeProductDemo,
-                  targetOwnerContext: intake.ownerContext,
-                });
-              }
+              setAutoSubmittedUrl(intake.url);
+              setStage("crawl");
+              setPendingAutoConfig({
+                targetUrl: intake.url,
+                targetTemplate: resolvedTpl,
+                targetRatio: resolvedRatio,
+                targetResolution: resolvedRes,
+                targetDuration: intake.duration || 42,
+                targetCount: resolvedCount,
+                targetVoice: resolvedVoice,
+                targetAudioMode: intake.audioMode,
+                targetSfxSource: intake.sfxSource,
+                targetScriptLanguage: resolvedIntakeLang,
+                targetIncludeProductDemo: intake.includeProductDemo,
+                targetOwnerContext: intake.ownerContext,
+              });
+              setAutoPromptStep("ask_login");
             }
           }
         }
@@ -2807,6 +2824,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     setStage("crawl");
     setDiscoveryMode("authenticated");
     setManualLogin(true);
+    setAutoPromptStep("none");
     setUrl(cleanUrl);
     if (note) setOwnerContext(note);
     try {
@@ -2838,9 +2856,19 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         loginReason: "owner_requested",
         autoContinueAfterLogin: true,
       });
-      setStatus("Website cần đăng nhập. Hãy đăng nhập trên Chrome rồi xác nhận để Automation tự chạy tiếp.");
+      setStatus("Website cần đăng nhập. Đang mở Chrome thật…");
+      try {
+        const opened = await post<Json>(`products/${productId}/login/browser`, {
+          login_url: cleanUrl,
+          use_chrome_profile: useChromeProfile,
+          cdp_url: customCdpUrl.trim() || null,
+        });
+        applyChromeStatus(opened);
+      } catch (openErr) {
+        setError(message(openErr));
+      }
     } catch (cause) {
-      setStage("intake");
+      setAutoPromptStep("ask_login");
       setError(message(cause));
     } finally {
       setBusy(false);
@@ -2851,31 +2879,65 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     if (!session.productId) return;
     clearError(); setBusy(true);
     try {
+      const shouldAutoContinue = workflowMode === "automation" || Boolean(session.autoContinueAfterLogin);
+      if (shouldAutoContinue && !hasRawRecording && browserOpen) {
+        const looksLikeLogin =
+          /(^|\/)(log-?in|sign-?in|signin|auth|account\/login|dang-?nhap)(\/|$|\.)/i.test(browserUrl) ||
+          /accounts\.google\.com|login\.microsoftonline\.com|auth0\.com/i.test(browserUrl);
+        if (!looksLikeLogin) {
+          setAiTourRunning(true);
+          try {
+            await post<Json>(`products/${session.productId}/login/ai-tour`, {
+              focus: aiTourFocus.trim() || null,
+              max_steps: 8,
+              playbook: "auto",
+              auto_stop: true,
+              privacy_blur: privacyBlur,
+              enable_smart_zoom: true,
+              slice_clips: true,
+              playback_speed: aiTourPlaybackSpeed,
+            });
+          } catch {
+            // Tiếp tục hoàn tất đăng nhập kể cả khi trang chặn tour tự động
+          } finally {
+            setAiTourRunning(false);
+          }
+        }
+      }
       const result = await post<Json>(`products/${session.productId}/login/finish`, {});
       if (!result.authenticated) throw new Error("Trang vẫn đang ở màn hình đăng nhập. Hãy đăng nhập xong rồi xác nhận lại.");
       const authSessionId = text(result.auth_session_id);
       resetChromeSessionState();
-      const shouldAutoContinue = workflowMode === "automation" || Boolean(session.autoContinueAfterLogin);
       save({ authSessionId, loginRequired: false, autoContinueAfterLogin: false });
       if (shouldAutoContinue) {
         const cap = templateCapability(template);
+        const cfg = pendingAutoConfig;
+        setPendingAutoConfig(null);
+        setAutoPromptStep("none");
         setBusy(false);
-        await runAutomationPipeline({
-          targetUrl: session.url || url,
-          targetTemplate: template,
-          targetRatio: cap.lockedRatio ?? ratio,
-          targetResolution: resolution,
-          targetDuration: resolveTemplateDuration(template, requestedDuration),
-          targetCount: autoVideoCount,
-          targetVoice: voice,
-          targetAudioMode: cap.audioModeToggle ? kineticAudioMode : undefined,
-          targetSfxSource: (!cap.usesTtsVoice || (cap.audioModeToggle && kineticAudioMode === "music-sfx")) ? sfxSource : undefined,
-          targetScriptLanguage: effectiveScriptLanguage,
-          targetGoal: videoGoal,
-          targetAudience: audience,
-          targetOwnerContext: session.ownerContext ?? ownerContext,
-          targetAuthSessionId: authSessionId,
-        });
+        await runAutomationPipeline(
+          cfg
+            ? {
+                ...cfg,
+                targetAuthSessionId: authSessionId,
+              }
+            : {
+                targetUrl: session.url || url,
+                targetTemplate: template,
+                targetRatio: cap.lockedRatio ?? ratio,
+                targetResolution: resolution,
+                targetDuration: resolveTemplateDuration(template, requestedDuration),
+                targetCount: autoVideoCount,
+                targetVoice: voice,
+                targetAudioMode: cap.audioModeToggle ? kineticAudioMode : undefined,
+                targetSfxSource: (!cap.usesTtsVoice || (cap.audioModeToggle && kineticAudioMode === "music-sfx")) ? sfxSource : undefined,
+                targetScriptLanguage: effectiveScriptLanguage,
+                targetGoal: videoGoal,
+                targetAudience: audience,
+                targetOwnerContext: session.ownerContext ?? ownerContext,
+                targetAuthSessionId: authSessionId,
+              },
+        );
         return;
       }
       await runCrawl(session.productId, authSessionId);
@@ -3102,18 +3164,27 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
 
   async function start(event: FormEvent) {
     event.preventDefault();
-    if (workflowMode === "automation" && discoveryMode === "public" && !manualLogin) {
-      await runAutomationPipeline({
-        targetUrl: url,
+    if (workflowMode === "automation") {
+      const cap = templateCapability(template);
+      clearError();
+      setAutoSubmittedUrl(url.trim());
+      setPendingAutoConfig({
+        targetUrl: url.trim(),
         targetTemplate: template,
-        targetRatio: ratio,
+        targetRatio: cap.lockedRatio ?? ratio,
         targetResolution: resolution,
-        targetDuration: requestedDuration,
+        targetDuration: resolveTemplateDuration(template, requestedDuration),
+        targetCount: effectiveAutoCount,
         targetVoice: voice,
+        targetAudioMode: cap.audioModeToggle ? kineticAudioMode : undefined,
+        targetSfxSource: (!cap.usesTtsVoice || (cap.audioModeToggle && kineticAudioMode === "music-sfx")) ? sfxSource : undefined,
+        targetScriptLanguage: effectiveScriptLanguage,
         targetGoal: videoGoal,
         targetAudience: audience,
         targetOwnerContext: ownerContext,
       });
+      setAutoPromptStep("ask_login");
+      setStage("crawl");
       return;
     }
     clearError(); setBusy(true); setStage("crawl");
@@ -4021,6 +4092,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     sessionRef.current = target;
     designSuggestedForRef.current = "";
     setAutoRunning(false);
+    setAutoPromptStep("none");
+    setPendingAutoConfig(null);
     setAutoBatchTotal(1);
     setAutoBatchCurrent(1);
     setBusy(false);
@@ -4155,7 +4228,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const autoProgressPct = autoPhase === "done"
     ? 100
     : Math.min(maxPct, Math.round(minPct + (maxPct - minPct) * (1 - Math.exp(-autoElapsedSec / 26))));
-  const useAutoChatWorkspace = autoRunning || (workflowMode === "automation" && !session.loginRequired && stage !== "intake");
+  const useAutoChatWorkspace =
+    autoRunning ||
+    autoPromptStep !== "none" ||
+    (workflowMode === "automation" && stage !== "intake");
   const displayAutoUrl = autoSubmittedUrl || session.url || url;
   const autoLiveCaption = uiLanguage === "vi"
     ? ((status ? status.replace(/^Automation:\s*/i, "") : "") || phaseMeta.captionVi)
@@ -4201,11 +4277,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       setUpgradeGate({ requiredPlan: autoEnt.requiredPlan, violations: autoEnt.violations });
       return;
     }
-    if (discoveryMode === "authenticated" || manualLogin) {
-      void startAuthenticatedAutomation(normalized, ownerContext);
-      return;
-    }
-    void runAutomationPipeline({
+    const nextConfig: PendingAutoConfig = {
       targetUrl: normalized,
       targetTemplate: template,
       targetRatio: cap.lockedRatio ?? ratio,
@@ -4219,12 +4291,24 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       targetGoal: videoGoal,
       targetAudience: audience,
       targetOwnerContext: ownerContext,
-    });
+    };
+    if (normalized !== (session.url || "").trim() || !session.pkbVersion) {
+      clearError();
+      setAutoSubmittedUrl(normalized);
+      setPendingAutoConfig(nextConfig);
+      setAutoPromptStep("ask_login");
+      setStage("crawl");
+      return;
+    }
+    void runAutomationPipeline(nextConfig);
   }
 
   function openManualStudio() {
+    setAutoPromptStep("none");
     setWorkflowMode("manual");
-    if (stage === "done" && session.scriptRevision) {
+    if (!session.productId) {
+      setStage("intake");
+    } else if (stage === "done" && session.scriptRevision) {
       retryProduction();
     }
   }
@@ -4245,10 +4329,34 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       crawlJob?.status === "queued" || crawlJob?.status === "running" ||
       videoJob?.status === "queued" || videoJob?.status === "running";
     const showCompletedVideo = !autoRunning && stage === "done" && Boolean(videoJob) && Boolean(qa.passed) && Boolean(session.videoJobId);
-    const showAutoError = !autoRunning && !resumingProject && (Boolean(error) || (stage === "done" && Boolean(videoJob) && !qa.passed));
+    const showAutoError = !autoRunning && !resumingProject && !session.loginRequired && (Boolean(error) || (stage === "done" && Boolean(videoJob) && !qa.passed));
     const showGeneratingFrame = autoRunning || hasActiveBackendJob;
-    const showAutoPaused = !resumingProject && !showGeneratingFrame && !showCompletedVideo && !showAutoError && autoCompletedVideos.length === 0;
+    const showAutoPaused = autoPromptStep === "none" && !session.loginRequired && !resumingProject && !showGeneratingFrame && !showCompletedVideo && !showAutoError && autoCompletedVideos.length === 0;
     const isActiveTileVertical = effectiveAutoUiRatio === "9:16";
+    const activePendingConfig: PendingAutoConfig = {
+      targetUrl: (() => {
+        try {
+          return normalizeSource(url);
+        } catch {
+          return pendingAutoConfig?.targetUrl || url.trim();
+        }
+      })(),
+      targetTemplate: template,
+      targetRatio: effectiveAutoUiRatio,
+      targetResolution: resolution,
+      targetDuration: effectiveAutoDuration,
+      targetCount: effectiveAutoCount,
+      targetVoice: voice,
+      targetAudioMode: autoCap.audioModeToggle ? kineticAudioMode : pendingAutoConfig?.targetAudioMode,
+      targetSfxSource: (!autoCap.usesTtsVoice || (autoCap.audioModeToggle && kineticAudioMode === "music-sfx"))
+        ? sfxSource
+        : pendingAutoConfig?.targetSfxSource,
+      targetScriptLanguage: effectiveScriptLanguage,
+      targetIncludeProductDemo: pendingAutoConfig?.targetIncludeProductDemo,
+      targetGoal: pendingAutoConfig?.targetGoal ?? videoGoal,
+      targetAudience: pendingAutoConfig?.targetAudience ?? audience,
+      targetOwnerContext: ownerContext.trim() || pendingAutoConfig?.targetOwnerContext || "",
+    };
 
     const galleryVideos = (() => {
       const items = [...autoCompletedVideos];
@@ -4307,6 +4415,109 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                   <span>{getUiLanguageLabel(effectiveScriptLanguage)}</span>
                   {!autoCap.usesTtsVoice && autoCap.audioBadge && <span>{template === "music-mv" ? t("Nhạc AI / Upload", "AI / Upload Music") : t("Chỉ nhạc + SFX", "Music + SFX only")}</span>}
                   {autoCap.audioModeToggle && <span>{kineticAudioMode === "voiceover" ? t("Giọng đọc + Nhạc", "Voiceover + Music") : t("Nhạc + SFX", "Music + SFX")}</span>}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {autoPromptStep === "ask_login" && !autoRunning && (
+            <div className="local-p1-auto-chat-thread" aria-live="polite">
+              <div className="local-p1-auto-chat-msg">
+                <p>{t("Website này có cần đăng nhập không?", "Does this website require login?")}</p>
+                <div className="local-p1-auto-quick-replies">
+                  <button
+                    type="button"
+                    className="local-p1-auto-reply-pill"
+                    disabled={busy || !activePendingConfig.targetUrl}
+                    onClick={() => {
+                      setAutoPromptStep("none");
+                      setDiscoveryMode("public");
+                      setManualLogin(false);
+                      void runAutomationPipeline(activePendingConfig);
+                    }}
+                  >
+                    {t("Không cần đăng nhập", "No login needed")}
+                  </button>
+                  <button
+                    type="button"
+                    className="local-p1-auto-reply-pill"
+                    disabled={busy || !activePendingConfig.targetUrl}
+                    onClick={() => {
+                      setAutoPromptStep("none");
+                      void startAuthenticatedAutomation(
+                        activePendingConfig.targetUrl,
+                        activePendingConfig.targetOwnerContext ?? "",
+                      );
+                    }}
+                  >
+                    {t("Cần đăng nhập", "Login required")}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {autoPromptStep === "none" && Boolean(session.loginRequired) && !autoRunning && (
+            <div className="local-p1-auto-chat-thread" aria-live="polite">
+              <div className="local-p1-auto-chat-msg is-past">
+                <p>{t("Website này có cần đăng nhập không?", "Does this website require login?")}</p>
+              </div>
+              <div className="local-p1-auto-prompt-row">
+                <span className="user-message local-p1-auto-chat-user-chip">
+                  {t("Cần đăng nhập", "Login required")}
+                </span>
+              </div>
+              <div className="local-p1-auto-chat-msg">
+                <p>
+                  {aiTourRunning
+                    ? t("Đang tự động quay giao diện & thu thập dữ liệu trên Chrome…", "Automatically recording UI & collecting data in Chrome…")
+                    : busy && !browserOpen
+                      ? t("Đang mở Chrome thật để bạn đăng nhập…", "Opening real Chrome for you to sign in…")
+                      : browserOpen
+                        ? t(
+                            "Chrome đã mở. Hãy đăng nhập và vào đúng trang sản phẩm, rồi bấm nút bên dưới để hệ thống tự thao tác quay giao diện và dựng video.",
+                            "Chrome is open. Sign in and open the product page, then click below so the system can explore, record, and auto-create your video.",
+                          )
+                        : t(
+                            "Bấm mở Chrome để đăng nhập vào website, sau đó bấm tiếp tục chạy tự động.",
+                            "Open Chrome to sign in to the website, then continue automatic video creation.",
+                          )}
+                </p>
+                {error && (
+                  <p className="local-p1-auto-chat-error" role="alert">{error}</p>
+                )}
+                <div className="local-p1-auto-quick-replies">
+                  <button
+                    type="button"
+                    className="local-p1-auto-reply-pill is-primary"
+                    disabled={busy || aiTourRunning || !browserOpen}
+                    onClick={() => void finishLogin()}
+                  >
+                    {(busy || aiTourRunning) && <span className="local-p1-spinner" aria-hidden="true" />}
+                    {t("Đã đăng nhập, chạy tự động", "Signed in, run automatically")}
+                  </button>
+                  <button
+                    type="button"
+                    className="local-p1-auto-reply-pill"
+                    disabled={busy || aiTourRunning}
+                    onClick={() => void openLogin()}
+                  >
+                    {browserOpen ? t("Mở lại Chrome", "Reopen Chrome") : t("Mở Chrome thật", "Open real Chrome")}
+                  </button>
+                  <button
+                    type="button"
+                    className="local-p1-auto-reply-back"
+                    disabled={busy || aiTourRunning}
+                    onClick={() => {
+                      resetChromeSessionState();
+                      save({ loginRequired: false, autoContinueAfterLogin: false });
+                      clearError();
+                      setAutoPromptStep("ask_login");
+                    }}
+                  >
+                    <ArrowLeft size={13} strokeWidth={2} aria-hidden="true" />
+                    <span>{t("Chọn lại", "Choose again")}</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -5180,8 +5391,25 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       </div>
 
       <div className="local-p1-actions">
+        {session.autoContinueAfterLogin && (
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={busy || aiTourRunning || isRecording}
+            onClick={() => {
+              resetChromeSessionState();
+              save({ loginRequired: false, autoContinueAfterLogin: false });
+              setAutoPromptStep("ask_login");
+            }}
+          >
+            <ArrowLeft size={14} strokeWidth={2} aria-hidden="true" />
+            {t("Chọn lại chế độ", "Change mode")}
+          </button>
+        )}
         <button type="button" className="primary-button" onClick={finishLogin} disabled={busy}>
-          {t("Hoàn tất & đưa vào cào dữ liệu →", "Finish & start crawling →")}
+          {session.autoContinueAfterLogin
+            ? t("Hoàn tất & tiếp tục tự động tạo video →", "Finish & continue auto video →")
+            : t("Hoàn tất & đưa vào cào dữ liệu →", "Finish & start crawling →")}
         </button>
       </div>
     </section>}
