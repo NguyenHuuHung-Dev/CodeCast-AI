@@ -22,6 +22,7 @@ export function accountFromUser(user: AuthUser): Account {
 }
 
 export function loginDestination(next: string | null, role: Account["role"]) {
+  if (next === "/about#feedback") return next;
   if (role === "admin") {
     if (next === "/admin") return "/admin/users";
     if (next?.startsWith("/admin/")) return next;
@@ -29,4 +30,5 @@ export function loginDestination(next: string | null, role: Account["role"]) {
   }
   if (next?.startsWith("/creator/")) return next;
   return "/creator/create";
+
 }

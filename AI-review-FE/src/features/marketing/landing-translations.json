@@ -317,7 +317,14 @@
     "News broadcast look with navy backdrop, angled crimson accent, ticker badge & push camera.": "新闻播报风格：深蓝背景、斜切红块、快讯标签与缓推镜头。",
     "Retro Synthwave grid with striped sunset, glowing neon borders, glitch transitions & pop SFX.": "复古合成波网格：条纹落日、霓虹发光边框、故障转场与弹出音效。",
     "8-bit retro game aesthetic with VT323 font, CRT scanlines, notched dialog box & pixel reveal.": "8-bit 复古游戏风：VT323 像素字、CRT 扫描线、对话框与像素转场。",
-    "Split-screen UI demo with live recording on top and synced headline, steps & voice bar below.": "上下分屏演示：上方真实操作录屏，下方同步标题、步骤与语音波形条。"
+    "Split-screen UI demo with live recording on top and synced headline, steps & voice bar below.": "上下分屏演示：上方真实操作录屏，下方同步标题、步骤与语音波形条。",
+    "WE ARE LISTENING": "我们用心倾听",
+    "Share feedback with Reviewlab": "向 Reviewlab 提供反馈",
+    "Share your experience and help us improve.": "分享您的体验，帮助我们改进产品。",
+    "Send feedback": "发送反馈",
+    "Close notification and cancel redirect": "关闭通知并取消跳转",
+    "Please sign in to send feedback.": "请登录后发送反馈。",
+    "Taking you to sign in…": "正在前往登录页面…"
   },
   "hi": {
     "FROM LINK TO VIDEO": "वीडियो के लिंक से",
@@ -637,7 +644,14 @@
     "News broadcast look with navy backdrop, angled crimson accent, ticker badge & push camera.": "नेवी बैकड्रॉप, टिकर बैज और स्मूद पुश कैमरे के साथ न्यूज़ बुलेटिन स्टाइल।",
     "Retro Synthwave grid with striped sunset, glowing neon borders, glitch transitions & pop SFX.": "धारीदार सनसेट, ग्लोइंग नियॉन बॉर्डर और ग्लिच ट्रांज़िशन के साथ रेट्रो सिंथवेव ग्रिड।",
     "8-bit retro game aesthetic with VT323 font, CRT scanlines, notched dialog box & pixel reveal.": "VT323 फ़ॉन्ट, CRT स्कैनलाइन और पिक्सेल रिवील के साथ 8-बिट रेट्रो गेम लुक।",
-    "Split-screen UI demo with live recording on top and synced headline, steps & voice bar below.": "ऊपर असली UI रिकॉर्डिंग और नीचे सिंक हेडलाइन, स्टेप्स व वॉइस बार वाला स्प्लिट स्क्रीन।"
+    "Split-screen UI demo with live recording on top and synced headline, steps & voice bar below.": "ऊपर असली UI रिकॉर्डिंग और नीचे सिंक हेडलाइन, स्टेप्स व वॉइस बार वाला स्प्लिट स्क्रीन।",
+    "WE ARE LISTENING": "हम आपकी सुन रहे हैं",
+    "Share feedback with Reviewlab": "Reviewlab को सुझाव दें",
+    "Share your experience and help us improve.": "अपना अनुभव साझा करें और हमें बेहतर बनाने में मदद करें।",
+    "Send feedback": "प्रतिक्रिया भेजें",
+    "Close notification and cancel redirect": "सूचना बंद करें और रीडायरेक्ट रद्द करें",
+    "Please sign in to send feedback.": "प्रतिक्रिया भेजने के लिए साइन इन करें।",
+    "Taking you to sign in…": "साइन इन पेज पर ले जा रहे हैं…"
   },
   "es": {
     "FROM LINK TO VIDEO": "DEL ENLACE AL VIDEO",
@@ -957,6 +971,13 @@
     "News broadcast look with navy backdrop, angled crimson accent, ticker badge & push camera.": "Estilo noticiero con fondo marino, acento rojo diagonal, cintillo y empuje de cámara.",
     "Retro Synthwave grid with striped sunset, glowing neon borders, glitch transitions & pop SFX.": "Cuadrícula Synthwave retro con sol rayado, bordes neón brillantes y transiciones glitch.",
     "8-bit retro game aesthetic with VT323 font, CRT scanlines, notched dialog box & pixel reveal.": "Estética gamer retro 8-bit con fuente VT323, líneas CRT, cuadro de diálogo y transición píxel.",
-    "Split-screen UI demo with live recording on top and synced headline, steps & voice bar below.": "Pantalla dividida: grabación real arriba y titular, pasos y barra de voz sincronizados abajo."
+    "Split-screen UI demo with live recording on top and synced headline, steps & voice bar below.": "Pantalla dividida: grabación real arriba y titular, pasos y barra de voz sincronizados abajo.",
+    "WE ARE LISTENING": "TE ESCUCHAMOS",
+    "Share feedback with Reviewlab": "Comparte tus comentarios con Reviewlab",
+    "Share your experience and help us improve.": "Comparte tu experiencia y ayúdanos a mejorar.",
+    "Send feedback": "Enviar comentarios",
+    "Close notification and cancel redirect": "Cerrar aviso y cancelar redirección",
+    "Please sign in to send feedback.": "Inicia sesión para enviar comentarios.",
+    "Taking you to sign in…": "Te llevamos al inicio de sesión…"
   }
 }

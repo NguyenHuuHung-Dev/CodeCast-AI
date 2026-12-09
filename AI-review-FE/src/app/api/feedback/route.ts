@@ -15,6 +15,17 @@ import {
 const DATA_DIR = path.resolve(process.cwd(), ".data");
 const STORE_PATH = path.join(DATA_DIR, "feedbacks.json");
 const MAX_STORED_ITEMS = 500;
+const FEEDBACK_LIMIT = 5;
+const FEEDBACK_WINDOW_MS = 60 * 60 * 1000;
+let writeQueue: Promise<void> = Promise.resolve();
+
+async function serializeWrite<T>(action: () => Promise<T>): Promise<T> {
+  const previous = writeQueue;
+  let release!: () => void;
+  writeQueue = new Promise<void>(resolve => { release = resolve; });
+  await previous;
+  try { return await action(); } finally { release(); }
+}
 
 function hasSupabaseConfig(): boolean {
   return Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() && process.env.SUPABASE_SERVICE_ROLE_KEY?.trim());
@@ -93,6 +104,7 @@ function unreadCountOf(items: FeedbackItem[]): number {
 
 export async function GET(request: Request) {
   const caller = await resolveCaller(request);
+  if (!caller.configured) return Response.json({ detail: "Dịch vụ xác thực chưa được cấu hình." }, { status: 503 });
   if (caller.configured) {
     if (!caller.user) {
       return Response.json({ detail: caller.error ?? "Chưa đăng nhập." }, { status: 401 });
@@ -107,9 +119,8 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   const caller = await resolveCaller(request);
-  if (caller.configured && !caller.user) {
-    return Response.json({ detail: caller.error ?? "Vui lòng đăng nhập để gửi phản hồi." }, { status: 401 });
-  }
+  if (!caller.configured) return Response.json({ detail: "Dịch vụ xác thực chưa được cấu hình." }, { status: 503 });
+  if (!caller.user) return Response.json({ detail: caller.error ?? "Vui lòng đăng nhập để gửi phản hồi." }, { status: 401 });
 
   let body: Record<string, unknown>;
   try {
@@ -133,16 +144,16 @@ export async function POST(request: Request) {
       ? authUser.user_metadata.name.trim()
       : "";
   const studioMeta = (authUser?.app_metadata?.studio ?? {}) as { name?: string; planId?: string };
-  const fallbackName = typeof body.userName === "string" && body.userName.trim() ? body.userName.trim().slice(0, 80) : "Người dùng";
-  const fallbackEmail = typeof body.userEmail === "string" && body.userEmail.trim() ? body.userEmail.trim().slice(0, 120) : "";
-  const fallbackPlan = typeof body.planName === "string" && body.planName.trim() ? body.planName.trim().slice(0, 40) : "Free";
+  const fallbackName = "Người dùng";
+
+  const fallbackPlan = typeof studioMeta.planId === "string" ? studioMeta.planId.slice(0, 40) : "Free";
   const pagePath = typeof body.pagePath === "string" ? body.pagePath.trim().slice(0, 200) : "";
 
   const item: FeedbackItem = {
     id: crypto.randomUUID(),
-    userId: authUser?.id ?? "demo",
+    userId: authUser.id,
     userName: (typeof studioMeta.name === "string" && studioMeta.name.trim()) || metaName || fallbackName,
-    userEmail: (authUser?.email ?? "").trim().toLowerCase() || fallbackEmail,
+    userEmail: (authUser.email ?? "").trim().toLowerCase(),
     planName: fallbackPlan,
     category: normalizeCategory(body.category),
     rating: normalizeRating(body.rating),
@@ -154,15 +165,21 @@ export async function POST(request: Request) {
     updatedAt: now,
   };
 
-  const existing = await readStore();
-  const next = [item, ...existing];
-  await writeStore(next);
-
-  return Response.json({ item, unreadCount: unreadCountOf(next) }, { status: 201 });
+  return serializeWrite(async () => {
+    const existing = await readStore();
+    const recent = existing.filter(entry => entry.userId === authUser.id && Date.parse(entry.createdAt) > Date.now() - FEEDBACK_WINDOW_MS);
+    if (recent.length >= FEEDBACK_LIMIT) {
+      return Response.json({ detail: "Bạn đã gửi 5 phản hồi trong một giờ. Vui lòng thử lại sau." }, { status: 429 });
+    }
+    const next = [item, ...existing];
+    await writeStore(next);
+    return Response.json({ item, unreadCount: unreadCountOf(next) }, { status: 201 });
+  });
 }
 
 export async function PATCH(request: Request) {
   const caller = await resolveCaller(request);
+  if (!caller.configured) return Response.json({ detail: "Dịch vụ xác thực chưa được cấu hình." }, { status: 503 });
   if (caller.configured) {
     if (!caller.user) {
       return Response.json({ detail: caller.error ?? "Chưa đăng nhập." }, { status: 401 });
@@ -208,6 +225,7 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   const caller = await resolveCaller(request);
+  if (!caller.configured) return Response.json({ detail: "Dịch vụ xác thực chưa được cấu hình." }, { status: 503 });
   if (caller.configured) {
     if (!caller.user) {
       return Response.json({ detail: caller.error ?? "Chưa đăng nhập." }, { status: 401 });
