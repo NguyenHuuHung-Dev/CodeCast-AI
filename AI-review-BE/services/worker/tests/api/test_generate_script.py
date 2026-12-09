@@ -178,3 +178,88 @@ def test_no_qa_feedback_passes_none(client: TestClient, db: FakeDb, gen: FakeGen
 def test_invalid_qa_feedback_is_422(client: TestClient, gen: FakeGenerator, bad: list) -> None:
     r = client.post(URL, json={**BODY, "qa_feedback": bad}, headers=SERVICE)
     assert r.status_code == 422
+
+
+def test_auto_fills_permitted_assets_from_latest_crawl_when_omitted(
+    client: TestClient, db: FakeDb, gen: FakeGenerator
+) -> None:
+    db.tables["product_knowledge"] = [PKB]
+    db.tables["generation_jobs"] = [
+        {
+            "job_type": "crawl",
+            "status": "completed",
+            "result_manifest": {
+                "assets": [
+                    {
+                        "asset_id": "crawl:screenshot:homepage-top",
+                        "kind": "screenshot",
+                        "allowed_use": ["internal_demo"],
+                        "rights_basis": "Ảnh chụp trang chủ",
+                    }
+                ]
+            },
+        }
+    ]
+    db.rpc_results["create_script_revision"] = 7
+    r = client.post(URL, json=BODY, headers=SERVICE)
+    assert r.status_code == 201 and r.json() == {"revision": 7}
+    expected_assets = [
+        {
+            "asset_id": "crawl:screenshot:homepage-top",
+            "product_id": PRODUCT_ID,
+            "kind": "screenshot",
+            "allowed_use": ["internal_demo"],
+            "rights_basis": "Ảnh chụp trang chủ",
+        }
+    ]
+    assert gen.inputs[0]["permitted_assets"] == expected_assets
+    args = db.last("rpc:create_script_revision")
+    assert args["p_report"]["input"]["permitted_assets"] == expected_assets
+
+
+def test_accepts_pkb_version_alias_and_rejects_extra_fields(
+    client: TestClient, db: FakeDb, gen: FakeGenerator
+) -> None:
+    db.tables["product_knowledge"] = [PKB]
+    db.rpc_results["create_script_revision"] = 2
+    r = client.post(
+        URL, json={"pkb_version": 1, "idempotency_key": "exec2:script"}, headers=SERVICE
+    )
+    assert r.status_code == 201 and r.json() == {"revision": 2}
+    assert db.last("rpc:create_script_revision")["p_knowledge_version"] == 1
+    assert (
+        client.post(
+            URL,
+            json={"pkb_version": 1, "idempotency_key": "exec3:script", "extra_field": 1},
+            headers=SERVICE,
+        ).status_code
+        == 422
+    )
+
+
+def test_specialized_script_schemas_accept_knowledge_version_alias() -> None:
+    from worker.api.schemas import (
+        BrandRibbonScriptRequest,
+        ComposerScriptRequest,
+        ExplainerHostScriptRequest,
+        KineticScriptRequest,
+        LightGrungeScriptRequest,
+        ModularScriptRequest,
+        MusicMvScriptRequest,
+        StompScriptRequest,
+        SwissScriptRequest,
+    )
+
+    for cls in (
+        ModularScriptRequest,
+        KineticScriptRequest,
+        StompScriptRequest,
+        SwissScriptRequest,
+        ComposerScriptRequest,
+        MusicMvScriptRequest,
+        ExplainerHostScriptRequest,
+        BrandRibbonScriptRequest,
+        LightGrungeScriptRequest,
+    ):
+        assert cls.model_validate({"knowledge_version": 3}).pkb_version == 3
+        assert cls.model_validate({"pkb_version": 4}).pkb_version == 4

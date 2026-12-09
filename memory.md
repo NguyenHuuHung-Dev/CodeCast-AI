@@ -98,6 +98,26 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-09 (lần 3) — Khắc phục BUG-01, BUG-03 (SSRF) và BUG-04 từ báo cáo kiểm thử QA Cụm 1
+- **Tóm tắt:**
+  - **BUG-03 (Bảo mật SSRF — `url.py`, `routes.py`, `http.py`, `research/service.py`):**
+    - Bổ sung `validate_public_host` và `validate_public_url` trong `worker/m1/url.py` (tích hợp trực tiếp vào `normalize_product_url`): chặn `localhost`, tên miền `.localhost`/`.local`/`.internal`/`.arpa`, single-label host nội bộ, mọi IPv4/IPv6 private/loopback/link-local/reserved/multicast/unspecified (gồm cả `127.0.0.1`, `169.254.169.254`, `192.168.1.1`, `::1`, `::ffff:127.0.0.1`, IPv4 viết tắt/octal/hex/int); hỗ trợ `resolve_dns=True` trước khi gửi request mạng thật để chống DNS rebinding.
+    - Chặn `research_urls` nội bộ trả HTTP 422 ở `POST /products/{id}/crawl` và `POST /products/{id}/pkb/{version}/research`, đồng thời kiểm tra `resolve_dns=True` trước khi chạy `discovery_preflight`.
+    - Bọc `_SafeRedirectHandler` trong `UrllibHttpClient._get_sync` (`worker/m1/crawl/http.py`) và kiểm tra từng hop redirect thủ công trong `_default_fetch_url` (`worker/m1/research/service.py`, đồng thời hợp nhất `_is_safe_public_url` về `validate_public_url`).
+  - **BUG-01 (Tự động nạp `permitted_assets` & fallback media render — `routes.py`, `ffmpeg.py`):**
+    - Trong `POST /products/{id}/scripts/generate` (`routes.py`), thêm `_permitted_assets_from_crawl`: khi caller bỏ trống `permitted_assets`, tự lấy danh sách tư liệu từ job crawl `completed` gần nhất nạp vào `m2_input`, `build_asset_catalog` và lưu đồng bộ vào `p_report["input"]["permitted_assets"]`.
+    - Trong `render_video` (`worker/render/ffmpeg.py`), thêm `_fill_missing_scene_media` chạy trước `_apply_template_media_rhythm`: khi `unique_media` đang dưới ngưỡng QA (`min(2, len(prepared))`) mà `asset_paths` có tư liệu hợp lệ trên đĩa, tự động gán fallback (ưu tiên ảnh tĩnh không phải footer, rồi clip video, cuối cùng footer; ưu tiên cảnh non-CTA trước) — vẫn giữ `qa.passed=False` khi thật sự không có tư liệu nào.
+  - **BUG-04 (Thống nhất `knowledge_version` / `pkb_version` — `schemas.py`):**
+    - Dùng `AliasChoices` trong Pydantic trên `ScriptCreate`, `ScriptGenerate`, `VideoRequest` và toàn bộ 9 schema `*-script` (`ModularScriptRequest`, `KineticScriptRequest`, `StompScriptRequest`, `SwissScriptRequest`, `ComposerScriptRequest`, `MusicMvScriptRequest`, `ExplainerHostScriptRequest`, `BrandRibbonScriptRequest`, `LightGrungeScriptRequest`) để nhận cả `knowledge_version` lẫn `pkb_version`, vẫn giữ `extra="forbid"`.
+- **File sửa:** `AI-review-BE/services/worker/src/worker/m1/url.py`, `AI-review-BE/services/worker/src/worker/m1/crawl/http.py`, `AI-review-BE/services/worker/src/worker/m1/research/service.py`, `AI-review-BE/services/worker/src/worker/api/routes.py`, `AI-review-BE/services/worker/src/worker/api/schemas.py`, `AI-review-BE/services/worker/src/worker/render/ffmpeg.py`, `AI-review-BE/services/worker/tests/m1/test_url.py`, `AI-review-BE/services/worker/tests/api/test_routes.py`, `AI-review-BE/services/worker/tests/api/test_generate_script.py`, `AI-review-BE/services/worker/tests/runner/test_local_video.py`, `memory.md`.
+- **Kết quả kiểm tra:**
+  - `ruff check src tests`: **All checks passed!**
+  - `ruff format --check src tests`: **220 files already formatted**
+  - `pyright`: **0 errors, 0 warnings, 0 informations**
+  - `pytest` trọng tâm (`test_url.py`, `test_research.py`, `test_routes.py`, `test_generate_script.py`, `test_local_video.py`, `test_language_utils.py`): **166 passed, 0 failed**
+  - Toàn bộ `pytest`: **1.624 passed, 10 skipped, 0 failed** (trong 244.13s).
+- **Lưu ý còn mở:** `BUG-02` (tối ưu/tách async hoặc rút trần retry cho `POST /scripts/generate` trên Gemini Free Tier) và `NOTE-05` (chốt API spec idempotent 200 vs 409) chưa chỉnh theo phạm vi yêu cầu lần này.
+
 ### 2026-12-09 (lần 2) — Merge nhánh `feat/automation-chat-login-prompt` vào `main`
 - **Tóm tắt:** Đồng bộ nhánh `main` lên `origin/main` (`cebe28c`, đã bao gồm các PR `feature/about-feedback-auth`, `fix/relative-sitemaps` và `fix/admin-login-and-performance`) và merge nhánh `feat/automation-chat-login-prompt` (`46294b2`) vào `main`; giữ đầy đủ nhật ký của cả hai bên khi giải quyết conflict duy nhất ở `memory.md`.
 - **File tham gia merge:** `AI-review-FE/src/app/studio.css`, `AI-review-FE/src/features/p1-local/{entry.tsx,flow.tsx,local-p1.css}`, `AI-review-FE/src/features/studio/{creator.tsx,i18n.ts}`, `AI-review-FE/tests/feedback.test.mjs`, `memory.md`.

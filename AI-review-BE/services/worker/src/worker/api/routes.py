@@ -11,6 +11,7 @@ Ghi luôn đi qua RPC `service_role`; quyền sở hữu khi duyệt do RPC ki�
 from __future__ import annotations
 
 import shutil
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -86,7 +87,7 @@ from worker.auth.browser import LoginWindows
 from worker.m1.llm import make_llm
 from worker.m1.pkb.validate import validate_pkb
 from worker.m1.research import ResearchError, research_enrich_pkb
-from worker.m1.url import InvalidUrlError, normalize_product_url
+from worker.m1.url import InvalidUrlError, normalize_product_url, validate_public_url
 from worker.m2.assets_match import build_asset_catalog
 from worker.render.asset_paths import resolve_page_asset_path
 from worker.settings import Settings
@@ -437,11 +438,20 @@ def create_crawl_job(
         ):
             raise ApiError(422, "phiên đăng nhập không hợp lệ hoặc đã bị xóa")
         snapshot["auth_session_id"] = str(body.auth_session_id)
+    clean_urls: list[str] = []
+    for raw_u in body.research_urls:
+        stripped = raw_u.strip()
+        if not stripped:
+            continue
+        try:
+            validate_public_url(stripped, resolve_dns=False)
+        except InvalidUrlError as exc:
+            raise ApiError(422, f"research_urls: {exc}") from exc
+        clean_urls.append(stripped)
     if body.enable_research:
         snapshot["enable_research"] = True
         if body.research_focus and body.research_focus.strip():
             snapshot["research_focus"] = body.research_focus.strip()
-        clean_urls = [u.strip() for u in body.research_urls if u.strip()]
         if clean_urls:
             snapshot["research_urls"] = clean_urls
     job_id = _db_call(
@@ -462,8 +472,13 @@ def create_crawl_job(
 async def discovery_preflight(product_id: UUID, owner: OwnerDep, db: Db) -> Any:
     """Mở thử URL bằng Chromium; không gửi nội dung hay thông tin đăng nhập cho AI."""
     product = _product(db, owner, product_id)
+    website_url = str(product["website_url"])
     try:
-        result = await run_in_threadpool(_login_windows().probe, str(product["website_url"]))
+        await run_in_threadpool(validate_public_url, website_url, resolve_dns=True)
+    except InvalidUrlError as exc:
+        raise ApiError(422, f"website_url: {exc}") from exc
+    try:
+        result = await run_in_threadpool(_login_windows().probe, website_url)
     except Exception as exc:  # noqa: BLE001 - lỗi trình duyệt được đổi thành lỗi API ngắn gọn
         raise ApiError(502, f"không kiểm tra được trang sản phẩm: {type(exc).__name__}") from exc
     return {
@@ -940,6 +955,17 @@ async def research_pkb(
     if (current.get("data") or {}).get("schema_version") != "0.3":
         raise ApiError(422, "chỉ hỗ trợ Research bổ sung trên PKB v0.3")
 
+    clean_research_urls: list[str] = []
+    for raw_u in body.research_urls:
+        stripped = raw_u.strip()
+        if not stripped:
+            continue
+        try:
+            validate_public_url(stripped, resolve_dns=False)
+        except InvalidUrlError as exc:
+            raise ApiError(422, f"research_urls: {exc}") from exc
+        clean_research_urls.append(stripped)
+
     crawl_dir: Path | None = None
     if body.crawl_job_id is not None:
         cand = Path(settings.page_store_dir) / str(body.crawl_job_id)
@@ -970,7 +996,7 @@ async def research_pkb(
             website_url=str(product["website_url"]),
             llm=llm,
             crawl_dir=crawl_dir,
-            extra_urls=body.research_urls,
+            extra_urls=clean_research_urls,
             research_focus=body.research_focus,
         )
     except ResearchError as exc:
@@ -1029,6 +1055,39 @@ def create_script(product_id: UUID, body: ScriptCreate, _: ServiceDep, db: Db) -
     return {"revision": revision}
 
 
+def _permitted_assets_from_crawl(
+    product_id: str, crawl_assets: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Tạo allowlist `permitted_assets` mặc định từ assets của job crawl đã hoàn tất."""
+    permitted: list[dict[str, Any]] = []
+    for asset in crawl_assets:
+        if not isinstance(asset, Mapping):
+            continue
+        aid = str(asset.get("asset_id") or "").strip()
+        kind = str(asset.get("kind") or "").strip()
+        if not aid or not kind:
+            continue
+        raw_allowed = asset.get("allowed_use")
+        allowed_use = (
+            [str(item) for item in raw_allowed if str(item)]
+            if isinstance(raw_allowed, Sequence) and not isinstance(raw_allowed, (str, bytes))
+            else []
+        )
+        permitted.append(
+            {
+                "asset_id": aid,
+                "product_id": product_id,
+                "kind": kind,
+                "allowed_use": allowed_use or ["internal_demo"],
+                "rights_basis": str(
+                    asset.get("rights_basis")
+                    or "Tư liệu thu thập từ URL do owner cung cấp; chỉ dùng demo nội bộ."
+                ),
+            }
+        )
+    return permitted
+
+
 @router.post(
     "/products/{product_id}/scripts/generate", response_model=RevisionCreated, status_code=201
 )
@@ -1066,11 +1125,9 @@ async def generate_script(
     pkb = _one(rows, "PKB version")
     if pkb["status"] != "approved":
         raise ApiError(422, f"PKB version {body.knowledge_version} chưa được duyệt")
-    m2_input = build_m2_input(
-        pid, body.knowledge_version, pkb, body.permitted_assets, body.content_context
-    )
-    asset_catalog: dict[str, dict[str, str]] = {}
-    if body.permitted_assets and isinstance(generator, GeminiScriptGenerator):
+    permitted_assets = list(body.permitted_assets)
+    crawl_assets: list[dict[str, Any]] = []
+    if not permitted_assets or isinstance(generator, GeminiScriptGenerator):
         crawl_rows = await run_in_threadpool(
             _db_call,
             db.select,
@@ -1080,7 +1137,14 @@ async def generate_script(
         crawl_assets = (
             (crawl_rows[-1].get("result_manifest") or {}).get("assets") or [] if crawl_rows else []
         )
-        asset_catalog = build_asset_catalog(body.permitted_assets, crawl_assets)
+    if not permitted_assets and crawl_assets:
+        permitted_assets = _permitted_assets_from_crawl(pid, crawl_assets)
+    m2_input = build_m2_input(
+        pid, body.knowledge_version, pkb, permitted_assets, body.content_context
+    )
+    asset_catalog: dict[str, dict[str, str]] = {}
+    if permitted_assets and isinstance(generator, GeminiScriptGenerator):
+        asset_catalog = build_asset_catalog(permitted_assets, crawl_assets)
     try:
         qa = [f.model_dump(exclude_none=True) for f in body.qa_feedback]
         if isinstance(generator, GeminiScriptGenerator):
@@ -1111,7 +1175,7 @@ async def generate_script(
             "p_report": {
                 **script.report,
                 "output_language": body.language,
-                "input": input_context(body.permitted_assets, body.content_context),
+                "input": input_context(permitted_assets, body.content_context),
             },
             "p_cost_breakdown": script.cost_breakdown,
         },

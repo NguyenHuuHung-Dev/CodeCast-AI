@@ -6,17 +6,108 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
+import socket
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 # Tham số theo dõi, bỏ khi chuẩn hoá URL product.
 TRACKING_PARAMS = frozenset({"ref", "fbclid", "gclid"})
 TRACKING_PREFIXES = ("utm_",)
 DEFAULT_PORTS = {"http": 80, "https": 443}
+_BLOCKED_HOSTS = frozenset(
+    {
+        "localhost",
+        "localhost.localdomain",
+        "metadata",
+        "metadata.google.internal",
+        "ip6-localhost",
+        "ip6-loopback",
+    }
+)
+_BLOCKED_HOST_SUFFIXES = (".localhost", ".local", ".internal", ".arpa")
+_IPV4_SHORTHAND_RE = re.compile(r"^[0-9a-fxX.]+$")
 
 
 class InvalidUrlError(ValueError):
     """URL sai dạng. `str(e)` là lý do ngắn, API trả về theo trường (AC của #41)."""
+
+
+def _is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return _is_blocked_ip(ip.ipv4_mapped)
+    return (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+    )
+
+
+def _parse_ip_literal(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    if _IPV4_SHORTHAND_RE.fullmatch(host):
+        try:
+            return ipaddress.IPv4Address(socket.inet_aton(host))
+        except OSError:
+            return None
+    return None
+
+
+def validate_public_host(host: str, *, resolve_dns: bool = False) -> None:
+    """Chặn host/IP nội bộ, loopback, link-local và cloud metadata để chống SSRF."""
+    bare = host.strip().strip("[]").rstrip(".").lower()
+    if not bare:
+        raise InvalidUrlError("URL thiếu host")
+    if bare in _BLOCKED_HOSTS or bare.endswith(_BLOCKED_HOST_SUFFIXES):
+        raise InvalidUrlError("URL không được trỏ tới địa chỉ nội bộ hoặc loopback")
+    ip = _parse_ip_literal(bare)
+    if ip is not None:
+        if _is_blocked_ip(ip):
+            raise InvalidUrlError("URL không được trỏ tới IP nội bộ, loopback hoặc metadata")
+        return
+    if "." not in bare:
+        raise InvalidUrlError("host phải là tên miền công khai hợp lệ")
+    if not resolve_dns:
+        return
+    try:
+        infos = socket.getaddrinfo(bare, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return
+    for info in infos:
+        addr = str(info[4][0]).split("%", 1)[0]
+        try:
+            resolved = ipaddress.ip_address(addr)
+        except ValueError:
+            continue
+        if _is_blocked_ip(resolved):
+            raise InvalidUrlError("tên miền phân giải về địa chỉ nội bộ bị chặn")
+
+
+def validate_public_url(url: str, *, resolve_dns: bool = False) -> None:
+    """Kiểm tra URL HTTP(S) trỏ tới địa chỉ công khai hợp lệ (giữ nguyên scheme gốc)."""
+    raw = (url or "").strip()
+    if not raw:
+        raise InvalidUrlError("URL trống")
+    try:
+        parts = urlsplit(raw)
+        host = parts.hostname
+    except ValueError as e:
+        raise InvalidUrlError(f"URL sai dạng: {e}") from e
+    if parts.scheme.lower() not in DEFAULT_PORTS:
+        raise InvalidUrlError("chỉ nhận URL http hoặc https")
+    if not host:
+        raise InvalidUrlError("URL thiếu host")
+    try:
+        ascii_host = host.encode("idna").decode("ascii")
+    except UnicodeError as e:
+        raise InvalidUrlError("host không hợp lệ") from e
+    validate_public_host(ascii_host, resolve_dns=resolve_dns)
 
 
 def normalize_product_url(url: str) -> str:
@@ -59,6 +150,7 @@ def normalize_product_url(url: str) -> str:
         host = host.encode("idna").decode("ascii")
     except UnicodeError as e:
         raise InvalidUrlError("host không hợp lệ") from e
+    validate_public_host(host, resolve_dns=False)
     if ":" in host:  # IPv6: hostname đã bỏ ngoặc vuông
         host = f"[{host}]"
 

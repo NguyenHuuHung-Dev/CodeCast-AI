@@ -1261,6 +1261,71 @@ _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
 _RHYTHM_TEMPLATES = {"social-media", "offset-shadow"}
 
 
+def _fill_missing_scene_media(
+    prepared: list[dict[str, Any]],
+    assets: dict[str, Any],
+    asset_root: Path,
+) -> None:
+    """Fallback gán tư liệu sản phẩm khi kịch bản thiếu media dưới ngưỡng QA tối thiểu."""
+    if not prepared:
+        return
+    required_unique = min(2, len(prepared))
+    current_unique = {
+        str(item["asset_id"])
+        for item in prepared
+        if item.get("asset") is not None and item.get("asset_id")
+    }
+    if len(current_unique) >= required_unique:
+        return
+
+    candidates: list[tuple[int, int, str, Path]] = []
+    for idx, (aid, raw_path) in enumerate(assets.items()):
+        if not isinstance(aid, str) or not aid or not raw_path:
+            continue
+        resolved = resolve_page_asset_path(raw_path, asset_root)
+        if resolved is None:
+            continue
+        suf = resolved.suffix.lower()
+        if suf not in _IMAGE_SUFFIXES and suf not in _VIDEO_SUFFIXES:
+            continue
+        low = aid.lower()
+        is_footer = low.endswith(":bottom") or "footer" in low
+        priority = 2 if is_footer else (0 if suf in _IMAGE_SUFFIXES else 1)
+        candidates.append((priority, idx, aid, resolved))
+
+    if not candidates:
+        return
+    candidates.sort(key=lambda entry: (entry[0], entry[1]))
+    pool = [(aid, path) for _, _, aid, path in candidates]
+
+    def _pick_next(cursor: int) -> tuple[tuple[str, Path], int]:
+        for offset in range(len(pool)):
+            pair = pool[(cursor + offset) % len(pool)]
+            if pair[0] not in current_unique:
+                return pair, (cursor + offset + 1) % len(pool)
+        return pool[cursor % len(pool)], (cursor + 1) % len(pool)
+
+    cursor = 0
+    for item in prepared:
+        if item.get("asset") is not None:
+            continue
+        if str(item.get("role") or "").strip().lower() == "cta":
+            continue
+        pair, cursor = _pick_next(cursor)
+        item["asset_id"], item["asset"] = pair
+        current_unique.add(pair[0])
+
+    if len(current_unique) < required_unique:
+        for item in prepared:
+            if item.get("asset") is not None:
+                continue
+            pair, cursor = _pick_next(cursor)
+            item["asset_id"], item["asset"] = pair
+            current_unique.add(pair[0])
+            if len(current_unique) >= required_unique:
+                break
+
+
 def _apply_template_media_rhythm(
     prepared: list[dict[str, Any]],
     assets: dict[str, Any],
@@ -2038,6 +2103,7 @@ def _render_video_impl(
         if template == "short-countdown" and 1 < index < len(expanded_entries):
             prepared[-1]["graphics"]["countdown"] = f"{len(expanded_entries) - index:02}"
 
+    _fill_missing_scene_media(prepared, assets, asset_root)
     _apply_template_media_rhythm(prepared, assets, asset_root, template)
     include_product_demo = _apply_p1_demo_clips_mode(
         prepared, assets, asset_root, options, settings, template

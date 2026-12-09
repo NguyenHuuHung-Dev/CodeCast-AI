@@ -20,8 +20,8 @@ Luồng Cào 2 lần (Two-Pass Intelligence):
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
-import ipaddress
 import json
 import logging
 import os
@@ -33,7 +33,7 @@ from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, quote_plus, unquote, urlsplit
+from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlsplit
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError
@@ -51,6 +51,7 @@ from worker.m1.pkb.models import (
     UseCase,
 )
 from worker.m1.pkb.validate import PKBInvalid, validate_pkb
+from worker.m1.url import InvalidUrlError, validate_public_url
 
 log = logging.getLogger("worker.m1.research")
 
@@ -172,21 +173,10 @@ def _next_source_index(existing_sources: Sequence[Mapping[str, Any]]) -> int:
 
 def _is_safe_public_url(raw_url: str) -> bool:
     try:
-        parts = urlsplit(raw_url.strip())
-    except ValueError:
+        validate_public_url(raw_url, resolve_dns=False)
+    except InvalidUrlError:
         return False
-    if parts.scheme not in {"http", "https"} or not parts.hostname:
-        return False
-    host = parts.hostname.lower().strip(".")
-    if host in {"localhost", "0.0.0.0"} or host.endswith((".local", ".internal", ".localhost")):
-        return False
-    try:
-        ip = ipaddress.ip_address(host)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
-            return False
-    except ValueError:
-        pass
-    return "." in host
+    return True
 
 
 class _TextExtractor(HTMLParser):
@@ -384,16 +374,30 @@ async def _tavily_extract_urls(
 
 
 async def _default_fetch_url(url: str) -> tuple[str, str] | None:
-    if not _is_safe_public_url(url):
+    current_url = url.strip()
+    try:
+        await asyncio.to_thread(validate_public_url, current_url, resolve_dns=True)
+    except InvalidUrlError:
         return None
     try:
         async with httpx.AsyncClient(
             timeout=HTTP_TIMEOUT_S,
-            follow_redirects=True,
+            follow_redirects=False,
             headers={"User-Agent": USER_AGENT, "Accept-Language": "vi,en;q=0.9"},
         ) as client:
-            resp = await client.get(url)
-            if resp.is_error:
+            resp: httpx.Response | None = None
+            for _ in range(6):
+                resp = await client.get(current_url)
+                if resp.is_redirect and (location := resp.headers.get("location")):
+                    next_url = urljoin(str(resp.url), location)
+                    try:
+                        await asyncio.to_thread(validate_public_url, next_url, resolve_dns=True)
+                    except InvalidUrlError:
+                        return None
+                    current_url = next_url
+                    continue
+                break
+            if resp is None or resp.is_redirect or resp.is_error:
                 return None
             ctype = (resp.headers.get("content-type") or "").lower()
             if "html" in ctype or not ctype:

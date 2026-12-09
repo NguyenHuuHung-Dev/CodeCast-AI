@@ -106,6 +106,47 @@ def test_tao_product_url_sai_422(client: TestClient) -> None:
     assert r.json()["detail"].startswith("website_url:")
 
 
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://127.0.0.1:8000/health",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://192.168.1.1/admin",
+        "http://localhost:3000",
+    ],
+)
+def test_tao_product_chan_ssrf_422(client: TestClient, bad_url: str) -> None:
+    r = client.post("/products", json={"website_url": bad_url}, headers=OWNER)
+    assert r.status_code == 422
+    assert r.json()["detail"].startswith("website_url:")
+
+
+def test_crawl_va_research_chan_research_urls_noi_bo_422(client: TestClient, db: FakeDb) -> None:
+    db.tables["products"] = [PRODUCT]
+    db.tables["product_knowledge"] = [
+        {"version": 1, "data": {"schema_version": "0.3"}, "sources": []}
+    ]
+    r_crawl = client.post(
+        f"/products/{PRODUCT_ID}/crawl",
+        json={
+            "idempotency_key": "k-ssrf",
+            "enable_research": True,
+            "research_urls": ["http://169.254.169.254/latest/meta-data/"],
+        },
+        headers=OWNER,
+    )
+    assert r_crawl.status_code == 422
+    assert r_crawl.json()["detail"].startswith("research_urls:")
+
+    r_res = client.post(
+        f"/products/{PRODUCT_ID}/pkb/1/research",
+        json={"research_urls": ["http://127.0.0.1:8000/health"]},
+        headers=OWNER,
+    )
+    assert r_res.status_code == 422
+    assert r_res.json()["detail"].startswith("research_urls:")
+
+
 def test_tao_product_khong_co_merchant_404(client: TestClient) -> None:
     r = client.post("/products", json={"website_url": "https://example.com"}, headers=OWNER)
     assert r.status_code == 404
@@ -189,6 +230,18 @@ def test_video_job_truyen_pkb_script_va_render_profile(client: TestClient, db: F
         "16:9",
     )
     assert args["p_job_type"] == "video"
+
+
+def test_video_job_nhan_alias_knowledge_version(client: TestClient, db: FakeDb) -> None:
+    db.rpc_results["create_generation_job"] = JOB_ID
+    r = client.post(
+        f"/products/{PRODUCT_ID}/videos",
+        json={"knowledge_version": 2, "script_revision": 3, "idempotency_key": "k-alias"},
+        headers=SERVICE,
+    )
+    assert r.status_code == 202
+    args = db.last("rpc:create_generation_job")
+    assert (args["p_pkb_version"], args["p_script_revision"]) == (2, 3)
 
 
 def test_video_job_script_chua_duyet_422(client: TestClient, db: FakeDb) -> None:

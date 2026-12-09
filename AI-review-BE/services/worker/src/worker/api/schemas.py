@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from worker.auth.playbooks import TourPlaybookId
 from worker.language_utils import ScriptLanguage
@@ -143,8 +143,12 @@ class LoginSnapshotOut(BaseModel):
     filename: str = ""
 
 
+_VERSION_ALIAS = AliasChoices("pkb_version", "knowledge_version")
+_KNOWLEDGE_FIRST_ALIAS = AliasChoices("knowledge_version", "pkb_version")
+
+
 class VideoRequest(Strict):
-    pkb_version: int = Field(gt=0)
+    pkb_version: int = Field(gt=0, validation_alias=_VERSION_ALIAS)
     script_revision: int = Field(gt=0)
     idempotency_key: str = IdempotencyKey
     render_profile: str | None = Field(default=None, min_length=1, max_length=100)
@@ -201,7 +205,7 @@ class VersionCreated(BaseModel):
 
 
 class ScriptCreate(Strict):
-    knowledge_version: int = Field(gt=0)
+    knowledge_version: int = Field(gt=0, validation_alias=_KNOWLEDGE_FIRST_ALIAS)
     content: dict[str, Any]
     idempotency_key: str = IdempotencyKey
     parent_revision: int | None = Field(default=None, gt=0)
@@ -221,7 +225,7 @@ class QaFeedback(Strict):
 class ScriptGenerate(Strict):
     """Yêu cầu sinh script từ PKB đã duyệt. Tư liệu (`permitted_assets`) do BE/n8n truyền vào."""
 
-    knowledge_version: int = Field(gt=0)
+    knowledge_version: int = Field(gt=0, validation_alias=_KNOWLEDGE_FIRST_ALIAS)
     idempotency_key: str = IdempotencyKey
     parent_revision: int | None = Field(default=None, gt=0)
     # Tư liệu có quyền dùng (asset_id, product_id, kind, allowed_use, rights_basis). Bảng assets
@@ -255,7 +259,7 @@ class DesignSuggestRequest(Strict):
 
 
 class ModularScriptRequest(Strict):
-    pkb_version: int = Field(ge=1)
+    pkb_version: int = Field(ge=1, validation_alias=_VERSION_ALIAS)
     story_angle: Literal["launch", "pain-solution", "feature-deepdive", "proof-pricing"] = "launch"
     format_length: Literal["short", "standard", "full"] = "standard"
     language: ScriptLanguage = "vi"
@@ -266,7 +270,7 @@ class ModularScriptRequest(Strict):
 
 
 class KineticScriptRequest(Strict):
-    pkb_version: int = Field(ge=1)
+    pkb_version: int = Field(ge=1, validation_alias=_VERSION_ALIAS)
     story_angle: Literal["brand-impact", "pain-relief", "feature-punch", "proof-boost"] = (
         "brand-impact"
     )
@@ -279,7 +283,7 @@ class KineticScriptRequest(Strict):
 
 
 class StompScriptRequest(Strict):
-    pkb_version: int = Field(ge=1)
+    pkb_version: int = Field(ge=1, validation_alias=_VERSION_ALIAS)
     story_angle: Literal["launch-punch", "pain-fix", "feature-stomp", "offer-proof"] = (
         "launch-punch"
     )
@@ -292,7 +296,7 @@ class StompScriptRequest(Strict):
 
 
 class SwissScriptRequest(Strict):
-    pkb_version: int = Field(ge=1)
+    pkb_version: int = Field(ge=1, validation_alias=_VERSION_ALIAS)
     story_angle: Literal[
         "product-showreel", "tech-deepdive", "problem-system", "launch-metrics"
     ] = "product-showreel"
@@ -305,7 +309,7 @@ class SwissScriptRequest(Strict):
 
 
 class ComposerScriptRequest(Strict):
-    pkb_version: int = Field(ge=1)
+    pkb_version: int = Field(ge=1, validation_alias=_VERSION_ALIAS)
     format_length: Literal["short", "standard", "full"] = "standard"
     aspect_ratio: Literal["9:16", "16:9"] = "9:16"
     language: ScriptLanguage = "vi"
@@ -315,7 +319,7 @@ class ComposerScriptRequest(Strict):
 
 
 class MusicMvScriptRequest(Strict):
-    pkb_version: int = Field(ge=1)
+    pkb_version: int = Field(ge=1, validation_alias=_VERSION_ALIAS)
     music_genre: Literal[
         "street-pop-rap", "lofi-chill-rap", "edm-hype", "acoustic-jingle", "kpop-bounce"
     ] = "street-pop-rap"
@@ -328,7 +332,7 @@ class MusicMvScriptRequest(Strict):
 
 
 class ExplainerHostScriptRequest(Strict):
-    pkb_version: int = Field(ge=1)
+    pkb_version: int = Field(ge=1, validation_alias=_VERSION_ALIAS)
     format_length: Literal["short", "standard", "full"] = "standard"
     aspect_ratio: Literal["9:16", "16:9"] = "9:16"
     language: ScriptLanguage = "vi"
@@ -339,7 +343,7 @@ class ExplainerHostScriptRequest(Strict):
 
 
 class BrandRibbonScriptRequest(Strict):
-    pkb_version: int = Field(ge=1)
+    pkb_version: int = Field(ge=1, validation_alias=_VERSION_ALIAS)
     format_length: Literal["short", "standard", "full"] = "standard"
     aspect_ratio: Literal["16:9", "9:16"] = "16:9"
     language: ScriptLanguage = "vi"
@@ -358,7 +362,7 @@ class BrandRibbonScriptRequest(Strict):
 
 
 class LightGrungeScriptRequest(Strict):
-    pkb_version: int = Field(ge=1)
+    pkb_version: int = Field(ge=1, validation_alias=_VERSION_ALIAS)
     format_length: Literal["short", "standard", "full"] = "standard"
     aspect_ratio: Literal["9:16", "16:9"] = "9:16"
     language: ScriptLanguage = "vi"

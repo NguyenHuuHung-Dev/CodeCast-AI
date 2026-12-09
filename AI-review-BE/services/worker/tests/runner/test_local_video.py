@@ -857,3 +857,79 @@ def test_multi_layout_scene_planner_never_repeats_and_extracts_real_stats(tmp_pa
     # Thẻ bên trong khung hình đổi sắc liên tục theo từng nhịp cảnh
     assert len({card_base, card_tint, card_swap, card_inv}) == 4
     assert card_inv == "e44332"
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg chưa cài")
+def test_renderer_auto_fills_missing_scene_assets_for_qa(tmp_path: Path) -> None:
+    images = [tmp_path / "home-top.png", tmp_path / "home-mid.png"]
+    for idx, image in enumerate(images):
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                f"{'testsrc' if idx == 0 else 'testsrc2'}=size=320x180:rate=1",
+                "-frames:v",
+                "1",
+                str(image),
+            ],
+            check=True,
+        )
+    scenes = [
+        {
+            "scene_id": f"s{i:02}",
+            "role": "hook" if i == 1 else ("cta" if i == 4 else "demo"),
+            "narration_segments": [{"text": f"Cảnh giới thiệu số {i}"}],
+            "visual_plan": {"asset_id": None},
+        }
+        for i in range(1, 5)
+    ]
+    result = render_video(
+        {"scenes": scenes},
+        {
+            "aspect_ratio": "9:16",
+            "resolution": "720p",
+            "template": "offset-shadow",
+            "asset_paths": {
+                "crawl:screenshot:top": str(images[0]),
+                "crawl:screenshot:middle": str(images[1]),
+            },
+        },
+        tmp_path / "out-autofill",
+        Settings(page_store_dir=str(tmp_path)),
+        ToneTts(),
+    )
+    assert result.manifest["qa"]["product_media_present"] is True
+    assert result.manifest["qa"]["passed"] is True
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg chưa cài")
+def test_renderer_still_fails_qa_when_no_assets_exist(tmp_path: Path) -> None:
+    scenes = [
+        {
+            "scene_id": "s01",
+            "role": "hook",
+            "narration_segments": [{"text": "Mở đầu giới thiệu nhanh"}],
+            "visual_plan": {"asset_id": None},
+        },
+        {
+            "scene_id": "s02",
+            "role": "cta",
+            "narration_segments": [{"text": "Dùng thử ngay hôm nay"}],
+            "visual_plan": {"asset_id": None},
+        },
+    ]
+    result = render_video(
+        {"scenes": scenes},
+        {"aspect_ratio": "9:16", "resolution": "720p", "template": "cinematic", "asset_paths": {}},
+        tmp_path / "out-empty",
+        Settings(page_store_dir=str(tmp_path)),
+        ToneTts(),
+    )
+    assert result.manifest["qa"]["product_media_present"] is False
+    assert result.manifest["qa"]["passed"] is False
+    assert "Chưa có ảnh/clip sản phẩm; không cho phát hành." in result.manifest["qa"]["warnings"]

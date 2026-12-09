@@ -1,6 +1,17 @@
+import io
+import socket
+import urllib.request
+from http.client import HTTPMessage
+
 import pytest
 
-from worker.m1.url import InvalidUrlError, normalize_page_url, normalize_product_url
+from worker.m1.crawl.http import UrllibHttpClient, _SafeRedirectHandler
+from worker.m1.url import (
+    InvalidUrlError,
+    normalize_page_url,
+    normalize_product_url,
+    validate_public_url,
+)
 
 
 @pytest.mark.parametrize(
@@ -26,7 +37,7 @@ from worker.m1.url import InvalidUrlError, normalize_page_url, normalize_product
         ("https://example.com/p?id=7", "https://example.com/p?id=7"),
         # IDN sang punycode
         ("https://bücher.de/", "https://xn--bcher-kva.de"),
-        ("https://[2001:db8::1]:8080/x", "https://[2001:db8::1]:8080/x"),
+        ("https://[2606:4700:4700::1111]:8080/x", "https://[2606:4700:4700::1111]:8080/x"),
     ],
 )
 def test_normalize_product_url(raw: str, expected: str) -> None:
@@ -61,11 +72,57 @@ def test_khac_path_la_hai_product_khac_nhau() -> None:
         "https://exa mple.com",
         "https://example.com:notaport",
         "https://example.com:99999",
+        # SSRF: IP nội bộ, loopback, cloud metadata, host nội bộ
+        "http://127.0.0.1:8000/health",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://192.168.1.1/admin",
+        "http://10.0.0.1/",
+        "http://172.16.0.1/",
+        "http://0.0.0.0/",
+        "http://localhost:3000/",
+        "http://foo.local/",
+        "http://metadata.google.internal/",
+        "http://[::1]:8000/",
+        "http://[::ffff:127.0.0.1]/",
+        "https://[2001:db8::1]:8080/x",
+        "http://127.1/",
+        "http://2130706433/",
+        "http://intranet/",
     ],
 )
 def test_url_khong_hop_le(raw: str) -> None:
     with pytest.raises(InvalidUrlError):
         normalize_product_url(raw)
+
+
+def test_validate_public_url_dns_and_http_redirect(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _fake_addrinfo_private(*_args: object, **_kwargs: object) -> list[tuple[object, ...]]:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_addrinfo_private)
+    with pytest.raises(InvalidUrlError, match="phân giải"):
+        validate_public_url("https://rebind.example.com/app", resolve_dns=True)
+
+    resp = UrllibHttpClient("ua", 1.0)._get_sync("https://rebind.example.com/app")
+    assert resp.status is None and "InvalidUrlError" in resp.error
+
+    def _fake_addrinfo_public(*_args: object, **_kwargs: object) -> list[tuple[object, ...]]:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_addrinfo_public)
+    validate_public_url("https://example.com/app", resolve_dns=True)
+
+    handler = _SafeRedirectHandler()
+    req = urllib.request.Request("https://example.com")
+    with pytest.raises(InvalidUrlError):
+        handler.redirect_request(
+            req,
+            io.BytesIO(b""),
+            302,
+            "Found",
+            HTTPMessage(),
+            "http://169.254.169.254/latest/meta-data/",
+        )
 
 
 def test_normalize_page_url_bo_query_va_slash_cuoi() -> None:
