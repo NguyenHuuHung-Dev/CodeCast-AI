@@ -119,6 +119,11 @@ test("Automation and Manual 6-step main-content UI labels translate across all 5
     ["Video đã sẵn sàng!", "Video is ready!"],
     ["Tải video MP4", "Download MP4 video"],
     ["Chưa thể tạo video", "Could not create video"],
+    ["Website này có cần đăng nhập không?", "Does this website require login?"],
+    ["Không cần đăng nhập", "No login needed"],
+    ["Đã đăng nhập, chạy tự động", "Signed in, run automatically"],
+    ["Mở lại Chrome", "Reopen Chrome"],
+    ["Chọn lại", "Choose again"],
   ];
 
   for (const [vi, en] of keys) {
