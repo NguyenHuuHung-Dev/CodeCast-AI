@@ -98,6 +98,9 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-10 — Giới hạn thời gian sinh kịch bản (BUG-02)
+- Giới hạn cấu hình `SCRIPT_GENERATION_TIMEOUT_S` (mặc định 120 giây), trả 504 khi quá thời gian; bổ sung kiểm thử và ghi chú contract. Đã test bộ sinh giả lập và video GenK local; chưa tái hiện 429 thật.
+
 ### 2026-12-09 (lần 3) — Khắc phục BUG-01, BUG-03 (SSRF) và BUG-04 từ báo cáo kiểm thử QA Cụm 1
 - **Tóm tắt:**
   - **BUG-03 (Bảo mật SSRF — `url.py`, `routes.py`, `http.py`, `research/service.py`):**

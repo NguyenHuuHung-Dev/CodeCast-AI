@@ -10,6 +10,7 @@ Ghi luôn đi qua RPC `service_role`; quyền sở hữu khi duyệt do RPC ki�
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
@@ -1097,6 +1098,7 @@ async def generate_script(
     response: Response,
     who: AnyoneDep,
     db: Db,
+    settings: SettingsDep,
     generator: Annotated[ScriptGenerator | None, Depends(get_script_generator)],
 ) -> Any:
     """Sinh script (M2) từ PKB `approved` rồi lưu thành revision `draft`. Chạy đồng bộ (LLM)."""
@@ -1147,15 +1149,18 @@ async def generate_script(
         asset_catalog = build_asset_catalog(permitted_assets, crawl_assets)
     try:
         qa = [f.model_dump(exclude_none=True) for f in body.qa_feedback]
-        if isinstance(generator, GeminiScriptGenerator):
-            script = await generator(
-                m2_input,
-                qa or None,
-                asset_catalog=asset_catalog or None,
-                language=body.language,
-            )
-        else:
-            script = await generator(m2_input, qa or None)
+        async with asyncio.timeout(settings.script_generation_timeout_s):
+            if isinstance(generator, GeminiScriptGenerator):
+                script = await generator(
+                    m2_input,
+                    qa or None,
+                    asset_catalog=asset_catalog or None,
+                    language=body.language,
+                )
+            else:
+                script = await generator(m2_input, qa or None)
+    except TimeoutError as e:
+        raise ApiError(504, "Sinh kịch bản mất quá nhiều thời gian. Vui lòng thử lại sau.") from e
     except ScriptGenerationError as e:
         status = 422 if e.invalid else 502
         suffix = " (có thể thử lại)" if e.retryable else ""

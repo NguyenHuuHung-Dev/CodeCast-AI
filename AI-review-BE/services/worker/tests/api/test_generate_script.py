@@ -1,13 +1,16 @@
+import asyncio
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
-from tests.api.conftest import OWNER, SERVICE
+from tests.api.conftest import OWNER, SERVICE, SERVICE_TOKEN
 from tests.api.fakes import PRODUCT_ID, FakeDb
-from worker.api.deps import get_script_generator
+from worker.api.deps import get_script_generator, get_settings
 from worker.api.generator import GeneratedScript, ScriptGenerationError
 from worker.main import app
+from worker.settings import Settings
 
 URL = f"/products/{PRODUCT_ID}/scripts/generate"
 BODY = {"knowledge_version": 1, "idempotency_key": "exec1:script"}
@@ -34,6 +37,24 @@ class FakeGenerator:
         if isinstance(self.result, Exception):
             raise self.result
         return self.result
+
+
+def test_slow_generation_returns_timeout_without_storing_revision(
+    client: TestClient, db: FakeDb
+) -> None:
+    async def slow_generator(*_args: Any, **_kwargs: Any) -> GeneratedScript:
+        await asyncio.sleep(1)
+        raise AssertionError("generation should have been cancelled")
+
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        script_generation_timeout_s=0.01, n8n_service_token=SecretStr(SERVICE_TOKEN)
+    )
+    app.dependency_overrides[get_script_generator] = lambda: slow_generator
+    db.tables["product_knowledge"] = [PKB]
+    response = client.post(URL, json=BODY, headers=SERVICE)
+    assert response.status_code == 504
+    assert "thử lại" in response.json()["detail"]
+    assert not any(call[0] == "rpc:create_script_revision" for call in db.calls)
 
 
 @pytest.fixture
