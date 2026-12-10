@@ -98,6 +98,15 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-10 — Kiểm tra contract URL sản phẩm trùng (NOTE-05)
+- Bổ sung test chế độ local trả sản phẩm cũ và mô tả sự khác biệt 200 local / 409 chế độ khác; không đổi hành vi API.
+
+### 2026-12-10 — Làm rõ alias phiên bản PKB (BUG-04)
+- Giữ hai alias đã hỗ trợ, bổ sung kiểm thử từ chối gửi đồng thời hai trường và tài liệu sử dụng.
+
+### 2026-12-10 — Giới hạn thời gian sinh kịch bản (BUG-02)
+- Giới hạn cấu hình `SCRIPT_GENERATION_TIMEOUT_S` (mặc định 120 giây), trả 504 khi quá thời gian; bổ sung kiểm thử và ghi chú contract. Đã test bộ sinh giả lập và video GenK local; chưa tái hiện 429 thật.
+
 ### 2026-12-09 (lần 3) — Khắc phục BUG-01, BUG-03 (SSRF) và BUG-04 từ báo cáo kiểm thử QA Cụm 1
 - **Tóm tắt:**
   - **BUG-03 (Bảo mật SSRF — `url.py`, `routes.py`, `http.py`, `research/service.py`):**
