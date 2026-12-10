@@ -251,6 +251,14 @@ def test_accepts_pkb_version_alias_and_rejects_extra_fields(
     assert (
         client.post(
             URL,
+            json={"knowledge_version": 1, "pkb_version": 2, "idempotency_key": "ambiguous"},
+            headers=SERVICE,
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            URL,
             json={"pkb_version": 1, "idempotency_key": "exec3:script", "extra_field": 1},
             headers=SERVICE,
         ).status_code

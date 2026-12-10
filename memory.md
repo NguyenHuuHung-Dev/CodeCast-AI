@@ -98,6 +98,9 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-10 — Làm rõ alias phiên bản PKB (BUG-04)
+- Giữ hai alias đã hỗ trợ, bổ sung kiểm thử từ chối gửi đồng thời hai trường và tài liệu sử dụng.
+
 ### 2026-12-10 — Giới hạn thời gian sinh kịch bản (BUG-02)
 - Giới hạn cấu hình `SCRIPT_GENERATION_TIMEOUT_S` (mặc định 120 giây), trả 504 khi quá thời gian; bổ sung kiểm thử và ghi chú contract. Đã test bộ sinh giả lập và video GenK local; chưa tái hiện 429 thật.
 

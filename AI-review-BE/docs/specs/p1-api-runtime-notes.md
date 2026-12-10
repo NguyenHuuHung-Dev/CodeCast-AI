@@ -1,5 +1,11 @@
 # P1 API: ghi chú vận hành
 
+## Phiên bản PKB
+
+`POST /products/{id}/scripts/generate` dùng `knowledge_version`; các endpoint kịch bản
+template dùng `pkb_version`. Schema hỗ trợ tên còn lại làm alias để tương thích. Chỉ gửi một
+trong hai: gửi đồng thời hai trường bị từ chối với `422`, kể cả khi cùng giá trị.
+
 ## Sinh kịch bản
 
 `POST /products/{id}/scripts/generate` vẫn đồng bộ. Bước gọi bộ sinh (bao gồm retry và repair)
