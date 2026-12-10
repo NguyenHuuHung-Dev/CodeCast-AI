@@ -152,8 +152,9 @@ def _dark_from_accent(accent_hex: str) -> str:
 
 
 def _fallback_headline(
-    scene: dict[str, Any], product_name: str, concept_title: str
+    scene: dict[str, Any], product_name: str, concept_title: str, language: str = "vi"
 ) -> tuple[str, str]:
+    norm_lang = normalize_language(language, default="vi")
     role = str(scene.get("role") or "feature").lower()
     claims = scene.get("claims") or []
     first_claim = (
@@ -164,18 +165,27 @@ def _fallback_headline(
     source = first_claim or narration
     words = [w.strip(".,:;!?") for w in source.split() if w.strip(".,:;!?")]
     short = " ".join(words[:7]) if words else product_name
+    from worker.render.canvas import ui_label
+
+    explore = ui_label("explore", norm_lang)
+    cta_fallback = (
+        f"{product_name} {explore}".strip()
+        if norm_lang == "hi"
+        else f"{explore} {product_name}".strip()
+    )
     if role == "hook":
-        return (concept_title[:48] or f"Khám phá {product_name}"), "MỞ ĐẦU"
+        return (concept_title[:48] or cta_fallback), ui_label("intro", norm_lang)
     if role == "cta":
-        return f"Trải nghiệm {product_name} ngay", "TRẢI NGHIỆM"
+        cta_full = f"Trải nghiệm {product_name} ngay" if norm_lang == "vi" else cta_fallback
+        return cta_full[:52], ui_label("try", norm_lang)
     badge_map = {
-        "problem": "VẤN ĐỀ",
-        "demo": "THAO TÁC",
-        "feature": "TÍNH NĂNG",
-        "result": "HIỆU QUẢ",
-        "proof": "BẰNG CHỨNG",
+        "problem": ui_label("problem", norm_lang),
+        "demo": ui_label("demo", norm_lang),
+        "feature": ui_label("feature", norm_lang),
+        "result": ui_label("result", norm_lang),
+        "proof": ui_label("proof", norm_lang),
     }
-    return short[:52], badge_map.get(role, "ĐIỂM NỔI BẬT")
+    return short[:52], badge_map.get(role, ui_label("highlight", norm_lang))
 
 
 def _default_palettes(product_name: str, color_info: dict[str, Any]) -> list[dict[str, str]]:
@@ -366,7 +376,9 @@ async def suggest_template_design(
     fallback_cycle = ("browser-focus", "split-checklist", "compare-pricing", "stat-callout")
     for idx, scene in enumerate(scenes, start=1):
         sid = str(scene.get("scene_id") or f"s{idx:02}")
-        fb_headline, fb_badge = _fallback_headline(scene, product_name, concept_title)
+        fb_headline, fb_badge = _fallback_headline(
+            scene, product_name, concept_title, language=norm_lang
+        )
         cand = ai_scenes.get(sid) or {}
         headline = str(cand.get("headline") or "").strip()
         badge = str(cand.get("badge") or "").strip()

@@ -15,7 +15,6 @@ export const videoVoices = [
   { id: "el:cjVigY5qzO86Huf0OWal", vi: "Nam · Eric (Mượt mà, đáng tin)", en: "Male · Eric (Smooth, Trustworthy)" },
   { id: "el:SAz9YHcvj6GT2YYXdXww", vi: "Trung tính · River (Review công nghệ)", en: "Neutral · River (Informative)" },
   { id: "vi-VN-HoaiMyNeural", vi: "Nữ · Hoài My (Edge miễn phí)", en: "Female · Hoai My (Edge free)" },
-  { id: "vi-VN-NamMinhNeural", vi: "Nam · Nam Minh (Edge miễn phí)", en: "Male · Nam Minh (Edge free)" },
 ] as const;
 export type VoiceId = typeof videoVoices[number]["id"];
 export const sfxPresets = [
@@ -64,7 +63,7 @@ export const videoTemplates = [
   { id: "social-media", vi: "Social Media", en: "Social Media", descriptionVi: "Thẻ Social Post hiện đại (@brand ✓, ♥ chia sẻ) & cụm icon bay.", descriptionEn: "Modern Social Post card with verified handle, engagement bar, and floating social icons." },
   { id: "review-pro", vi: "Review Pro", en: "Review Pro", descriptionVi: "Khung trình duyệt macOS tối giản nền tối, tập trung ảnh & clip thao tác thật.", descriptionEn: "Minimal dark macOS browser frame focused on product screenshots and demo clips." },
   { id: "kinetic-promo", vi: "Kinetic Promo", en: "Kinetic Promo", descriptionVi: "Motion graphics cường điệu kiểu agency: nền mesh động, chữ bật kinetic, dải sóng KPI & kịch bản riêng.", descriptionEn: "High-energy agency motion graphics with animated mesh gradient, kinetic typography, KPI waves & custom script." },
-  { id: "modular-saas", vi: "Modular SaaS", en: "Modular SaaS", descriptionVi: "Phong cách Bauhaus / Composer: lưới hình học, Bento Grid, Prompt AI & thuần nhạc + SFX (không TTS).", descriptionEn: "Bauhaus / Composer SaaS launch style: modular geometry, Bento grid, AI prompt UI, music & SFX only (no TTS)." },
+  { id: "modular-saas", vi: "Modular SaaS", en: "Modular SaaS", descriptionVi: "Phong cách Bauhaus / Composer: lưới hình học, Bento Grid, Prompt AI & giọng đọc hoặc nhạc + SFX.", descriptionEn: "Bauhaus / Composer SaaS launch style: modular geometry, Bento grid, AI prompt UI, voiceover or music & SFX." },
   { id: "stomp-typo", vi: "Stomp Typo", en: "Stomp Typo", descriptionVi: "Cắt nhanh theo nhịp trống/vỗ tay ElevenLabs: chữ đơn IN HOA, chém chéo /, 6 hàng viền rỗng & 3 khối màu phẳng.", descriptionEn: "Fast-cut stomp & clap typography opener with flat 3-color blocking, diagonal slash, echo stack & ElevenLabs SFX." },
   { id: "swiss-lab", vi: "Swiss Motion Lab", en: "Swiss Motion Lab", descriptionVi: "Showreel kỹ thuật kiểu Thụy Sĩ 9:16: khung ngắm timecode, hạt 3D, băng chuyền thẻ 3D gài ảnh web, Bento KPI & nhịp Glitch-House 120 BPM.", descriptionEn: "Swiss editorial 9:16 tech showreel: viewfinder HUD, 3D particles, 3D card carousel with screenshots, Bento KPI & 120 BPM tech beat." },
   { id: "modular-composer", vi: "Modular Composer", en: "Modular Composer", descriptionVi: "Kho 14 scene xoay vòng chống lặp (Text Punch, UI Showcase, Bento, Typing, Bar Chart, Overlay Clip WebM) + màu thương hiệu động & khóa nhịp TTS.", descriptionEn: "14-scene non-repeating modular composer with dynamic brand theme, WebM clip alpha overlay & TTS-locked pacing." },
@@ -189,9 +188,9 @@ export function parseStudio(raw: string): StudioState {
   }
   if (Array.isArray(state?.requests)) for (const request of state.requests) {
     if (request) {
-      request.notes ??= ""; request.projectId ??= request.id; request.model ??= "veo"; request.references ??= []; request.productReview ??= null; request.requirementsReview ??= null; request.voice ??= "vi-VN-HoaiMyNeural";
+      request.notes ??= ""; request.projectId ??= request.id; request.model ??= "veo"; request.references ??= []; request.productReview ??= null; request.requirementsReview ??= null; request.voice ??= "auto";
       if (typeof request.style === "string" && !VALID_STYLES.has(request.style)) request.style = "offset-shadow";
-      if (typeof request.voice === "string" && !VALID_VOICES.has(request.voice)) request.voice = "vi-VN-HoaiMyNeural";
+      if (typeof request.voice === "string" && !VALID_VOICES.has(request.voice)) request.voice = "auto";
     }
   }
   if (!state || state.schema !== 1 || !Number.isSafeInteger(state.revision) || state.revision < 0 || !validDraft(state.draft) || !Array.isArray(state.requests) || !Array.isArray(state.users) || !Array.isArray(state.plans) || !Array.isArray(state.transactions)) throw new Error("storage");

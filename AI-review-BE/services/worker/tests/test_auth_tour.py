@@ -923,3 +923,68 @@ def test_plan_ai_tour_allows_send_only_immediately_after_type() -> None:
         ("type", "Gõ prompt"),
         ("click", "Send prompt"),
     ]
+
+
+def test_ai_tour_budget_10_and_skips_dismiss_screenshots(tmp_path: Path) -> None:
+    import inspect
+
+    from worker.api.schemas import LoginAiTourRequest
+
+    assert inspect.signature(plan_ai_tour).parameters["max_steps"].default == 10
+    assert LoginAiTourRequest().max_steps == 10
+    prompt = build_tour_system_prompt(PLAYBOOKS["ai-workspace"], auto_detected=True)
+    assert "7 to 10 meaningful steps" in prompt
+    assert 'Avoid wasteful "press" ("Escape") steps' in prompt
+
+    class _FakeKeyboard:
+        async def insert_text(self, _chunk: str) -> None:
+            return None
+
+        async def type(self, _text: str, delay: int = 0) -> None:
+            return None
+
+        async def press(self, _key: str) -> None:
+            return None
+
+    class _FakeMouse:
+        async def move(self, _x: float, _y: float) -> None:
+            return None
+
+    class _FakePage:
+        url = "https://aistudio.google.com/apps"
+        viewport_size = {"width": 1280, "height": 720}
+        mouse = _FakeMouse()
+        keyboard = _FakeKeyboard()
+
+        async def evaluate(self, _script: str, _arg: Any = None) -> Any:
+            return True
+
+        async def add_style_tag(self, **_kwargs: Any) -> None:
+            return None
+
+        async def wait_for_timeout(self, _ms: float) -> None:
+            return None
+
+        async def screenshot(self, **_kwargs: Any) -> None:
+            raise AssertionError("Không được chụp ảnh riêng cho bước dismiss Escape")
+
+    plan = TourPlan(
+        summary="Kiểm tra dismiss không lưu ảnh rác",
+        planner_mode="fallback",
+        playbook="ai-workspace",
+        steps=[
+            TourStep(op="press", key="Escape", label="Đóng menu", ms=350, capture=True),
+        ],
+    )
+    res = asyncio.run(
+        run_ai_tour(
+            _FakePage(),  # type: ignore[arg-type]
+            plan,
+            capture_dir=tmp_path,
+            privacy_blur=False,
+            clock_fn=lambda: 2.0,
+        )
+    )
+    assert res["screenshots"] == []
+    assert len(res["segments"]) == 1
+    assert res["segments"][0].scene_role == "dismiss"

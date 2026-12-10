@@ -56,6 +56,12 @@ from worker.render.stomp_variation import (
     pick_stomp_variation,
     record_local_stomp_history,
 )
+from worker.render.tts import Synthesizer
+from worker.render.voiceover_mix import (
+    extract_voiceover_segments,
+    mix_voiceover_over_bed,
+    synthesize_timeline_voiceover,
+)
 from worker.settings import Settings
 
 log = logging.getLogger("worker.render.stomp_typo")
@@ -469,75 +475,81 @@ def _plan_stomp_sfx_events(
             slot = step_idx % 32
             for pat_step, kind, gain in groove:
                 if pat_step == slot:
-                    events.append(SfxEvent(kind, t_hit, gain=gain * 0.78))
+                    events.append(SfxEvent(kind, t_hit, gain=gain * 0.60))
 
     if mode == "none":
         return events
 
-    # 2) Âm thanh chuyển động chữ & chuyển cảnh đồng bộ trực tiếp từng beat
+    # 2) Nhấn trống, vỗ tay & gõ dùi theo từng beat chữ (thuần bộ gõ — bỏ whoosh chuyển trang)
     for idx, sc in enumerate(timeline):
         s = float(sc["start"])
         d = float(sc["end"]) - s
         st = str(sc["type"])
         if st == "curtain_word":
             if idx > 0:
-                events.append(SfxEvent("whoosh", max(0.0, s - 0.09), gain=0.68 * scale))
-            events.append(SfxEvent("bass_hit", s, gain=0.82 * scale))
+                events.append(SfxEvent("digital_tick", max(0.0, s - 0.08), gain=0.42 * scale))
+            events.append(SfxEvent("bass_hit", s, gain=0.84 * scale))
         elif st == "slash_swap":
-            events.append(SfxEvent("whoosh", s + d * 0.36, gain=0.88 * scale))
-            events.append(SfxEvent("slash_cut", s + d * 0.42, gain=0.72 * scale))
-            events.append(SfxEvent("perc_hit", s + d * 0.50, gain=0.90 * scale))
+            events.append(SfxEvent("perc_accent", s + d * 0.34, gain=0.58 * scale))
+            events.append(SfxEvent("digital_tick", s + d * 0.42, gain=0.46 * scale))
+            events.append(SfxEvent("perc_hit", s + d * 0.50, gain=0.92 * scale))
         elif st == "micro_echo_word":
             for k in range(4):
                 events.append(
-                    SfxEvent("digital_tick", s + k * 0.085, gain=(0.48 + k * 0.08) * scale)
+                    SfxEvent("digital_tick", s + k * 0.082, gain=(0.48 + k * 0.08) * scale)
                 )
-            events.append(SfxEvent("perc_hit", s + d * 0.50, gain=0.72 * scale))
+            events.append(SfxEvent("perc_hit", s + d * 0.50, gain=0.78 * scale))
         elif st == "echo_stack":
             for k in range(4):
                 events.append(
                     SfxEvent(
                         "perc_accent",
                         s + d * (0.04 + k * 0.095),
-                        gain=(0.50 + k * 0.10) * scale,
+                        gain=(0.52 + k * 0.10) * scale,
                     )
                 )
-            events.append(SfxEvent("whoosh", s + d * 0.38, gain=0.58 * scale))
-            events.append(SfxEvent("flash_impact", s + d * 0.48, gain=0.95 * scale))
+            events.append(SfxEvent("bass_hit", s + d * 0.48, gain=0.88 * scale))
+            events.append(SfxEvent("perc_hit", s + d * 0.48, gain=0.74 * scale))
         elif st in {"media_stomp", "frame_split_media", "video_stomp"}:
-            events.append(SfxEvent("whoosh", max(0.0, s - 0.09), gain=0.74 * scale))
-            events.append(SfxEvent("bass_hit", s + 0.02, gain=0.86 * scale))
+            events.append(SfxEvent("bass_hit", s + 0.01, gain=0.86 * scale))
             if st == "frame_split_media":
-                events.append(SfxEvent("perc_hit", s + d * 0.22, gain=0.70 * scale))
+                events.append(SfxEvent("perc_hit", s + d * 0.24, gain=0.76 * scale))
+                events.append(SfxEvent("perc_accent", s + d * 0.56, gain=0.52 * scale))
             elif st == "video_stomp":
-                events.append(SfxEvent("perc_accent", s + d * 0.50, gain=0.58 * scale))
+                events.append(SfxEvent("perc_accent", s + d * 0.50, gain=0.60 * scale))
+            else:
+                events.append(SfxEvent("perc_hit", s + d * 0.46, gain=0.72 * scale))
         elif st == "split_clap":
-            events.append(SfxEvent("whoosh", max(0.0, s - 0.06), gain=0.72 * scale))
-            events.append(SfxEvent("bass_hit", s + 0.02, gain=0.78 * scale))
-            events.append(SfxEvent("perc_hit", s + d * 0.48, gain=0.92 * scale))
+            events.append(SfxEvent("bass_hit", s + 0.01, gain=0.80 * scale))
+            events.append(SfxEvent("perc_hit", s + d * 0.48, gain=0.94 * scale))
+            events.append(SfxEvent("perc_accent", s + d * 0.72, gain=0.52 * scale))
         elif st == "ticker_slam":
             for k in range(3):
                 events.append(
-                    SfxEvent("digital_tick", s + k * 0.09, gain=(0.46 + k * 0.08) * scale)
+                    SfxEvent("digital_tick", s + k * 0.082, gain=(0.48 + k * 0.08) * scale)
                 )
-            events.append(SfxEvent("whoosh", s + d * 0.06, gain=0.64 * scale))
-            events.append(SfxEvent("flash_impact", s + d * 0.22, gain=0.88 * scale))
+            events.append(SfxEvent("bass_hit", s + d * 0.26, gain=0.88 * scale))
+            events.append(SfxEvent("perc_hit", s + d * 0.26, gain=0.76 * scale))
         elif st == "grid_flash":
             for k in range(4):
                 events.append(
                     SfxEvent(
-                        "digital_tick", s + d * (0.04 + k * 0.09), gain=(0.45 + k * 0.09) * scale
+                        "digital_tick", s + d * (0.04 + k * 0.085), gain=(0.46 + k * 0.09) * scale
                     )
                 )
             events.append(SfxEvent("perc_accent", s + d * 0.36, gain=0.68 * scale))
-            events.append(SfxEvent("flash_impact", s + d * 0.46, gain=0.92 * scale))
+            events.append(SfxEvent("bass_hit", s + d * 0.46, gain=0.86 * scale))
+            events.append(SfxEvent("perc_hit", s + d * 0.46, gain=0.78 * scale))
         elif st == "zoom_punch":
-            events.append(SfxEvent("whoosh", max(0.0, s - 0.07), gain=0.78 * scale))
             events.append(SfxEvent("bass_hit", s + 0.01, gain=0.92 * scale))
             events.append(SfxEvent("perc_accent", s + d * 0.32, gain=0.64 * scale))
         elif st == "black_flash_lockup":
-            events.append(SfxEvent("impact_tail", s + 0.01, gain=1.00 * scale))
-            events.append(SfxEvent("perc_hit", s + d * 0.24, gain=0.68 * scale))
+            # Kết chốt bằng cú dậm trống + vỗ tay đôi sắc gọn (không kéo whoosh/boom điện tử)
+            events.append(SfxEvent("bass_hit", s + 0.01, gain=0.96 * scale))
+            events.append(SfxEvent("perc_hit", s + 0.01, gain=0.86 * scale))
+            events.append(SfxEvent("perc_accent", s + min(0.20, d * 0.22), gain=0.62 * scale))
+            events.append(SfxEvent("bass_hit", s + min(0.28, d * 0.32), gain=0.82 * scale))
+            events.append(SfxEvent("perc_hit", s + min(0.28, d * 0.32), gain=0.74 * scale))
     return events
 
 
@@ -611,13 +623,11 @@ def _assemble_stomp_audio(
     if built_seq is not None:
         idx_seq = len(inputs) // 2
         inputs.extend(["-i", str(built_seq)])
-        # Stereo widening nhẹ + punchy bus compression + đuôi reverb phòng thu gọn gàng
+        # Xử lý bus trống sạch gọn (lọc sub thừa & tần số chói, bỏ aecho comb-filter gây rè)
         filter_parts.append(
             f"[{idx_seq}:a]aformat=sample_fmts=fltp:sample_rates={SAMPLE_RATE}:channel_layouts=stereo,"
-            "equalizer=f=75:width_type=o:width=1.2:g=2.5,"
-            "equalizer=f=3200:width_type=o:width=1.2:g=1.8,"
-            "acompressor=threshold=-14dB:ratio=3.2:attack=5:release=90:makeup=2,"
-            "aecho=0.88:0.82:38:0.12,"
+            "highpass=f=32,lowpass=f=15500,"
+            "acompressor=threshold=-16dB:ratio=2.2:attack=8:release=110:makeup=1,"
             f"afade=t=out:st={fade_out_st:.3f}:d=0.50[seq]"
         )
         mix_labels.append("[seq]")
@@ -703,8 +713,9 @@ def render_stomp_typo(
     options: dict[str, Any],
     output_dir: Path,
     settings: Settings,
+    tts: Synthesizer | None = None,
 ) -> tuple[Path, dict[str, Any]]:
-    """Render template `stomp-typo` (ElevenLabs SFX/Music + Playwright 30fps -> FFmpeg H.264)."""
+    """Render template `stomp-typo` (hỗ trợ `voiceover` + nhạc hoặc ElevenLabs SFX/Music)."""
 
     started = time.monotonic()
     if not STOMP_STAGE_HTML.is_file():
@@ -728,7 +739,11 @@ def render_stomp_typo(
     sfx_source = str(options.get("sfx_source") or "elevenlabs-fresh").strip().lower()
     if sfx_source not in {"elevenlabs-fresh", "default"}:
         sfx_source = "elevenlabs-fresh"
-    force_refresh_sfx = sfx_source == "elevenlabs-fresh"
+    if sfx_source == "default":
+        use_el_audio = False
+    force_refresh_sfx = use_el_audio and sfx_source == "elevenlabs-fresh"
+    raw_audio_mode = str(options.get("audio_mode") or "music-sfx").strip().lower()
+    audio_mode = "voiceover" if raw_audio_mode == "voiceover" and tts is not None else "music-sfx"
     palette_preset = str(options.get("palette_preset") or "cyber-mint").strip().lower()
     raw_tempo = options.get("tempo")
     try:
@@ -833,13 +848,34 @@ def render_stomp_typo(
     if not scenes:
         raise ValueError("script không có cảnh hợp lệ cho stomp-typo")
 
-    timeline: list[dict[str, Any]] = []
-    cursor = 0.0
+    output_dir.mkdir(parents=True, exist_ok=True)
+    base_durs: list[float] = []
     for sc in scenes:
         if sc.get("_fixed_duration_s") is not None:
-            dur = max(0.60, round(float(sc["_fixed_duration_s"]), 3))
+            base_durs.append(max(0.60, round(float(sc["_fixed_duration_s"]), 3)))
         else:
-            dur = max(0.60, round(float(sc.get("duration_s") or 1.4) * tempo_scale, 3))
+            base_durs.append(max(0.60, round(float(sc.get("duration_s") or 1.4) * tempo_scale, 3)))
+    base_total_s = sum(base_durs)
+    voice_wav: Path | None = None
+    tts_provider = "none"
+    voice_scale = 1.0
+    if audio_mode == "voiceover" and tts is not None:
+        vo_items = extract_voiceover_segments(
+            script,
+            scenes,
+            max_target_s=base_total_s,
+            product_name=str(options.get("product_name") or ""),
+        )
+        voice_wav, voice_dur_s, tts_provider = synthesize_timeline_voiceover(
+            vo_items, output_dir / "audio", settings, tts
+        )
+        if base_total_s > 0 and voice_dur_s + 0.5 > base_total_s:
+            voice_scale = (voice_dur_s + 0.5) / base_total_s
+
+    timeline: list[dict[str, Any]] = []
+    cursor = 0.0
+    for idx, sc in enumerate(scenes):
+        dur = max(0.60, round(base_durs[idx] * voice_scale, 3))
         entry: dict[str, Any] = {
             "id": str(sc["id"]),
             "type": str(sc["type"]),
@@ -856,9 +892,8 @@ def render_stomp_typo(
 
     total_s = cursor
     total_frames = max(1, int(math.ceil(total_s * fps)))
-    output_dir.mkdir(parents=True, exist_ok=True)
 
-    vocal_tag_enabled = bool(options.get("vocal_tag", True))
+    vocal_tag_enabled = bool(options.get("vocal_tag", True)) and voice_wav is None
     vocal_tag_text: str | None = None
     if vocal_tag_enabled:
         explicit_tag = str(options.get("vocal_tag_text") or "").strip()
@@ -887,6 +922,15 @@ def render_stomp_typo(
         vocal_tag_text=vocal_tag_text,
         groove_pattern=groove_pattern,
     )
+    if voice_wav is not None:
+        master_wav = mix_voiceover_over_bed(
+            master_wav,
+            voice_wav,
+            master_wav,
+            total_s,
+            settings,
+            bed_gain_db=-11.5,
+        )
 
     video = output_dir / "video.mp4"
     # Gom mỗi chunk 2–3 beat chữ ngắn (~3–4s), còn beat `video_stomp` tách job riêng alpha overlay.
@@ -1019,8 +1063,8 @@ def render_stomp_typo(
         "transition": "none",
         "caption_style": "clean-minimal",
         "fit_mode": "contain",
-        "tts_provider": "none",
-        "audio_mode": "music_and_sfx_only",
+        "tts_provider": tts_provider,
+        "audio_mode": "voiceover" if voice_wav is not None else "music_and_sfx_only",
         "audio_source": audio_source,
         "sfx_source": sfx_source,
         "sfx_preset": sfx_preset,

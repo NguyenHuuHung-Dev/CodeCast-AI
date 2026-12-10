@@ -11,14 +11,18 @@ import hashlib
 import json
 import re
 import shutil
+import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urljoin, urlparse
 
 from worker.auth.tour import SMART_PRIVACY_CSS
 from worker.m1.config import CrawlOptions, CrawlSettings
-from worker.m1.crawl.fetcher import Crawl4AIFetcher, FetchResult
+from worker.m1.crawl.content import content_hash, normalize_text
+from worker.m1.crawl.errors import CrawlErrorCode
+from worker.m1.crawl.fetcher import Crawl4AIFetcher
 from worker.m1.crawl.firecrawl import (
     capture_screenshots_with_firecrawl,
     crawl_site_with_firecrawl,
@@ -30,7 +34,8 @@ from worker.m1.crawl.service import crawl_product
 from worker.m1.crawl.store import LocalPageStore
 from worker.m1.extract.service import ExtractError, extract_product
 from worker.m1.llm import make_llm
-from worker.m1.models import CrawlResult
+from worker.m1.models import CrawlResult, PageRecord
+from worker.m1.url import InvalidUrlError, normalize_page_url, normalize_product_url
 from worker.m2.assets_match import classify_section
 from worker.produce.config import ProduceConfig
 from worker.produce.pipeline import produce
@@ -78,6 +83,103 @@ class MediaStep(Protocol):
         ...
 
 
+def _crawl_result_from_authenticated_capture(
+    url: str,
+    captured_text: Path,
+    out_dir: Path,
+    settings: CrawlSettings,
+) -> CrawlResult:
+    """Đóng gói trực tiếp nội dung đã thu từ phiên đăng nhập Chrome thật thành `CrawlResult`.
+
+    Phiên đăng nhập do chủ sở hữu trực tiếp mở và thao tác trên trình duyệt nên không chạy
+    lại crawler công khai (tránh bị `robots_disallow` chặn ở đường dẫn sau đăng nhập như `/apps`).
+    """
+    t0 = time.monotonic()
+    started_at = datetime.now(UTC).isoformat(timespec="milliseconds")
+    try:
+        root_url = normalize_product_url(url)
+    except InvalidUrlError as exc:
+        now = datetime.now(UTC).isoformat(timespec="milliseconds")
+        return CrawlResult(
+            status="failed",
+            error_code=CrawlErrorCode.INVALID_URL,
+            error_message=str(exc),
+            retryable=False,
+            root_url=url,
+            started_at=started_at,
+            finished_at=now,
+            crawl_seconds=round(time.monotonic() - t0, 2),
+        )
+
+    raw_md = normalize_text(captured_text.read_text(encoding="utf-8"))
+    if not raw_md.strip():
+        now = datetime.now(UTC).isoformat(timespec="milliseconds")
+        return CrawlResult(
+            status="failed",
+            error_code=CrawlErrorCode.NO_CONTENT,
+            error_message="không có nội dung trang sau đăng nhập",
+            retryable=False,
+            root_url=root_url,
+            started_at=started_at,
+            finished_at=now,
+            crawl_seconds=round(time.monotonic() - t0, 2),
+        )
+
+    final_url = root_url
+    meta_file = captured_text.parent / "captured-media" / "metadata.json"
+    if meta_file.is_file():
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            raw_final = meta.get("final_url") if isinstance(meta, dict) else None
+            if isinstance(raw_final, str) and raw_final.strip():
+                final_url = normalize_page_url(raw_final)
+        except Exception:  # noqa: BLE001 - fallback về root_url nếu metadata lỗi
+            final_url = root_url
+
+    title = "Trang sản phẩm sau đăng nhập"
+    stored = LocalPageStore(out_dir).save_page(
+        source_id="src_01",
+        url=root_url,
+        page_type="other",
+        fetched_at=started_at,
+        raw_md=raw_md,
+        fit_md=raw_md,
+        title=title,
+    )
+    raw_hash = content_hash(raw_md)
+    page = PageRecord(
+        source_id="src_01",
+        url=root_url,
+        page_type="other",
+        content_hash=raw_hash,
+        fetched_at=started_at,
+        region=settings.region,
+        locale=settings.locale,
+        raw_path=stored.raw_path,
+        fit_path=stored.fit_path,
+        raw_hash=raw_hash,
+        fit_hash=raw_hash,
+        final_url=final_url,
+        score=100,
+        found_via="home",
+        http_status=200,
+        robots_rule="authenticated_session",
+        raw_chars=len(raw_md),
+        fit_chars=len(raw_md),
+        title=title,
+    )
+    return CrawlResult(
+        status="completed",
+        root_url=root_url,
+        pages=[page],
+        pages_found=1,
+        pages_used=1,
+        started_at=started_at,
+        finished_at=datetime.now(UTC).isoformat(timespec="milliseconds"),
+        crawl_seconds=round(time.monotonic() - t0, 2),
+    )
+
+
 class Crawl4AICrawlStep:
     """Adapter mặc định: `crawl_product` của M1 với Crawl4AI. Cần `playwright install chromium`."""
 
@@ -89,25 +191,8 @@ class Crawl4AICrawlStep:
     ) -> CrawlResult:
         captured_text = storage_state.parent / "authenticated-page.txt" if storage_state else None
         if captured_text is not None and captured_text.is_file():
-            text = captured_text.read_text(encoding="utf-8")
-
-            class CapturedPageFetcher:
-                async def fetch(self, url: str) -> FetchResult:
-                    return FetchResult(
-                        url=url,
-                        success=True,
-                        status_code=200,
-                        title="Trang sản phẩm sau đăng nhập",
-                        raw_markdown=text,
-                        fit_markdown=text,
-                    )
-
-            return await crawl_product(
-                url,
-                CrawlOptions(),
-                CapturedPageFetcher(),
-                LocalPageStore(out_dir),
-                settings=self._settings,
+            return _crawl_result_from_authenticated_capture(
+                url, captured_text, out_dir, self._settings
             )
         store = LocalPageStore(out_dir)
         async with Crawl4AIFetcher(self._settings, storage_state) as raw_fetcher:

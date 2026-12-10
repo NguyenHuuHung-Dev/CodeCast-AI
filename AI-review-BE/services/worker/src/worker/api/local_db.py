@@ -181,6 +181,22 @@ class LocalDatabase:
             self._write(data)
             return changed
 
+    def delete(self, table: str, filters: Mapping[str, str]) -> list[Row]:
+        with self._lock:
+            data = self._read()
+            target = self._table(data, table)
+            kept: list[Row] = []
+            removed: list[Row] = []
+            for row in target:
+                if filters and all(_eq(row.get(key), value) for key, value in filters.items()):
+                    removed.append(deepcopy(row))
+                else:
+                    kept.append(row)
+            if removed:
+                data[table] = kept
+                self._write(data)
+            return removed
+
     def rpc(self, name: str, args: Mapping[str, Any]) -> Any:
         with self._lock:
             data = self._read()

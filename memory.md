@@ -59,7 +59,7 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
   - **Chrome thật (CDP), Quay video thô hợp nhất & Tách cảnh kèm Smart-Zoom chọn lọc (`worker/auth/browser.py`, `worker/auth/tour.py`, `worker/auth/playbooks.py`, `worker/auth/slicer.py`):**
     - Mở trực tiếp Google Chrome thật trên máy với hồ sơ bền vững `<local_auth_dir>/chrome-profile` (không gắn `--enable-automation` nên Google không chặn đăng nhập) hoặc gắn vào `cdp_url` ngoài đang mở sẵn (`http://127.0.0.1:9222`).
     - **Bộ 4 mẫu thao tác theo nhóm sản phẩm (`playbooks.py`) + Gemini Vision (`gemini-4-hydrogen`):** Hỗ trợ `auto` (`detect_playbook_from_dom` tự nhận diện từ DOM và cho phép Gemini Vision xác nhận/điều chỉnh qua ảnh chụp) hoặc chọn tay 4 nhóm: `ai-workspace` (AI Workspace / Chat Studio), `saas-dashboard` (SaaS Dashboard / Quản trị), `creative-editor` (Creative / Editor Tool), `landing-product` (Landing Page / Showcase); mỗi mẫu kèm chiến lược vùng, câu gõ mẫu an toàn và ví dụ JSON few-shot riêng trước khi bật `CdpScreencastRecorder`.
-    - **Tách 5–6 cặp clip video `.mp4` + ảnh `.png` theo cảnh, Smart-Zoom-Smart chọn lọc, gửi prompt xem kết quả & Tua nhẹ (`slicer.py`, `playbooks.py`, `tour.py`):** Sau khi dừng ghi (`raw-walkthrough.mp4`), `plan_scene_segments` (tự gộp `type` + nút `Run`/`Send`/`Gửi`/`Enter` thành 1 cảnh hoàn chỉnh) + `slice_walkthrough_media` dùng `ThreadPoolExecutor` (tối đa 4 luồng) tách song song tối đa 6 phân cảnh thành `clips/clip-XX-*.mp4` và ảnh ghép cặp `clips/clip-XX-*.png` (Pillow `BILINEAR` + FFmpeg `-preset superfast`), hỗ trợ tùy chọn **`playback_speed`** (`1.0x` mặc định đến `2.0x`, gợi ý `1.25x` / `1.35x` / `1.5x` qua `setpts=PTS/speed`). `decide_zoom_policy` + `compute_zoom_level` chạy quỹ đạo **Smart-Zoom-Smart (`return_to_wide=True`)** cho các vùng nhỏ (`right_panel`, `left_sidebar`, thanh chat+gửi, `top_nav`/nút nhỏ): vào rộng (~`1.04x`) → phóng cận mượt (`0.00–0.22`) → giữ cận (`0.22–0.54`) → nhả mượt về toàn cảnh `1.0x` (`0.54–0.76`) → giữ toàn cảnh thấy kết quả mới (`0.76–1.00`, ảnh `.png` lấy tại `0.90`); giữ nguyên `zoom_mode="none"` cho `overview`, `scroll`/`scroll_panel`, `subpage`, vùng rộng (`>= 0.52`) hoặc khi tắt `enable_smart_zoom`. Trong `ai-workspace`, Gemini Vision & fallback tour bấm thêm nút gửi/Run (hoặc `Enter`) ngay sau khi gõ prompt (với điều kiện nghiêm ngặt chỉ cho `Send`/`Submit`/`Enter` ngay sau bước `type`, vẫn chặn tuyệt đối `send email/payment`, `submit order/form`) và chờ kết quả/mở tab menu mới hiển thị trước khi zoom-out. `HomepageCaptureStep` nạp cả clip tách (`crawl:screen-recording:clip-*`, `is_sliced_clip=True`) và ảnh tách (`crawl:screenshot:clip-*`, `paired_clip_id`) vào asset crawl; route `GET /products/{product_id}/login/clips/{filename}` + proxy FE phục vụ xem trước ở Bước 2.
+    - **Tách 5–6 cặp clip video `.mp4` + ảnh `.png` theo cảnh, Smart-Zoom-Smart chọn lọc, gửi prompt xem kết quả & Tua nhẹ (`slicer.py`, `playbooks.py`, `tour.py`, `browser.py`, `demo_clips.py`, `ffmpeg.py`):** Sau khi dừng ghi (`raw-walkthrough.mp4`), `plan_scene_segments` (lọc bước `Escape`/`dismiss`/`wait` đứng lẻ, tự gộp `type` + `Run`/`Send`/`Gửi`/`Enter`, giữ sàn thời lượng clip `min_clip_s=3.5s` / `max_clip_s=6.0s`, nới `prompt_input` lên `eff_max=10.5s` / `post_pad=1.8s` và các `reveal_roles` gồm cả `feature_action` dùng `pre_pad=0.55s` / `post_pad=1.25s` + `preserve_end=True`) + `slice_walkthrough_media` tự bù `min_clip_s * speed` khi bật `playback_speed` (`1.0x`–`2.0x`) để thời lượng clip phát ra vẫn >= `3.5s`, tách song song tối đa 6 phân cảnh thành `clips/clip-XX-*.mp4` & `.png`. `decide_zoom_policy` + `compute_zoom_level` chạy **Smart-Zoom-Smart (`return_to_wide=True`)**: giữ nguyên `1.0x` ở đầu và vùng rộng/`overview`/`scroll`/`dismiss`/`wait`; phóng cận mượt `0.00–0.18` → giữ cận `0.18–0.56` → nhả mượt về toàn cảnh `1.0x` `0.56–0.78` → giữ toàn cảnh thấy kết quả `0.78–1.00`. `LoginAiTourRequest` / `run_ai_tour` / `plan_ai_tour` / FE dùng ngân sách mặc định `max_steps=10`, `tour.py:run_ai_tour` giữ thời gian chờ `1.0–1.8s` (tối thiểu `1.6s` khi đổi URL, `2.6–3.8s` sau submit, `0.65–1.0s` sau scroll) + nghỉ cuối `1.2s` trước khi dừng ghi và chạy **Vòng 2 thích ứng** (`elapsed_s < 34.0`). `collect_product_demo_clips` lọc clip `dismiss`/`wait` khi có clip thật, `score_clip_for_scene_text` hỗ trợ từ khóa tiếng Trung (`zh`) + vai trò slicer + `zoom_mode="smart_zoom"`, và `_apply_p1_demo_clips_mode` gán clip cho cả cảnh feature chưa có `asset` (chỉ chẻ đôi clip khi `duration_s >= 5.5s`). `HomepageCaptureStep` nạp đủ `crawl:screen-recording:clip-*` & `crawl:screenshot:clip-*`; route `GET /products/{product_id}/login/clips/{filename}` phục vụ xem trước ở Bước 2.
     - **Tương thích Trusted Types CSP, thao tác nhanh mượt & ghi frame không nghẽn event loop:** `INTERACTIVE_CURSOR_JS` vẽ con trỏ SVG thuần `createElementNS` (`transition: transform 70ms ease-out`) + ripple bằng sự kiện `mousedown` tự nhiên; `_move_mouse_smooth` lướt nhanh 45–95ms/chặng (3–4 điểm, bỏ `evaluate` thừa); `_type_fast` gõ theo cụm 3 ký tự (`insert_text`); `scroll`/`scroll_panel` cuộn mượt bằng 1 lệnh JS `requestAnimationFrame`; `run_ai_tour` tận dụng `CdpScreencastRecorder.latest_frame_jpeg()` lưu `.png` bất đồng bộ thay cho `page.screenshot()` gây khựng và chỉ quét `extract_visible_text`/bơm helper lại khi đổi URL. `CdpScreencastRecorder` giải mã base64 & ghi JPEG ra đĩa trên worker thread riêng (`ThreadPoolExecutor(max_workers=1)`), giữ nhịp ~15fps (`everyNthFrame: 2`) và sàn manifest `0.016s`.
     - Biến môi trường tùy chọn: `CHROME_EXECUTABLE_PATH`, `CHROME_CDP_PORT` (mặc định `9222`), `AI_TOUR_PROVIDER` (`auto` | `gemini` | `text`), `AI_TOUR_MODEL` (mặc định `gemini-4-hydrogen`), `AI_TOUR_API_KEY`.
   - **Lần 2 (AI Research bổ sung):** Module `worker/m1/research/service.py` dùng `make_llm(role="extract")` (DeepSeek PGS Grove) đọc thêm: (1) trang cục bộ đã crawl vượt top-10 (`research_extra`), (2) URL bổ sung người dùng nhập (`research_url` — ưu tiên **Tavily `/extract`** batch tối đa 5 URL khi có `TAVILY_API_KEY`, fallback `httpx`), (3) kết quả tìm kiếm web công khai (`research_web` — ưu tiên **Tavily `/search`** kèm `include_raw_content=True` khi có `TAVILY_API_KEY`, fallback DuckDuckGo HTML).
@@ -97,6 +97,223 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 ---
 
 ## 2. Nhật ký công việc đã làm (Session Log)
+
+### 2026-12-10 (lần 17) — Commit & push đợt âm thanh, popover `Âm thanh` 2 mục, xóa video job và merge nhánh `fix/subtitle-sync-cta-timeout-auth-crawl` vào `main`
+- **Tóm tắt:**
+  - Tổng hợp các thay đổi từ phiên `lần 11`–`lần 16` trên nhánh `fix/subtitle-sync-cta-timeout-auth-crawl`:
+    - Bật tùy chọn **Giọng đọc + Nhạc** (mặc định ElevenLabs) cho đủ 8 mẫu đặc biệt qua `worker/render/voiceover_mix.py`, gộp chọn giọng & nguồn nhạc/SFX vào Popover 2 phần độc lập (`AudioConfigPopover`) và giữ độc lập dưới Backend.
+    - Sửa triệt để lỗi rè/vỡ loa âm thanh `stomp-typo` & `swiss-lab`, đồng thời đưa `stomp-typo` về thuần bộ gõ acoustic (bỏ `whoosh` chuyển trang).
+    - Bổ sung API `DELETE /jobs/{job_id}` (dọn DB, Supabase Storage và `data/videos/{job_id}`) cùng nút xóa video lỗi / video không đạt trên FE (`flow.tsx`, `local-p1.css`, proxy `route.ts`).
+  - Commit sạch (loại trừ 3 file untracked cục bộ ngoài phạm vi: `AI-review-FE/public/images/studio-workspace-preview.jpg`, `From Klickpin.com-*.mp4`, `lumalabs_landing_full_v2.png`), đẩy lên `origin/fix/subtitle-sync-cta-timeout-auth-crawl`, sau đó merge nhánh `fix/subtitle-sync-cta-timeout-auth-crawl` vào `main` và push lên `origin/main`.
+- **File tham gia commit:** `AI-review-BE/services/worker/src/worker/api/{db.py,local_db.py,routes.py}`, `AI-review-BE/services/worker/src/worker/render/{elevenlabs_audio.py,ffmpeg.py,kinetic_promo.py,modular_saas.py,sfx.py,stomp_typo.py,swiss_lab.py,voiceover_mix.py}`, `AI-review-BE/services/worker/tests/{api/fakes.py,api/test_delete_video_job.py,runner/fakes.py,test_stomp_audio_quality.py,test_voiceover_mix.py}`, `AI-review-FE/src/app/{api/p1/[...path]/route.ts,studio.css}`, `AI-review-FE/src/features/p1-local/{flow.tsx,local-p1.css,modular-config.ts}`, `AI-review-FE/src/features/studio/{audio-config-popover.tsx,creator.tsx,model.ts}`, `AI-review-FE/tests/voice-template-capabilities.test.mjs`, `memory.md`.
+
+### 2026-12-10 (lần 16) — Đưa âm thanh `stomp-typo` về thuần bộ gõ acoustic (trống dậm, vỗ tay, gõ dùi gỗ, búng tay — bỏ `whoosh` chuyển trang)
+- **Tóm tắt:**
+  - Phân tích trực tiếp file tham chiếu người dùng gửi (`jthemesco_ssspin.io_1795533479.mp4`): âm thanh chuẩn Stomp Typo hoàn toàn dùng trống dậm, vỗ tay/snare, gõ dùi gỗ/woodblock và dải gõ nhanh 4 nhịp (`~0.08s`), **không** dùng tiếng `whoosh`/`slash_cut` chuyển trang hay tiếng boom điện tử.
+  - `stomp_typo.py`: gỡ bỏ toàn bộ `whoosh`, `slash_cut`, `flash_impact`, `impact_tail` khỏi `_plan_stomp_sfx_events`; đồng bộ 100% cảnh chuyển chữ bằng 4 lớp bộ gõ (`bass_hit`, `perc_hit`, `perc_accent`, `digital_tick`) kèm chuỗi gõ dùi 4 nhịp và cú chốt trống + vỗ tay đôi ở `black_flash_lockup` (giảm từ 8 xuống 4 cuộc gọi ElevenLabs SFX).
+  - `sfx.py`: nâng cấp `_synth_perc_accent` sang tiếng gõ dùi gỗ/woodblock (`760Hz + 1480Hz`) và `_synth_digital_tick` sang tiếng gõ dùi/búng tay acoustic khô gọn.
+  - `elevenlabs_audio.py`: chỉnh lại 4 prompt `bass_hit`, `perc_hit`, `perc_accent`, `digital_tick` sang bộ gõ acoustic phòng thu khô (`foot stomp`, `layered handclap + snare`, `wooden drumstick rimshot / woodblock`, `drumstick click / finger snap`, `no synth`, `no reverb tail`).
+  - `tests/test_stomp_audio_quality.py`: thêm test `test_stomp_planner_uses_pure_drums_and_taps_without_transition_whooshes` kiểm tra đủ 12 loại cảnh Stomp chỉ phát đúng 4 lớp bộ gõ, 0 tiếng chuyển trang.
+- **File sửa:** `AI-review-BE/services/worker/src/worker/render/{stomp_typo.py,sfx.py,elevenlabs_audio.py}`, `AI-review-BE/services/worker/tests/test_stomp_audio_quality.py`, `memory.md`.
+- **Kết quả kiểm tra (sau chỉnh sửa cuối):**
+  - Backend `ruff check` & `ruff format --check` (4 file sửa): **All checks passed! / 4 files already formatted**.
+  - Backend `pyright` (3 file nguồn sửa): **0 errors, 0 warnings, 0 informations**.
+  - Backend `pytest tests/test_stomp_audio_quality.py tests/test_voiceover_mix.py`: **12 passed in 1.28s** (`0 failed`).
+
+### 2026-12-10 (lần 15) — Thêm API `DELETE /jobs/{job_id}` & nút xóa video lỗi / video không đạt trên giao diện
+- **Tóm tắt:**
+  - **1. Backend (`db.py`, `local_db.py`, `routes.py`):**
+    - Bổ sung phương thức `delete(table, filters)` vào `Database` protocol, `PostgrestDatabase`, `LocalDatabase` (và fakes test).
+    - Thêm endpoint `DELETE /jobs/{job_id}` (`204 No Content`): kiểm tra quyền sở hữu qua `_read`, chỉ cho xóa job `video` đã kết thúc (`completed` / `failed` / `cancelled`, trả `409` nếu là job `crawl` hoặc đang chạy), xóa bản ghi trong `generation_jobs`, xóa object trên Supabase Storage (nếu có) và dọn thư mục `data/videos/{job_id}` cục bộ.
+  - **2. Frontend (`route.ts`, `flow.tsx`, `local-p1.css`):**
+    - `AI-review-FE/src/app/api/p1/[...path]/route.ts`: xử lý trả body `null` cho mã `204` an toàn trên Next.js/Undici.
+    - `flow.tsx` & `local-p1.css`: xử lý `204` trong `api()`, bổ sung `deleteVideoJob(jobId?)` kèm xác nhận inline 2-click cho video đã xong và xóa ngay cho thẻ lỗi tại cả 3 vị trí:
+      1. Thẻ video trong danh sách Automation (`Tải` · `Chỉnh` · **`Xóa`** → `Xác nhận?`).
+      2. Thẻ báo lỗi tạo video ở Automation (`Thử lại` · `Thủ công` · **`Xóa video lỗi`**).
+      3. Bước 6 Studio thủ công (`stage === "done"`, cả nhánh đạt QA **`Xóa video`** lẫn nhánh không đạt QA **`Xóa video lỗi`**).
+- **File tạo/sửa:** `AI-review-BE/services/worker/src/worker/api/{db.py,local_db.py,routes.py}`, `AI-review-BE/services/worker/tests/api/{fakes.py,test_delete_video_job.py}` (mới), `AI-review-BE/services/worker/tests/runner/fakes.py`, `AI-review-FE/src/app/api/p1/[...path]/route.ts`, `AI-review-FE/src/features/p1-local/{flow.tsx,local-p1.css}`, `memory.md`.
+- **Kết quả kiểm tra (sau chỉnh sửa cuối):**
+  - Backend `ruff check` & `ruff format --check` (6 file sửa/mới): **All checks passed! / already formatted**.
+  - Backend `pyright` (`db.py`, `local_db.py`, `routes.py`): **0 errors, 0 warnings, 0 informations**.
+  - Backend `pytest tests/api`: **97 passed in 1.06s** (`0 failed`).
+  - Frontend (`AI-review-FE`): `tsc --noEmit` (**exit 0**), `eslint` `src/app/api/p1` & `flow.tsx` (**0 errors**, 2 cảnh báo có sẵn tại `flow.tsx` 1396/1405), `corepack pnpm test` (**63 passed, 0 failed**).
+
+### 2026-12-10 (lần 14) — Sửa triệt để lỗi âm thanh rè/vỡ loa trên `stomp-typo` (và `swiss-lab`)
+- **Tóm tắt:**
+  - **Chẩn đoán thực tế trên 2 job `stomp-typo` (`26c67e8b` & `f548ebd9`):**
+    1. `elevenlabs_audio.py:_trim_and_normalize_oneshot` trước đây khuếch đại bất kỳ mẫu nào có `peak > 1e-4` lên `0.90` — khiến mẫu `perc_accent` lỗi gần im lặng (`peak=0.005`, `rms=0.000`) bị kéo gain **180x (+45 dB)** thành nhiễu nền rè nổ liên tục; đồng thời `duration_seconds=0.5` cho one-shot trống quá ngắn dễ ra mẫu lỗi.
+    2. `sfx.py:_render_clip` thiếu toàn bộ 13 loại trống/SFX của `stomp-typo` & `swiss-lab` (`bass_hit`, `stomp_kick`, `perc_hit`, `clap_hit`, `perc_accent`, `digital_tick`, `slash_cut`, `flash_impact`, `impact_tail`, `tech_kick`, `tech_clap`, `glitch_blip`, `synth_chord`), làm chế độ `default`/fallback rơi hết về `_synth_pop()` bắn hàng trăm tiếng pop chồng nhau ở 128 BPM.
+    3. `sfx.py:build_sfx_track` cắt cứng biên độ `max(-32767, min(32767, ...))` không có chuẩn hóa headroom khi 3–4 nhịp trống/SFX chồng cùng thời điểm, gây vỡ đỉnh sóng vuông (hard clipping).
+    4. `stomp_typo.py` & `swiss_lab.py` gắn bộ lọc `aecho=0.88:0.82:38:0.12` + tăng EQ nặng (`+2.5dB/+1.8dB`, `makeup=2`) tạo hiệu ứng lọc lược (comb-filter) rè kim loại trên nền trống 16th-note.
+  - **Cách sửa:**
+    - `elevenlabs_audio.py`: tăng `duration_seconds` lên `0.6–0.65s` cho các one-shot trống, loại bỏ (trả `None` để fallback sang synth sạch) mọi mẫu có `peak < 0.08` hoặc `rms < 0.004`, thêm fade-in `2ms` + fade-out `25ms`, và giới hạn trần gain chuẩn hóa `<= 3.0x` (đỉnh tối đa `0.82`).
+    - `sfx.py`: bổ sung đủ bộ tổng hợp trống/SFX sạch cho cả 13 loại Stomp & Swiss và thêm chuẩn hóa đỉnh tuyến tính (`peak > 0.88 -> scale = 0.88 / peak`) trong `build_sfx_track` để triệt tiêu hoàn toàn hard clipping.
+    - `stomp_typo.py` & `swiss_lab.py`: giảm nhẹ mật độ gain groove (`0.60`), bỏ `aecho` + EQ gắt, thay bằng chuỗi lọc sạch (`highpass=f=32, lowpass=f=15500, acompressor=threshold=-16dB:ratio=2.2:attack=8:release=110:makeup=1`).
+- **File tạo/sửa:** `AI-review-BE/services/worker/src/worker/render/{elevenlabs_audio.py,sfx.py,stomp_typo.py,swiss_lab.py}`, `AI-review-BE/services/worker/tests/test_stomp_audio_quality.py` (mới), `memory.md`.
+- **Kết quả kiểm tra (sau chỉnh sửa cuối):**
+  - Backend `ruff check` & `ruff format --check` (5 file sửa/mới): **All checks passed! / 5 files already formatted**.
+  - Backend `pyright` (4 file nguồn sửa): **0 errors, 0 warnings, 0 informations**.
+  - Backend `pytest tests/test_stomp_audio_quality.py tests/test_voiceover_mix.py`: **11 passed in 1.34s** (`0 failed`).
+- **Lưu ý còn mở:** Cần khởi động lại Backend Worker (`worker.api` + `worker.runner`) để áp dụng bản vá âm thanh mới cho lần dựng `stomp-typo` / `swiss-lab` tiếp theo.
+
+### 2026-12-10 (lần 13) — Chuyển ô `Âm thanh` sang Popover chọn đồng thời 2 phần độc lập (Giọng đọc + Nhạc/SFX) và giữ độc lập dưới Backend
+- **Tóm tắt:**
+  - **1. Frontend Popover chọn đồng thời 2 mục (`AudioConfigPopover`):**
+    - Tạo `AI-review-FE/src/features/studio/audio-config-popover.tsx` và style `.composer-audio-trigger` / `.composer-audio-popover` trong `AI-review-FE/src/app/studio.css` (dùng Popover API `popover="auto"` + CSS Anchor Positioning `@supports (position-area: block-end)` kèm fallback `@supports not` theo Modern Web Guidance).
+    - Trên thanh composer (`creator.tsx` & `flow.tsx`): vẫn chỉ chiếm **1 ô `Âm thanh` duy nhất** hiển thị tóm tắt cả 2 lựa chọn (VD: `ElevenLabs · Nhạc ElevenLabs`); bấm mở ra gồm 2 mục độc lập có dấu chọn (`✓`) riêng:
+      1. **Giọng đọc:** mặc định ElevenLabs (`auto`), 9 giọng ElevenLabs, 1 giọng Edge miễn phí (`vi-VN-HoaiMyNeural`), và tùy chọn **Không dùng giọng đọc (Chỉ nhạc + SFX)** cho 8 mẫu đặc biệt.
+      2. **Nhạc nền & SFX:** luôn hiển thị bên dưới với 2 lựa chọn **Nhạc + SFX · ElevenLabs** (`elevenlabs-fresh`) và **Nhạc + SFX · Mặc định** (`default`) — chọn giọng ở trên không làm mất lựa chọn ở dưới.
+    - Cập nhật `flow.tsx` (cả Automation lẫn Bước 4 Studio cho `modular-saas`, `stomp-typo`, `swiss-lab`) và `creator.tsx` luôn gửi độc lập cả `audio_mode` + `tts_voice` lẫn `sfx_source` + `use_elevenlabs_audio`.
+  - **2. Backend tôn trọng đồng thời cả Giọng đọc lẫn Nguồn nhạc/SFX:**
+    - `modular_saas.py`, `stomp_typo.py`, `swiss_lab.py`, `kinetic_promo.py`: bỏ ép tắt `use_elevenlabs_audio` khi `audio_mode="voiceover"`, chỉ tắt ElevenLabs SFX/BGM khi `sfx_source == "default"` (hoặc `use_elevenlabs_audio=False`), giúp người dùng kết hợp đồng thời giọng đọc ElevenLabs/Edge với Nhạc + SFX ElevenLabs hoặc Mặc định.
+- **File tạo/sửa:** `AI-review-FE/src/features/studio/audio-config-popover.tsx` (mới), `AI-review-FE/src/app/studio.css`, `AI-review-FE/src/features/studio/creator.tsx`, `AI-review-FE/src/features/p1-local/flow.tsx`, `AI-review-FE/tests/voice-template-capabilities.test.mjs`, `AI-review-BE/services/worker/src/worker/render/{modular_saas.py,stomp_typo.py,swiss_lab.py,kinetic_promo.py}`, `memory.md`.
+- **Kết quả kiểm tra (sau chỉnh sửa cuối):**
+  - Backend `ruff check` & `ruff format --check` (4 file sửa): **All checks passed! / 4 files already formatted**; `pyright`: **0 errors, 0 warnings, 0 informations**; `pytest tests/test_voiceover_mix.py`: **7 passed** (`0.68s`).
+  - Frontend (`AI-review-FE`): `tsc --noEmit` (**exit 0**), `eslint` 4 file sửa/mới (**0 errors**, 2 cảnh báo có sẵn tại `flow.tsx` 1393/1402), `corepack pnpm test` (**63 passed, 0 failed**).
+
+### 2026-12-10 (lần 12) — Gộp `Giọng đọc` vào chung 1 dropdown `Âm thanh`, mặc định ElevenLabs & giữ duy nhất 1 giọng Edge miễn phí
+- **Tóm tắt:**
+  - `AI-review-FE/src/features/studio/model.ts`: bỏ `vi-VN-NamMinhNeural` khỏi `videoVoices` — chỉ giữ `"auto"` (`Mặc định hệ thống (ElevenLabs)`), 9 giọng ElevenLabs (`el:*`) và duy nhất **1 giọng Edge miễn phí** (`vi-VN-HoaiMyNeural`); đổi fallback migrate giọng cũ trong `parseStudio` sang `"auto"`.
+  - `AI-review-FE/src/features/p1-local/flow.tsx` & `AI-review-FE/src/features/studio/creator.tsx`: gộp 2 ô `Âm thanh` + `Giọng đọc` thành **1 dropdown `Âm thanh` duy nhất** với `<optgroup label="Giọng đọc + Nhạc">` (chứa `videoVoices`, mặc định `voice:auto` ElevenLabs) và `<optgroup label="Chỉ nhạc + SFX">` (`Nhạc + SFX · ElevenLabs`, `Nhạc + SFX · Mặc định`) cho cả 8 mẫu toggleable (`modular-saas`, `stomp-typo`, `swiss-lab`, `kinetic-promo`, `modular-composer`, `explainer-host`, `brand-ribbon`, `light-grunge`) ở thanh Automation, trang chủ Creator và Bước 4 Studio thủ công (3 mẫu mới); 9 mẫu classic dùng cùng 1 ô `Âm thanh` chọn trực tiếp từ `videoVoices`; `music-mv` giữ badge `Nhạc AI / Upload`. Đổi fallback `resolvedVoice` ở `flow.tsx` sang `"auto"` và cập nhật mô tả `modular-saas` trong `TEMPLATE_CATALOG`.
+  - `AI-review-FE/tests/voice-template-capabilities.test.mjs`: bổ sung test kiểm tra `videoVoices` mặc định `"auto"` + giữ đúng 1 giọng Edge (`vi-VN-HoaiMyNeural`) và kiểm tra dropdown `Âm thanh` gộp chung `voice:` / `music-sfx:`.
+- **File sửa:** `AI-review-FE/src/features/studio/{model.ts,creator.tsx}`, `AI-review-FE/src/features/p1-local/flow.tsx`, `AI-review-FE/tests/voice-template-capabilities.test.mjs`, `memory.md`.
+- **Kết quả kiểm tra (sau chỉnh sửa cuối):**
+  - Frontend (`AI-review-FE`): `tsc --noEmit` (với `--max-old-space-size=4096`, **exit 0**), `eslint` 4 file sửa (**0 errors**, 2 cảnh báo có sẵn tại `flow.tsx` 1392/1401), `corepack pnpm test` (**63 passed, 0 failed**).
+
+### 2026-12-10 (lần 11) — Bật tùy chọn **Giọng đọc + Nhạc** (mặc định ElevenLabs) & bộ chọn **Giọng đọc** cho đủ 8 mẫu đặc biệt (trừ `music-mv`)
+- **Tóm tắt:**
+  - **1. Backend hỗ trợ voiceover cho `modular-saas`, `stomp-typo`, `swiss-lab`:**
+    - Tạo module dùng chung `worker/render/voiceover_mix.py` gồm `extract_voiceover_segments` (trích lời đọc M2 hoặc fallback text từ scene; giữ Hook + CTA + phần giữa vừa ngân sách cho các nhịp ngắn `< 28s`), `synthesize_timeline_voiceover` (ưu tiên `synthesize_continuous`, fallback ghép đoạn FFmpeg 48kHz stereo) và `mix_voiceover_over_bed` (`sidechaincompress` tự giảm âm nhạc/SFX nền).
+    - Nối tham số `tts: Synthesizer | None = None` từ `ffmpeg.py:_render_video_impl` vào `render_modular_saas`, `render_stomp_typo` và `render_swiss_lab`. Khi `audio_mode="voiceover"`, 3 renderer tự tổng hợp giọng đọc, co giãn nhẹ thời lượng cảnh nếu giọng dài hơn timeline gốc, tắt `vocal_tag` chồng lên lời thoại và trộn tự giảm âm nền (`tts_provider`, `audio_mode="voiceover"` trong manifest).
+  - **2. Frontend mở chọn giọng đọc & đặt mặc định `Giọng đọc + Nhạc` cho đủ 8 mẫu (ngoại trừ `music-mv`):**
+    - `modular-config.ts`: bật `usesTtsVoice: true` và `audioModeToggle: true` cho `"modular-saas"`, `"stomp-typo"`, `"swiss-lab"` (cùng với `kinetic-promo`, `modular-composer`, `explainer-host`, `brand-ribbon`, `light-grunge` là đủ **8 mẫu**; giữ nguyên `music-mv` `usesTtsVoice: false`).
+    - `flow.tsx` & `creator.tsx`: đổi mặc định `kineticAudioMode` / `p1AudioMode` sang `"voiceover"`, đưa option `Giọng đọc + Nhạc` lên đầu danh sách `Âm thanh` (trên `Nhạc + SFX · ElevenLabs` và `Nhạc + SFX · Mặc định`) để ô chọn `Giọng đọc` (`videoVoices` ElevenLabs/Edge) hiển thị sẵn ngay cạnh; bỏ danh sách loại trừ 5 mẫu cũ khi gửi `tts_voice`, chỉ bật `use_elevenlabs_audio`/`sfx_source` khi ở chế độ `music-sfx`, truyền `audio_mode` cho `modular-saas`/`stomp-typo`/`swiss-lab`, và thêm mục `Chế độ âm thanh` + `Giọng đọc` vào Bước 4 Studio thủ công cho cả 3 mẫu.
+    - `model.ts`: cập nhật mô tả `modular-saas` (bỏ chữ `không TTS`).
+  - **3. Tests bổ sung:** `tests/test_voiceover_mix.py` (7 tests) và `AI-review-FE/tests/voice-template-capabilities.test.mjs` (2 tests).
+- **File tạo/sửa:** `AI-review-BE/services/worker/src/worker/render/voiceover_mix.py` (mới), `AI-review-BE/services/worker/src/worker/render/{ffmpeg.py,modular_saas.py,stomp_typo.py,swiss_lab.py}`, `AI-review-BE/services/worker/tests/test_voiceover_mix.py` (mới), `AI-review-FE/src/features/p1-local/{modular-config.ts,flow.tsx}`, `AI-review-FE/src/features/studio/{creator.tsx,model.ts}`, `AI-review-FE/tests/voice-template-capabilities.test.mjs` (mới), `memory.md`.
+- **Kết quả kiểm tra (sau chỉnh sửa cuối):**
+  - Backend `ruff check` & `ruff format --check` (6 file nguồn/test sửa & tạo mới): **All checks passed! / already formatted**.
+  - Backend `pyright` (5 file nguồn sửa & tạo mới): **0 errors, 0 warnings, 0 informations**.
+  - Backend `pytest tests/test_voiceover_mix.py tests/runner/test_local_video.py tests/test_demo_clips.py`: **47 passed in 94.65s (0:01:34)** (`0 failed`).
+  - Frontend (`AI-review-FE`): `tsc --noEmit` (với `--max-old-space-size=4096`, **exit 0**), `eslint` 5 file sửa/mới (**0 errors**, 2 cảnh báo có sẵn tại `flow.tsx` 1392/1401), `corepack pnpm test` (**62 passed, 0 failed**).
+- **Lưu ý còn mở:** Cần khởi động lại Backend Worker (`worker.api` + `worker.runner`) và tải lại giao diện FE để áp dụng tùy chọn giọng đọc mới cho `modular-saas`, `stomp-typo`, `swiss-lab` (9 mẫu classic còn lại vẫn luôn bật ElevenLabs TTS; riêng `music-mv` giữ chế độ bài hát vocal).
+
+### 2026-12-10 (lần 10) — Việt hóa/đa ngôn ngữ nhãn giao diện render & FE Studio preview (5 ngôn ngữ), sửa ô vuông ký tự Hindi và tăng thời lượng kịch bản lên ~42–55s
+- **Tóm tắt:**
+  - **1. Loại bỏ nhãn UI tiếng Việt bị dính khi chọn ngôn ngữ khác (`vi` / `en` / `zh` / `hi` / `es`) & sửa lỗi font mũi tên tiếng Hindi:**
+    - `worker/render/canvas.py`: bổ sung bảng `_CANVAS_LABELS`, `ui_label(key, lang=None)` và `format_cta_button(product_name, max_len=20, lang=None)` cho cả 5 ngôn ngữ (`vi`, `en`, `zh`, `hi`, `es`); riêng `hi` dùng `"{clean_name} जानें >"` để tránh ô vuông thiếu glyph `▯` của ký tự `→` trên `Nirmala.ttc`, đồng thời thay 3 chuỗi cứng còn lại trong `canvas.py`.
+    - Thay toàn bộ nhãn/CTA tiếng Việt cứng (`Khám phá`, `ĐIỂM NỔI BẬT`, `TRẢI NGHIỆM`, `GÓI BẮT ĐẦU`, `NÂNG CẤP PRO`, `SỐ LIỆU THẬT`, `DEMO THỰC TẾ`, `TÍNH NĂNG`, `BẢNG GIÁ`, v.v.) bằng `ui_label` / `format_cta_button` tại `offset_lite_canvas.py`, `review_pro_canvas.py`, `social_canvas.py`, `ffmpeg.py` (`ICON_RULES`, `_graphic_cues` và 5 fallback `"ĐIỂM NỔI BẬT"`), `kinetic_promo.py` (`line1_pre`, `prompt_pre`).
+    - `worker/render/design.py`: cập nhật `_fallback_headline(..., language="vi")` theo `ui_label("explore", norm_lang)` và import `ui_label` cục bộ bên trong hàm để tránh circular import với `canvas.py`.
+    - `assets/template_library/presets/ban-tin.css` & `worker/render/template_library.py`: đổi badge thành `content: var(--news-badge, "TIN NHANH");`, xác định `target_lang = resolve_video_language(options, script)` và truyền `lang` vào `compose_scene_html` (`<html lang="...">` + `--news-badge` theo `ui_label("news_badge", lang)`).
+    - `AI-review-FE/src/features/p1-local/flow.tsx`: thêm `PREVIEW_UI_LABELS` theo `effectiveScriptLanguage` thay cho fallback tiếng Việt ở Studio preview (và dùng `>` cho CTA tiếng Hindi).
+  - **2. Tăng mục tiêu thời lượng video từ ~26–28s lên ~42–55s:**
+    - `AI-review-BE/services/worker/.env` & `.env.example`: cập nhật `M2_NARRATION_MIN_SYLLABLES=160`, `M2_NARRATION_MAX_SYLLABLES=210` (cũ `90`–`135`), và `.env` đặt `M2_SYLLABLES_PER_S=3.75` (cũ `2.5`).
+    - `worker/m2/prompt.py`: cập nhật `build_system_prompt` hướng đến thời lượng ~42–55s với định mức ngôn ngữ cụ thể (`185–240` chữ Hán cho `zh`, `125–165` từ cho `en`/`hi`/`es`) và giữ nguyên luật `BẢO TOÀN CTA NGƯỜI DÙNG`.
+  - **3. Tests bổ sung:** `test_localized_ui_labels_and_cta_button_all_5_languages`, `test_graphic_cues_design_canvas_and_template_library_non_vi` (`tests/test_language_utils.py`), và `test_system_prompt_targets_42_55s_and_localized_word_budget` (`tests/m2/test_generate.py`).
+- **File sửa:** `AI-review-BE/services/worker/.env` (local), `AI-review-BE/services/worker/.env.example`, `AI-review-BE/services/worker/src/worker/render/{canvas.py,offset_lite_canvas.py,review_pro_canvas.py,social_canvas.py,ffmpeg.py,design.py,kinetic_promo.py,template_library.py}`, `AI-review-BE/services/worker/src/worker/render/assets/template_library/presets/ban-tin.css`, `AI-review-BE/services/worker/src/worker/m2/prompt.py`, `AI-review-BE/services/worker/tests/{test_language_utils.py,m2/test_generate.py}`, `AI-review-FE/src/features/p1-local/flow.tsx`, `memory.md`.
+- **Kết quả kiểm tra (sau chỉnh sửa cuối của từng phần):**
+  - Backend `ruff check` & `ruff format --check` (11 file Python sửa/test): **All checks passed! / 11 files already formatted**.
+  - Backend `pyright` (9 file nguồn sửa): **0 errors, 0 warnings, 0 informations**.
+  - Backend `pytest tests/test_language_utils.py tests/m2 tests/runner/test_local_video.py tests/test_demo_clips.py`: **188 passed, 0 failed** (`94.12s`).
+  - Frontend (`AI-review-FE`): `tsc --noEmit` (**exit 0**), `eslint src/features/p1-local/flow.tsx` (**exit 0**, 2 cảnh báo có sẵn tại dòng 1392/1401), `corepack pnpm test` (**60 passed, 0 failed**).
+- **Lưu ý còn mở:** Cần khởi động lại Backend Worker để nạp `.env` mới và **tạo lại kịch bản mới** để nhận độ dài ~42–55s (render lại bằng kịch bản cũ đã sinh trước đó vẫn giữ độ dài lời thoại cũ).
+- **Git commit/push:** Tổng hợp các thay đổi từ phiên `lần 8`–`lần 10` (AI UI Tour & Smart-Zoom-Smart, sàn thời lượng clip cắt lát `3.5s–6.0s`, Việt hóa/đa ngôn ngữ nhãn UI & CTA 5 ngôn ngữ + sửa lỗi glyph tiếng Hindi `>`, và mục tiêu thời lượng kịch bản 42–55s) chuẩn bị commit và push lên nhánh `fix/subtitle-sync-cta-timeout-auth-crawl`.
+
+### 2026-12-10 (lần 9) — Nâng sàn thời lượng clip cắt lát lên `3.5s–6.0s` & nới nhịp chờ AI UI Tour
+- **Tóm tắt:**
+  - **1. Sàn thời lượng & đệm cửa sổ trong `worker/auth/slicer.py`:**
+    - Nâng `min_clip_s` mặc định của `plan_scene_segments` từ `1.6s` lên `3.5s` (`max_clip_s=6.0s`, fallback chia lát thủ công dùng `/ 4.5`); nâng giới hạn `overview` đầu lên `max(4.2, min_clip_s)`.
+    - Bổ sung `pre_pad_s=0.55` trong `_fit_window` và khi nới các cửa sổ ngắn dưới `min_clip_s`, ưu tiên nới `25%` về trước / `75%` về sau để người xem kịp nhìn rõ phản hồi giao diện.
+    - Thêm `feature_action` vào `reveal_roles` (cùng `navigation`, `config_panel`, `tool_action`, `prompt_input`), dùng `post_pad=1.8` cho `prompt_input` và `1.25` cho các `reveal_roles` khác.
+    - Trong `slice_walkthrough_media`, nhân `min_clip_s` và `max_clip_s` theo `playback_speed` trước khi gọi `plan_scene_segments` để clip phát ra vẫn đạt >= `3.5s` ngay cả khi chọn tốc độ `1.25x`–`1.5x`.
+  - **2. Nhịp chờ thực thi trong `worker/auth/tour.py` & `worker/auth/browser.py`:**
+    - `run_ai_tour` (`tour.py`): nới `settle_ms` cho click `left_sidebar` (`1300–1800ms`), `right_panel` (`1050–1500ms`), vùng khác (`1000–1500ms`), giữ tối thiểu `1600ms` khi đổi URL và `650–1000ms` sau `scroll`/`scroll_panel`.
+    - `BrowserWindowManager.run_ai_tour` (`browser.py`): nới ngưỡng Vòng 2 lên `elapsed_s < 34.0` và chờ thêm `1200ms` cuối phiên khi `auto_stop=True` trước khi dừng quay.
+  - **3. Không chẻ đôi clip ngắn khi ghép video (`worker/render/ffmpeg.py`):**
+    - Trong `_apply_p1_demo_clips_mode`, nâng ngưỡng chẻ đôi clip giữa 2 beat liên tiếp từ `clip.duration_s >= 2.0` lên `>= 5.5` để clip `3.5s–5.0s` không bị cắt làm đôi còn dưới `2.5s`.
+- **File sửa:** `AI-review-BE/services/worker/src/worker/auth/{slicer.py,tour.py,browser.py}`, `AI-review-BE/services/worker/src/worker/render/ffmpeg.py`, `AI-review-BE/services/worker/tests/test_auth_slicer.py`, `memory.md`.
+- **Kết quả kiểm tra (sau chỉnh sửa cuối):**
+  - Backend `ruff check` & `ruff format --check` trên 5 file Python sửa/test: **All checks passed! / 5 files already formatted**.
+  - Backend `pyright` trên 4 file nguồn sửa: **0 errors, 0 warnings, 0 informations**.
+  - Backend `pytest tests/test_auth_slicer.py tests/test_auth_tour.py tests/test_demo_clips.py tests/runner/test_local_video.py`: **59 passed, 0 failed** (130.25s).
+- **Lưu ý còn mở:** Cần khởi động lại Backend Worker (`worker.api` + `worker.runner`) để áp dụng tham số thời lượng và nhịp chờ mới cho phiên quay tiếp theo.
+
+### 2026-12-10 (lần 8) — Sửa 4 nguyên nhân khiến AI UI Tour ít thao tác, cắt mất Smart-Zoom-Smart và render thiếu/lệch clip
+- **Tóm tắt:**
+  - **1. Lọc bước `Escape`/tiện ích khỏi danh sách clip (`slicer.py`, `tour.py`):**
+    - `infer_scene_role` ánh xạ `op="press"` → `scene_role="dismiss"` và `op="wait"` → `scene_role="wait"`; `decide_zoom_policy` giữ `zoom_mode="none"` cho hai vai trò này.
+    - `plan_scene_segments` lọc bỏ các marker `dismiss`/`wait`/`press`/`wait` đứng lẻ sau khi đã gộp cặp `type` + submit (`Run`/`Send`/`Enter`); `execute_ai_tour` (`tour.py:run_ai_tour`) không lưu ảnh PNG cho các bước `dismiss`/`wait` vô ích.
+  - **2. Bảo toàn phần hiển thị kết quả & Smart-Zoom-Smart của `prompt_input` (`slicer.py`):**
+    - Tăng mặc định `max_clip_s` từ `5.0s` → `6.0s`, nới `prompt_input` lên `eff_max=10.5s` & `post_pad=1.6s` (các `reveal_roles` khác `0.95s`).
+    - Thêm `preserve_end=True` trong `_fit_window` cho `reveal_roles` để neo sát cuối sự kiện thay vì cắt giữa cửa sổ, giữ trọn pha hiện kết quả AI và pha nhả về `1.0x`.
+    - Điều chỉnh pha `compute_zoom_level` (`return_to_wide=True`) thành: `0.00–0.18` zoom-in, `0.18–0.56` giữ cận, `0.56–0.78` nhả mượt về `1.0x`, `0.78–1.00` giữ toàn cảnh.
+  - **3. Tăng ngân sách bước & bổ sung AI Tour Vòng 2 thích ứng (`browser.py`, `playbooks.py`, `tour.py`, `schemas.py`, `flow.tsx`):**
+    - Tăng mặc định `max_steps` từ `8` → `10` (schema cho phép tối đa `12`) ở `LoginAiTourRequest`, `plan_ai_tour`, `BrowserWindowManager.run_ai_tour` và `AI-review-FE/src/features/p1-local/flow.tsx`.
+    - Cập nhật `playbooks.py` (`build_tour_system_prompt` và `ai-workspace`): nhắm `7–10` bước thực chất (`20–32s`), bỏ ví dụ `Escape` khỏi `few_shot_example` và nhắc tránh `Escape` thừa; tăng thời gian chờ sau bước submit (`execute_ai_tour`) lên `2600–3800ms`.
+    - Bổ sung **Vòng 2 thích ứng** trong `BrowserWindowManager.run_ai_tour` (`browser.py`) ngay trong cùng phiên ghi hình: khi trang đổi URL sau thao tác (vd `/apps` → `/apps/<id>?showPreview=true`) hoặc Vòng 1 đạt `< 6` bước thực chất trong ngân sách thời gian/bước còn lại, tự quét DOM + chụp ảnh mới và lập kế hoạch tiếp tối đa `min(remaining_steps, 5)` bước mà không lặp lại bước đã làm.
+  - **4. Nâng cấp xếp hạng clip ngữ nghĩa & lấp đủ các cảnh chưa có media (`demo_clips.py`, `ffmpeg.py`):**
+    - Thêm trường `zoom_mode` vào `DemoClip` (`demo_clips.py`), lọc bỏ clip `dismiss`/`wait` trong `collect_product_demo_clips` khi còn clip thao tác thật, bổ sung từ khóa tiếng Trung (`zh`) + vai trò slicer thật (`prompt_input`, `tool_action`, `config_panel`, `navigation`, `feature_action`) vào `_SEMANTIC_CONCEPTS` và hàm chấm điểm `score_clip_for_scene_text` (ưu tiên `prompt_input` & `smart_zoom`, trừ điểm mạnh clip `dismiss`/`wait`).
+    - Sửa `_apply_p1_demo_clips_mode` (`ffmpeg.py`): bỏ điều kiện `or item.get("asset") is None` (chỉ bỏ qua `cta`/`outro`, còn `pricing` không có clip/ảnh bảng giá vẫn được giữ thẻ sạch ở logic tiếp theo) để các cảnh feature/checklist chưa có ảnh sẵn vẫn nhận được clip demo chưa dùng.
+- **File sửa:** `AI-review-BE/services/worker/src/worker/auth/{slicer.py,tour.py,playbooks.py,browser.py}`, `AI-review-BE/services/worker/src/worker/api/schemas.py`, `AI-review-BE/services/worker/src/worker/render/{demo_clips.py,ffmpeg.py}`, `AI-review-BE/services/worker/tests/{test_auth_slicer.py,test_auth_tour.py,test_demo_clips.py}`, `AI-review-FE/src/features/p1-local/flow.tsx`, `memory.md`.
+- **Kết quả kiểm tra (sau chỉnh sửa cuối):**
+  - Backend `ruff check` & `ruff format --check` trên 10 file Python sửa/test: **All checks passed! / 10 files already formatted**.
+  - Backend `pyright` trên 7 file nguồn sửa: **0 errors, 0 warnings, 0 informations**.
+  - Backend `pytest tests/test_auth_slicer.py tests/test_auth_tour.py tests/test_demo_clips.py tests/runner/test_local_video.py`: **59 passed, 0 failed** (98.53s).
+  - Frontend `tsc --noEmit`: **0 errors**; `eslint src/features/p1-local/flow.tsx`: **0 errors** (`2` warning `react-hooks/exhaustive-deps` có sẵn); `corepack pnpm test`: **60 passed, 0 failed**.
+- **Lưu ý còn mở:** Cần khởi động lại Backend Worker (`worker.api` + `worker.runner`) và Frontend dev server (hoặc rebuild) trước khi chạy lại luồng quay chrome thật + dựng video trên URL mới.
+
+### 2026-12-10 (lần 7) — Cho phép đóng gói trực tiếp phiên đăng nhập Chrome thật ở đường dẫn như `/apps` mà không bị `robots_disallow` chặn
+- **Tóm tắt:**
+  - **Nguyên nhân:** `Crawl4AICrawlStep.__call__` (`worker/runner/steps.py`) khi thấy `authenticated-page.txt` vẫn bọc qua `crawl_product(...)`, nên hệ thống vẫn tải `robots.txt` công khai và báo `robots_disallow` khi người dùng chủ động mở các đường dẫn ứng dụng sau đăng nhập (như `https://aistudio.google.com/apps`).
+  - **Khắc phục (`worker/runner/steps.py`):** Thêm `_crawl_result_from_authenticated_capture` để đóng gói trực tiếp `authenticated-page.txt` (kèm `final_url` từ `captured-media/metadata.json` nếu có) qua `LocalPageStore` thành `CrawlResult` với `robots_rule="authenticated_session"` mà không gọi crawler công khai `crawl_product`; vẫn giữ nguyên kiểm tra `normalize_product_url` (chống SSRF) và từ chối nội dung rỗng (`NO_CONTENT`). Luồng crawl công khai khi chưa có `authenticated-page.txt` giữ nguyên kiểm tra `robots.txt` nghiêm ngặt.
+- **File sửa:** `AI-review-BE/services/worker/src/worker/runner/steps.py`, `AI-review-BE/services/worker/tests/runner/test_steps.py`, `memory.md`.
+- **Kết quả kiểm tra:**
+  - `ruff check` & `ruff format --check` trên `steps.py` và `test_steps.py`: **All checks passed! / 2 files already formatted**.
+  - `pyright src/worker/runner/steps.py`: **0 errors, 0 warnings, 0 informations**.
+  - `pytest tests/runner/test_steps.py tests/runner/test_runner.py tests/m1/test_service.py tests/m1/test_firecrawl.py`: **75 passed, 0 failed** (trong 2.07s).
+- **Lưu ý còn mở:** Cần khởi động lại Job Runner (`worker.runner`) để áp dụng thay đổi mới.
+
+### 2026-12-10 (lần 6) — Sửa lỗi highlight phụ đề ASS trễ/lệch nhịp so với giọng đọc (CJK/URL/số/dấu câu)
+- **Tóm tắt:**
+  - **Nguyên nhân:** `_caption_chunks` chỉ tách từ theo khoảng trắng (`text.split()`), làm cả câu tiếng Trung dài bị gộp thành 1–2 token; đồng thời `_caption_chunk_spans` và `_align_chunk_word_timings` bỏ qua nội dung `WordTiming.text` mà chia đều theo tỷ lệ số token và đếm cả dấu câu rời (`{"text": "."}`), gây lệch nhịp highlight tới 2–4 giây (đặc biệt trên video tiếng Trung/CJK có URL/tên tiếng Anh hoặc khi TTS đọc tách số/dấu câu).
+  - **Khắc phục (`worker/render/ffmpeg.py`):**
+    - Thêm `_tokenize_caption_text` (giữ nguyên khoảng trắng gốc qua `(sep_before, token)`, tách cụm 2 chữ CJK liên tiếp không chèn khoảng trắng giả, giữ nguyên cụm Latin/số/URL như `aistudio.google.com` hay `100%`, gắn dấu câu đóng vào token đứng trước) và `_chunk_caption_tokens` (tách cụm hiển thị theo giới hạn trực quan và ưu tiên ngắt đúng dấu câu CJK).
+    - Thêm `_align_tokens_to_word_timings`: lọc bỏ `WordTiming` chỉ chứa dấu câu, đối chiếu chuỗi ký tự hiển thị với chuỗi `WordTiming.text` qua `difflib.SequenceMatcher` + nội suy tuyến tính cho các phần mở rộng (như `100%` ↔ `một trăm phần trăm`), ánh xạ chính xác mốc `start_s`/`end_s` của từng token và từng cụm phụ đề trong `_ass(...)`.
+    - Cập nhật kiểm tra khớp độ dài `subtitle_text` vs `narration` trong `render_video` sang `_tokenize_caption_text(...)` để xử lý đúng cả CJK.
+- **File sửa:** `AI-review-BE/services/worker/src/worker/render/ffmpeg.py`, `AI-review-BE/services/worker/tests/runner/test_local_video.py`, `memory.md`.
+- **Kết quả kiểm tra:**
+  - `ruff check` & `ruff format --check` trên `src/worker/render/ffmpeg.py` và `tests/runner/test_local_video.py`: **All checks passed! / 2 files already formatted**.
+  - `pyright src/worker/render/ffmpeg.py`: **0 errors, 0 warnings, 0 informations**.
+  - `pytest tests/runner/test_local_video.py`: **28 passed, 0 failed** (trong 94.69s, gồm 2 test mới kiểm tra câu tiếng Trung có URL/Latin và câu tiếng Việt có `100%` + dấu chấm rời).
+  - Đối chiếu thực tế với `audio/full.json` của job `072da05c-a87d-47b6-bb56-fdcc7a587fef` và kiểm tra 3 khung hình render từ FFmpeg (`打开`, `Playground，`, `aistudio.google.com`): timestamp highlight khớp sát từng token trong `WordTiming` và hiển thị cân đối không khoảng trắng thừa.
+- **Lưu ý còn mở:** Cần khởi động lại Job Runner (`worker.runner`) nếu đang chạy sẵn để nhận mã render mới.
+
+### 2026-12-10 (lần 5) — Khắc phục dứt điểm lỗi `cta.text không giữ nguyên nội dung người dùng cung cấp` & bổ sung log chẩn đoán M2
+- **Tóm tắt:**
+  - **Frontend (`flow.tsx`):** Đồng bộ `defaultProductCta(productName, websiteUrl, language?)` theo đủ 5 ngôn ngữ kịch bản (`vi`, `en`, `zh`, `hi`, `es`, mặc định `vi`) và truyền ngôn ngữ kịch bản tại cả 3 điểm gọi trong Automation & Thủ công, tránh gửi `cta.text` tiếng Việt khi chạy ngôn ngữ khác.
+  - **Prompt & Repair (`worker/m2/prompt.py`, `worker/m2/repair.py`):** Bổ sung chỉ thị `BẢO TOÀN CTA NGƯỜI DÙNG` ngay sau quy tắc ngôn ngữ trong `build_system_prompt` khi có `content_context.cta.text`; mở rộng `validator_feedback(..., inp=...)` để trích dẫn nguyên văn `requested_cta.text` khi lỗi `cta.text` / kết câu cảnh `cta` xuất hiện.
+  - **Cơ chế tự đồng bộ CTA an toàn (`worker/m2/generate.py`):** Thêm `_align_requested_cta` trong `_evaluate` (giữ nguyên `raw` trong `stages` và giữ nguyên kiểm tra nghiêm ngặt ở `validate.py`): khi LLM làm lệch dấu chấm/diễn đạt lại `cta.text` hoặc `cta.destination`, tự khôi phục đúng `content_context.cta` và đồng bộ đoạn kết cảnh cuối `role: "cta"` (giữ nguyên claim nếu segment cuối gắn claim bằng cách nối thêm segment mới), kèm cảnh báo `worker_enforced_requested_cta` / `worker_enforced_requested_cta_destination`.
+  - **Log chẩn đoán (`worker/api/generator.py`):** Thêm `log.warning(...)` ghi `error_code`, `language`, `errors`, `requested_cta`, `initial_cta`, `repair_cta` khi sinh kịch bản M2 thất bại.
+- **File sửa:** `AI-review-FE/src/features/p1-local/flow.tsx`, `AI-review-BE/services/worker/src/worker/m2/prompt.py`, `AI-review-BE/services/worker/src/worker/m2/repair.py`, `AI-review-BE/services/worker/src/worker/m2/generate.py`, `AI-review-BE/services/worker/src/worker/api/generator.py`, `AI-review-BE/services/worker/tests/m2/test_generate.py`, `AI-review-BE/services/worker/tests/m2/test_repair.py`, `memory.md`.
+- **Kết quả kiểm tra:**
+  - Backend: `ruff check` & `ruff format --check` trên 6 file Python đã sửa (**pass**, 6 files formatted); `pyright` trên 4 module nguồn (**0 errors, 0 warnings, 0 informations**); `pytest tests/m2 tests/api/test_generate_script.py` (**142 passed, 0 failed** trong 2.09s).
+  - Frontend: `tsc --noEmit` (**0 errors**), `eslint src/features/p1-local/flow.tsx` (**0 errors**, còn 2 warning `exhaustive-deps` có sẵn), `corepack pnpm test` (**60 passed, 0 failed**).
+- **Lưu ý còn mở:** Cần khởi động lại Backend Worker API & Frontend nếu đang chạy sẵn để nhận bản sửa mới.
+
+### 2026-12-10 (lần 4) — Tăng giới hạn sinh kịch bản lên 5 phút & sửa lỗi phụ đề ASS bị lệch/che màu nền
+- **Tóm tắt:**
+  - **Tăng timeout mặc định sinh kịch bản lên 300 giây (5 phút):**
+    - Đổi mặc định `script_generation_timeout_s` trong `Settings` và `Settings.from_env` (`SCRIPT_GENERATION_TIMEOUT_S`) từ `120.0` lên `300.0`; cập nhật `.env.example`, `p1-api-runtime-notes.md` và `tests/test_settings.py`.
+  - **Sửa lỗi nền phụ đề `BorderStyle=3` bị lệch và đè vệt tối trong `worker/render/ffmpeg.py` (`_ass`, `_highlight_ass`):**
+    - Nguyên nhân: Đổi `\3c` / `\rCaption` ngay trong một dòng `Caption` dùng `BorderStyle=3` khiến `libass` tách dòng thành nhiều run và vẽ hộp đệm `Outline=caption_pad` nối tiếp từ trái sang phải, làm hộp nền tối của cụm chữ phía sau đè lên nửa phải ô highlight màu vàng của từ đang đọc (kèm khoảng trắng thừa `" {esc} "` gây lệch).
+    - Khắc phục: Thêm 2 style đồng hành khớp hệt thông số font/căn lề với `Caption` là `CaptionHL` (`BorderStyle=3`, `xbord`/`ybord` gọn cho ô highlight) và `CaptionText` (`BorderStyle=1`, không hộp). Đưa `Badge` lên Layer 5; tách Layer 3 (`Caption`) vẽ **1 run hộp nền liền mạch duy nhất** và Layer 4 (`CaptionHL` cho `highlight-box`, `CaptionText` cho `karaoke-pop` & fallback có hộp nền) vẽ chữ/pill nổi phía trên (ẩn prefix/suffix ở `CaptionHL` bằng `\1a&HFF&\3a&HFF&\4a&HFF&`, bỏ khoảng trắng thừa quanh từ đang đọc, và thêm `reset_style` cho `_highlight_ass` tránh `\rCaption` bật lại `BorderStyle=3`).
+- **File sửa:** `AI-review-BE/services/worker/src/worker/settings.py`, `AI-review-BE/services/worker/.env.example`, `AI-review-BE/docs/specs/p1-api-runtime-notes.md`, `AI-review-BE/services/worker/src/worker/render/ffmpeg.py`, `AI-review-BE/services/worker/tests/test_settings.py`, `AI-review-BE/services/worker/tests/runner/test_local_video.py`, `memory.md`.
+- **Kết quả kiểm tra:**
+  - `ruff check` và `ruff format --check` trên các file Python đã sửa: **All checks passed! / 4 files already formatted**.
+  - `pyright src/worker/settings.py src/worker/render/ffmpeg.py`: **0 errors, 0 warnings, 0 informations**.
+  - `pytest tests/test_settings.py tests/api/test_generate_script.py tests/runner/test_local_video.py`: **57 passed, 0 failed** (88.30s).
+  - Kiểm tra ảnh render thực tế qua FFmpeg từ hàm `_ass(...)` (16:9 `offset-shadow-lite`, `offset-shadow`, `social-media`, `review-pro` và 9:16 xuống 2 dòng): ô highlight vàng/accent cân đối, không bị vệt tối đè hay cắt dấu tiếng Việt.
+- **Lưu ý còn mở:** Chưa chạy lại toàn bộ `pytest` ngoài 3 bộ test trọng tâm trên; cần khởi động lại worker API nếu đang chạy sẵn để nhận mặc định 300s mới.
 
 ### 2026-12-10 — Kiểm tra contract URL sản phẩm trùng (NOTE-05)
 - Bổ sung test chế độ local trả sản phẩm cũ và mô tả sự khác biệt 200 local / 409 chế độ khác; không đổi hành vi API.

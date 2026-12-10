@@ -48,6 +48,12 @@ from worker.render.sfx import (
     normalize_sfx_preset,
     resolve_bgm_path,
 )
+from worker.render.tts import Synthesizer
+from worker.render.voiceover_mix import (
+    extract_voiceover_segments,
+    mix_voiceover_over_bed,
+    synthesize_timeline_voiceover,
+)
 from worker.settings import Settings
 
 log = logging.getLogger("worker.render.modular_saas")
@@ -1212,8 +1218,9 @@ def render_modular_saas(
     options: dict[str, Any],
     output_dir: Path,
     settings: Settings,
+    tts: Synthesizer | None = None,
 ) -> tuple[Path, dict[str, Any]]:
-    """Render template `modular-saas` (thuần nhạc + SFX, không cần TTS) qua Playwright -> FFmpeg."""
+    """Render template `modular-saas` (hỗ trợ cả `voiceover` + nhạc hoặc thuần nhạc + SFX)."""
 
     started = time.monotonic()
     if not MODULAR_STAGE_HTML.is_file():
@@ -1237,7 +1244,11 @@ def render_modular_saas(
     sfx_source = str(options.get("sfx_source") or "elevenlabs-fresh").strip().lower()
     if sfx_source not in {"elevenlabs-fresh", "default"}:
         sfx_source = "elevenlabs-fresh"
-    force_refresh_sfx = sfx_source == "elevenlabs-fresh"
+    if sfx_source == "default":
+        use_el_audio = False
+    force_refresh_sfx = use_el_audio and sfx_source == "elevenlabs-fresh"
+    raw_audio_mode = str(options.get("audio_mode") or "music-sfx").strip().lower()
+    audio_mode = "voiceover" if raw_audio_mode == "voiceover" and tts is not None else "music-sfx"
 
     palette_preset = str(options.get("palette_preset") or "swiss-classic").strip().lower()
     grid_texture = str(options.get("grid_texture") or "grid").strip().lower()
@@ -1375,10 +1386,29 @@ def render_modular_saas(
     timeline: list[dict[str, Any]] = []
     cursor = 0.0
     output_dir.mkdir(parents=True, exist_ok=True)
+    base_durs = [
+        max(1.5, round(float(sc.get("duration_s") or 4.0) * tempo_scale, 3)) for sc in scenes
+    ]
+    base_total_s = sum(base_durs)
+    voice_wav: Path | None = None
+    tts_provider = "none"
+    voice_scale = 1.0
+    if audio_mode == "voiceover" and tts is not None:
+        vo_items = extract_voiceover_segments(
+            script,
+            scenes,
+            max_target_s=base_total_s if base_total_s < 28.0 else None,
+            product_name=str(options.get("product_name") or ""),
+        )
+        voice_wav, voice_dur_s, tts_provider = synthesize_timeline_voiceover(
+            vo_items, output_dir / "audio", settings, tts
+        )
+        if base_total_s > 0 and voice_dur_s + 0.6 > base_total_s:
+            voice_scale = (voice_dur_s + 0.6) / base_total_s
+
     frames_root = output_dir / "_clip_frames"
     for idx, sc in enumerate(scenes):
-        base_dur = float(sc.get("duration_s") or 4.0)
-        dur = max(1.5, round(base_dur * tempo_scale, 3))
+        dur = max(1.5, round(base_durs[idx] * voice_scale, 3))
         data = dict(sc.get("data") or {})
         clip = planned_clips.get(idx)
         demo_clip_id: str | None = None
@@ -1428,6 +1458,15 @@ def render_modular_saas(
         music_prompt=music_prompt,
         tempo_bpm=tempo_bpm,
     )
+    if voice_wav is not None:
+        master_wav = mix_voiceover_over_bed(
+            master_wav,
+            voice_wav,
+            master_wav,
+            total_s,
+            settings,
+            bed_gain_db=-10.0,
+        )
 
     video = output_dir / "video.mp4"
     # Gom cặp match-cut `minimal_story` + `brand_intro` khi dùng tunnel để giữ mượt chuyển cảnh,
@@ -1560,8 +1599,8 @@ def render_modular_saas(
         "transition": str(options.get("transition") or "none"),
         "caption_style": "clean-minimal",
         "fit_mode": "contain",
-        "tts_provider": "none",
-        "audio_mode": "music_and_sfx_only",
+        "tts_provider": tts_provider,
+        "audio_mode": "voiceover" if voice_wav is not None else "music_and_sfx_only",
         "audio_source": audio_source,
         "sfx_source": sfx_source,
         "sfx_preset": sfx_preset,

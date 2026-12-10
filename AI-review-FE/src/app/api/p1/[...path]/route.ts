@@ -125,7 +125,7 @@ async function forward(request: Request, context: { params: Promise<{ path: stri
       const value = upstream.headers.get(key);
       if (value) responseHeaders.set(key, value);
     }
-    return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
+    return new Response(upstream.status === 204 ? null : upstream.body, { status: upstream.status, headers: responseHeaders });
   } catch (error) {
     return Response.json({ detail: error instanceof Error ? error.message : "P1 proxy failed" }, { status: 503 });
   }

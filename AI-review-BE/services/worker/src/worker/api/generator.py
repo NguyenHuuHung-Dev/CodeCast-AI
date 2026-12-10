@@ -5,6 +5,7 @@ Thiếu cấu hình LLM thì `get_script_generator()` trả None → endpoint tr
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -12,6 +13,8 @@ from typing import Any, Protocol
 from worker.language_utils import normalize_language
 from worker.m1.llm import LLMErrorCode, make_llm
 from worker.m2.generate import M2ErrorCode, generate_script
+
+log = logging.getLogger("worker.api.generator")
 
 
 @dataclass
@@ -84,6 +87,30 @@ class GeminiScriptGenerator:
             )
         code = res.error_code or "unknown"
         detail = "; ".join(res.errors[:5])
+        requested_cta = (m2_input.get("content_context") or {}).get("cta")
+        initial_stage = res.stages.get("initial") if isinstance(res.stages, dict) else None
+        repair_stage = res.stages.get("repair") if isinstance(res.stages, dict) else None
+        initial_cta = (
+            (initial_stage.get("raw") or {}).get("cta")
+            if isinstance(initial_stage, dict) and isinstance(initial_stage.get("raw"), dict)
+            else None
+        )
+        repair_cta = (
+            (repair_stage.get("raw") or {}).get("cta")
+            if isinstance(repair_stage, dict) and isinstance(repair_stage.get("raw"), dict)
+            else None
+        )
+        log.warning(
+            "M2 script generation failed code=%s language=%s errors=%s requested_cta=%r "
+            "initial_cta=%r repair_cta=%r message=%s",
+            code,
+            language,
+            res.errors[:5],
+            requested_cta,
+            initial_cta,
+            repair_cta,
+            res.error_message,
+        )
         message = f"{code}: {res.error_message or ''}" + (f" ({detail})" if detail else "")
         raise ScriptGenerationError(
             message,

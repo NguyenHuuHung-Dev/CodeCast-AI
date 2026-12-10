@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import re
@@ -22,6 +23,7 @@ from worker.render.canvas import (
     build_offset_shadow_layers,
     reset_render_font_language,
     set_render_font_language,
+    ui_label,
 )
 from worker.render.demo_clips import (
     DemoClip,
@@ -193,21 +195,21 @@ TEMPLATE_PALETTES = {
 }
 
 ICON_RULES = (
-    (("lịch", "calendar", "schedule", "thời khóa"), "calendar-days", "LỊCH"),
-    (("bảo mật", "secure", "security", "quyền"), "shield-check", "AN TOÀN"),
-    (("tìm", "search", "tra cứu"), "search", "TÌM KIẾM"),
-    (("nhanh", "tốc độ", "instant", "real-time"), "zap", "NHANH"),
+    (("lịch", "calendar", "schedule", "thời khóa"), "calendar-days", "schedule"),
+    (("bảo mật", "secure", "security", "quyền"), "shield-check", "security"),
+    (("tìm", "search", "tra cứu"), "search", "search"),
+    (("nhanh", "tốc độ", "instant", "real-time"), "zap", "speed"),
     (
         ("thống kê", "kết quả", "report", "analytics", "điểm"),
         "chart-no-axes-column-increasing",
-        "KẾT QUẢ",
+        "results",
     ),
-    (("người dùng", "sinh viên", "đội ngũ", "team", "users"), "users-round", "NGƯỜI DÙNG"),
-    (("điện thoại", "smartphone", "mobile", "hướng dẫn"), "smartphone", "HƯỚNG DẪN"),
-    (("giọng", "audio", "voice", "nghe"), "headphones", "NGHE THỬ"),
-    (("đối đầu", "so sánh", "versus", " vs "), "scale", "SO SÁNH"),
-    (("top 3", "đếm ngược", "thứ ba", "hạng"), "trophy", "TOP 3"),
-    (("video", "demo", "xem", "play"), "circle-play", "DEMO"),
+    (("người dùng", "sinh viên", "đội ngũ", "team", "users"), "users-round", "users"),
+    (("điện thoại", "smartphone", "mobile", "hướng dẫn"), "smartphone", "guide"),
+    (("giọng", "audio", "voice", "nghe"), "headphones", "audio"),
+    (("đối đầu", "so sánh", "versus", " vs "), "scale", "compare"),
+    (("top 3", "đếm ngược", "thứ ba", "hạng"), "trophy", "top3"),
+    (("video", "demo", "xem", "play"), "circle-play", "demo_short"),
 )
 ICON_GLYPHS = {
     "calendar-days": "▦",
@@ -306,14 +308,242 @@ def _ass_time(seconds: float) -> str:
     return f"{hours}:{minutes:02}:{secs:02}.{cents:02}"
 
 
-def _caption_chunks(text: str, target_words: int = 7) -> list[str]:
-    words = text.split()
-    if not words:
+_CJK_CHAR_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+_OPEN_PUNCT = frozenset("（《〈【「『“‘([")
+_CLOSE_PUNCT = frozenset("，。！？、；：）》〉】」』”’—…·,.!?;:)]\"'")
+_CLAUSE_BREAK_PUNCT = frozenset("。！？，；：.!?,;")
+
+
+def _norm_speech_unit(text: str) -> str:
+    return "".join(ch.lower() for ch in text if ch.isalnum())
+
+
+def _tokenize_caption_text(text: str) -> list[tuple[str, str]]:
+    """Tách văn bản thành các cặp `(sep_before, token)` giữ nguyên khoảng trắng & dấu câu.
+
+    - Ngôn ngữ có dấu cách (VI/EN/ES): giữ đúng tách từ theo khoảng trắng.
+    - Văn bản chứa CJK (ZH/JA/KO): tách cụm 2 chữ CJK liên tiếp, giữ nguyên cụm Latin/số/URL
+      (`aistudio.google.com`, `100%`) và gắn dấu câu đóng vào token đứng trước để tái tạo chính
+      xác chuỗi gốc khi nối `"".join(sep + tok for sep, tok in tokens)`.
+    """
+    cleaned = " ".join(text.split())
+    if not cleaned:
         return []
-    chunks: list[str] = []
-    for start in range(0, len(words), target_words):
-        chunks.append(" ".join(words[start : start + target_words]))
+    if not _CJK_CHAR_RE.search(cleaned):
+        return [("" if idx == 0 else " ", word) for idx, word in enumerate(cleaned.split(" "))]
+
+    tokens: list[tuple[str, str]] = []
+    sep_buf = ""
+    prefix_buf = ""
+    i = 0
+    n = len(cleaned)
+    while i < n:
+        ch = cleaned[i]
+        if ch == " ":
+            sep_buf += " "
+            i += 1
+            continue
+        if ch in _OPEN_PUNCT:
+            prefix_buf += ch
+            i += 1
+            continue
+        if ch in _CLOSE_PUNCT:
+            if tokens and not sep_buf and not prefix_buf:
+                prev_sep, prev_tok = tokens[-1]
+                tokens[-1] = (prev_sep, prev_tok + ch)
+            else:
+                tokens.append((sep_buf, prefix_buf + ch))
+                sep_buf = ""
+                prefix_buf = ""
+            i += 1
+            continue
+        if _CJK_CHAR_RE.match(ch):
+            end = i + 1
+            if end < n and _CJK_CHAR_RE.match(cleaned[end]):
+                end += 1
+            tokens.append((sep_buf, prefix_buf + cleaned[i:end]))
+            sep_buf = ""
+            prefix_buf = ""
+            i = end
+            continue
+        # Cụm Latin / số / URL: giữ dấu `.` `/` `-` `'` nội bộ nếu phía sau vẫn là ký tự từ/số.
+        end = i + 1
+        while end < n:
+            nxt = cleaned[end]
+            if nxt == " " or _CJK_CHAR_RE.match(nxt) or nxt in _OPEN_PUNCT:
+                break
+            if nxt in _CLOSE_PUNCT:
+                after = cleaned[end + 1] if end + 1 < n else ""
+                if (
+                    not after
+                    or after == " "
+                    or bool(_CJK_CHAR_RE.match(after))
+                    or after in _OPEN_PUNCT
+                    or after in _CLOSE_PUNCT
+                ):
+                    break
+            end += 1
+        tokens.append((sep_buf, prefix_buf + cleaned[i:end]))
+        sep_buf = ""
+        prefix_buf = ""
+        i = end
+
+    if prefix_buf:
+        if tokens and not sep_buf:
+            prev_sep, prev_tok = tokens[-1]
+            tokens[-1] = (prev_sep, prev_tok + prefix_buf)
+        else:
+            tokens.append((sep_buf, prefix_buf))
+    return tokens
+
+
+def _token_visual_units(tok: str) -> int:
+    cjk_count = len(_CJK_CHAR_RE.findall(tok))
+    if cjk_count > 0:
+        return max(1, cjk_count)
+    return 2 if _norm_speech_unit(tok) else 1
+
+
+def _chunk_caption_tokens(
+    tokens: list[tuple[str, str]], target_words: int = 7
+) -> list[list[tuple[str, str]]]:
+    """Chia token thành các cụm hiển thị tự nhiên theo ngôn ngữ (khớp ranh giới câu CJK)."""
+    if not tokens:
+        return []
+    has_cjk = any(_CJK_CHAR_RE.search(tok) for _, tok in tokens)
+    if not has_cjk:
+        chunks: list[list[tuple[str, str]]] = []
+        for start in range(0, len(tokens), max(1, target_words)):
+            chunk = list(tokens[start : start + max(1, target_words)])
+            chunk[0] = ("", chunk[0][1])
+            chunks.append(chunk)
+        return chunks
+
+    max_units = 14 if target_words >= 7 else 11
+    min_break_units = max(4, max_units // 2)
+    chunks = []
+    cur: list[tuple[str, str]] = []
+    cur_units = 0
+    total = len(tokens)
+    for idx, (sep, tok) in enumerate(tokens):
+        units = _token_visual_units(tok)
+        is_last = idx == total - 1
+        allow_tail_absorb = is_last and cur and (cur_units + units <= max_units + 2)
+        if cur and (cur_units + units > max_units) and not allow_tail_absorb:
+            cur[0] = ("", cur[0][1])
+            chunks.append(cur)
+            cur = [("", tok)]
+            cur_units = units
+        else:
+            cur.append((sep if cur else "", tok))
+            cur_units += units
+        if cur and not is_last and cur_units >= min_break_units and tok[-1] in _CLAUSE_BREAK_PUNCT:
+            cur[0] = ("", cur[0][1])
+            chunks.append(cur)
+            cur = []
+            cur_units = 0
+    if cur:
+        cur[0] = ("", cur[0][1])
+        chunks.append(cur)
     return chunks
+
+
+def _caption_chunks(text: str, target_words: int = 7) -> list[str]:
+    chunked = _chunk_caption_tokens(_tokenize_caption_text(text), target_words=target_words)
+    return ["".join(sep + tok for sep, tok in chunk) for chunk in chunked]
+
+
+def _align_tokens_to_word_timings(
+    tokens: list[tuple[str, str]],
+    word_timings: list[WordTiming],
+    clip_origin_s: float,
+    duration: float,
+) -> list[tuple[str, str, float, float]] | None:
+    """Căn chỉnh mốc thời gian từng token hiển thị bằng đối chiếu chuỗi ký tự với `WordTiming`."""
+    if not tokens or not word_timings:
+        return None
+    spoken = [wt for wt in word_timings if _norm_speech_unit(wt.text)]
+    if not spoken:
+        return None
+
+    d_chars: list[str] = []
+    tok_ranges: list[tuple[int, int]] = []
+    for _, tok in tokens:
+        norm = _norm_speech_unit(tok)
+        start_idx = len(d_chars)
+        d_chars.extend(norm)
+        tok_ranges.append((start_idx, len(d_chars)))
+
+    t_chars: list[str] = []
+    char_to_wt: list[int] = []
+    for wt_idx, wt in enumerate(spoken):
+        norm = _norm_speech_unit(wt.text)
+        t_chars.extend(norm)
+        char_to_wt.extend([wt_idx] * len(norm))
+
+    if not d_chars or not t_chars:
+        return None
+
+    d_str = "".join(d_chars)
+    t_str = "".join(t_chars)
+    matcher = difflib.SequenceMatcher(None, d_str, t_str, autojunk=False)
+    if matcher.ratio() < 0.25:
+        return None
+
+    n_d = len(d_str)
+    n_t = len(t_str)
+    char_map = [-1] * n_d
+    for block in matcher.get_matching_blocks():
+        for offset in range(block.size):
+            char_map[block.a + offset] = block.b + offset
+
+    matched = [idx for idx, val in enumerate(char_map) if val >= 0]
+    if not matched:
+        return None
+
+    if matched[0] > 0:
+        first_d = matched[0]
+        first_t = char_map[first_d]
+        for d in range(first_d):
+            char_map[d] = min(n_t - 1, round((d / first_d) * first_t))
+
+    for idx in range(len(matched) - 1):
+        d0, d1 = matched[idx], matched[idx + 1]
+        if d1 - d0 <= 1:
+            continue
+        t0, t1 = char_map[d0], char_map[d1]
+        span_d = d1 - d0
+        span_t = max(0, t1 - t0)
+        for d in range(d0 + 1, d1):
+            char_map[d] = min(n_t - 1, t0 + round(((d - d0) / span_d) * span_t))
+
+    if matched[-1] < n_d - 1:
+        last_d = matched[-1]
+        last_t = char_map[last_d]
+        span_d = (n_d - 1) - last_d
+        span_t = (n_t - 1) - last_t
+        for d in range(last_d + 1, n_d):
+            char_map[d] = min(n_t - 1, last_t + round(((d - last_d) / span_d) * span_t))
+
+    max_ws = max(0.0, duration - 0.04)
+    aligned: list[tuple[str, str, float, float]] = []
+    for (sep, tok), (a, b) in zip(tokens, tok_ranges, strict=True):
+        if b > a:
+            wt_first = spoken[char_to_wt[char_map[a]]]
+            wt_last = spoken[char_to_wt[char_map[b - 1]]]
+            raw_start = wt_first.start_s - clip_origin_s
+            raw_end = wt_last.end_s - clip_origin_s
+        else:
+            prev_end = aligned[-1][3] if aligned else 0.0
+            raw_start = prev_end
+            raw_end = prev_end + 0.04
+        ws = max(0.0, min(max_ws, raw_start))
+        if aligned:
+            ws = max(ws, aligned[-1][2])
+        ws = min(max_ws, ws)
+        we = min(duration, max(ws + 0.04, raw_end)) if duration >= 0.04 else duration
+        aligned.append((sep, tok, ws, we))
+    return aligned
 
 
 INTERNAL_ROLES = {"HOOK", "PROBLEM", "DEMO", "RESULT", "CTA", "FEATURE", "PROOF"}
@@ -396,10 +626,10 @@ def _ass_color(hex_color: str) -> str:
 
 def _graphic_cues(role: str, headline: str, narration: str) -> dict[str, Any]:
     haystack = f"{role} {headline} {narration}".lower()
-    icon, badge = "sparkles", "ĐIỂM NỔI BẬT"
+    icon, badge = "sparkles", ui_label("highlight")
     for keywords, candidate_icon, candidate_badge in ICON_RULES:
         if any(keyword in haystack for keyword in keywords):
-            icon, badge = candidate_icon, candidate_badge
+            icon, badge = candidate_icon, ui_label(candidate_badge)
             break
     words = [word.strip(".,:;!?()[]{}\"'“”").lower() for word in narration.split()]
     keywords = sorted(
@@ -470,12 +700,14 @@ def _rasterize_lucide_icons(names: set[str], output_dir: Path, accent: str) -> d
     return {name: path for name, path in targets.items() if path.is_file()}
 
 
-def _highlight_ass(text: str, keywords: list[str], accent: str) -> str:
+def _highlight_ass(
+    text: str, keywords: list[str], accent: str, *, reset_style: str = "Caption"
+) -> str:
     escaped = _ass_escape(text)
     for keyword in sorted(keywords, key=len, reverse=True):
         pattern = re.compile(re.escape(keyword), re.IGNORECASE)
         escaped = pattern.sub(
-            lambda match: f"{{\\c{accent}\\b1}}{match.group(0)}{{\\rCaption}}",
+            lambda match: f"{{\\c{accent}\\b1}}{match.group(0)}{{\\r{reset_style}}}",
             escaped,
         )
     return escaped
@@ -665,6 +897,9 @@ def _ass(
         sm_margin_v = caption_margin_v + (
             26 if template == "offset-shadow-lite" and is_portrait else 0
         )
+        caption_effective_size = caption_size
+        caption_effective_margin_v = sm_margin_v
+        caption_uses_box = True
         style = (
             f"Style: Caption,{font},{caption_size},&H00FFFFFF,&H000000FF,{caption_box_ass},"
             f"{caption_shadow_ass},-1,0,0,0,100,100,0,0,3,{caption_pad},{caption_shadow},2,"
@@ -673,6 +908,9 @@ def _ass(
     elif resolved_caption_style == "karaoke-pop":
         caption_pad = 14 if is_hd else 10
         caption_box_ass = "&H10111827" if is_light_bg else "&H200B101B"
+        caption_effective_size = caption_size
+        caption_effective_margin_v = caption_margin_v
+        caption_uses_box = True
         style = (
             f"Style: Caption,{font},{caption_size},&H00FFFFFF,&H000000FF,{caption_box_ass},"
             f"&H00000000,-1,0,0,0,100,100,0,0,3,{caption_pad},3,2,"
@@ -681,6 +919,9 @@ def _ass(
     elif template == "offset-shadow-lite":
         caption_outline = 6 if is_hd else 4
         sm_margin_v = caption_margin_v + (30 if is_portrait else 0)
+        caption_effective_size = caption_size
+        caption_effective_margin_v = sm_margin_v
+        caption_uses_box = False
         style = (
             f"Style: Caption,{font},{caption_size},&H00FFFFFF,&H000000FF,&H000B121C,"
             f"&H66000000,-1,0,0,0,100,100,0,0,1,{caption_outline},2,2,"
@@ -691,6 +932,9 @@ def _ass(
         caption_pad = 12 if is_hd else 8
         min_size = (50 if is_hd else 34) if is_portrait else (40 if is_hd else 28)
         caption_box_ass = "&H28111827" if is_light_bg else "&H3807110D"
+        caption_effective_size = min_size
+        caption_effective_margin_v = caption_margin_v
+        caption_uses_box = True
         style = (
             f"Style: Caption,{font},{min_size},&H00FFFFFF,&H000000FF,{caption_box_ass},"
             f"&H00000000,-1,0,0,0,100,100,0,0,3,{caption_pad},2,2,"
@@ -740,19 +984,33 @@ def _ass(
     hl_box_hex = "FACC15" if template == "offset-shadow-lite" else accent_hex
     hl_box_ass = _ass_color(hl_box_hex)
     hl_box_fg_ass = _ass_color(contrast_text_for(f"#{hl_box_hex}")[1:])
+    # Tách style lớp phủ chữ/pill có cùng thông số font & căn lề với Caption để nền BorderStyle=3
+    # ở Layer 3 vẽ một khối liền mạch, không bị chạy đè giữa các run khi đổi màu giữa dòng.
+    hl_xbord = 6 if is_hd else 4
+    hl_ybord = 7 if is_hd else 5
+    caption_hl_style = (
+        f"Style: CaptionHL,{font},{caption_effective_size},&H00FFFFFF,&H000000FF,"
+        f"{hl_box_ass},&H00000000,-1,0,0,0,100,100,0,0,3,{hl_xbord},0,2,"
+        f"{caption_margin_x},{caption_margin_x},{caption_effective_margin_v},1"
+    )
+    caption_text_style = (
+        f"Style: CaptionText,{font},{caption_effective_size},&H00FFFFFF,&H000000FF,"
+        f"&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,2,"
+        f"{caption_margin_x},{caption_margin_x},{caption_effective_margin_v},1"
+    )
 
     events: list[str] = []
     if template in PRO_TEMPLATES:
         if not captions_only:
             countdown = str(graphics.get("countdown", ""))
-            badge_label = str(graphics.get("badge", "ĐIỂM NỔI BẬT")).strip()
+            badge_label = str(graphics.get("badge", ui_label("highlight"))).strip()
             badge_text = (
                 f"#{countdown}  ·  {badge_label}"
                 if (template == "short-countdown" and countdown)
                 else badge_label
             )
             events.append(
-                f"Dialogue: 4,0:00:00.10,{_ass_time(duration)},Badge,,0,0,0,,"
+                f"Dialogue: 5,0:00:00.10,{_ass_time(duration)},Badge,,0,0,0,,"
                 f"{{\\fad(140,140)}}  {_ass_escape(badge_text)}  "
             )
             if not has_media:
@@ -766,44 +1024,105 @@ def _ass(
                     f"{{\\fad(160,160)}}{_ass_escape(headline)}"
                 )
         target_words = 7 if resolved_caption_style == "clean-minimal" else 5
-        chunks = _caption_chunks(text, target_words=target_words)
-        chunk_spans = _caption_chunk_spans(
-            chunks,
-            duration,
-            word_timings=word_timings,
-            clip_origin_s=clip_origin_s,
-            speech_span=speech_span,
-        )
-        word_slots_by_chunk = (
-            _align_chunk_word_timings(chunks, chunk_spans, word_timings, clip_origin_s, duration)
-            if resolved_caption_style in {"highlight-box", "karaoke-pop"}
+        all_tokens = _tokenize_caption_text(text)
+        chunked_tokens = _chunk_caption_tokens(all_tokens, target_words=target_words)
+        chunks = ["".join(sep + tok for sep, tok in chunk) for chunk in chunked_tokens]
+        timed_tokens = (
+            _align_tokens_to_word_timings(all_tokens, word_timings, clip_origin_s, duration)
+            if word_timings
             else None
         )
+        word_slots_by_chunk: list[list[tuple[str, str, float, float]]] | None = None
+        if timed_tokens is not None and chunked_tokens:
+            chunk_timed_groups: list[list[tuple[str, str, float, float]]] = []
+            cursor = 0
+            for chunk_toks in chunked_tokens:
+                group = list(timed_tokens[cursor : cursor + len(chunk_toks)])
+                cursor += len(chunk_toks)
+                if group:
+                    group[0] = ("", group[0][1], group[0][2], group[0][3])
+                chunk_timed_groups.append(group)
+
+            raw_spans: list[tuple[float, float]] = []
+            for group in chunk_timed_groups:
+                c_start = group[0][2]
+                c_end = min(duration, max(c_start + 0.12, group[-1][3] + 0.14))
+                raw_spans.append((c_start, c_end))
+
+            chunk_spans = []
+            for idx, (c_start, c_end) in enumerate(raw_spans):
+                if idx + 1 < len(raw_spans):
+                    nxt_start = raw_spans[idx + 1][0]
+                    if nxt_start > c_start:
+                        c_end = min(nxt_start, max(c_end, min(nxt_start, c_end + 0.18)))
+                chunk_spans.append((c_start, min(duration, max(c_start + 0.08, c_end))))
+
+            if resolved_caption_style in {"highlight-box", "karaoke-pop"}:
+                word_slots_by_chunk = []
+                for group, (c_start, c_end) in zip(chunk_timed_groups, chunk_spans, strict=True):
+                    contiguous: list[tuple[str, str, float, float]] = []
+                    for j, (sep, tok, ws, _we) in enumerate(group):
+                        slot_start = c_start if j == 0 else max(contiguous[-1][3], ws)
+                        if j + 1 < len(group):
+                            nxt_start = max(slot_start + 0.04, group[j + 1][2])
+                            slot_end = min(c_end, nxt_start)
+                        else:
+                            slot_end = max(slot_start + 0.04, c_end)
+                        contiguous.append(
+                            (
+                                sep,
+                                tok,
+                                slot_start,
+                                min(duration, max(slot_start + 0.04, slot_end)),
+                            )
+                        )
+                    word_slots_by_chunk.append(contiguous)
+        else:
+            chunk_spans = _caption_chunk_spans(
+                chunks,
+                duration,
+                word_timings=None,
+                clip_origin_s=clip_origin_s,
+                speech_span=speech_span,
+            )
         if word_slots_by_chunk is not None:
+            hide = r"{\1a&HFF&\3a&HFF&\4a&HFF&}"
+            show = (
+                f"{{\\1a&H00&\\3a&H00&\\4a&HFF&"
+                f"\\c{hl_box_fg_ass}\\3c{hl_box_ass}\\xbord{hl_xbord}\\ybord{hl_ybord}}}"
+            )
             for chunk_slots in word_slots_by_chunk:
-                words_in_chunk = [w for w, _, _ in chunk_slots]
-                for active_idx, (_w, ws, we) in enumerate(chunk_slots):
-                    rendered_parts: list[str] = []
-                    for j, word_raw in enumerate(words_in_chunk):
-                        esc = _ass_escape(word_raw)
-                        if j == active_idx:
-                            if resolved_caption_style == "karaoke-pop":
+                escaped_pairs = [(sep, _ass_escape(w)) for sep, w, _, _ in chunk_slots]
+                base_line = "".join(sep + esc for sep, esc in escaped_pairs)
+                for active_idx, (_sep, _w, ws, we) in enumerate(chunk_slots):
+                    t_start, t_end = _ass_time(ws), _ass_time(we)
+                    if resolved_caption_style == "highlight-box":
+                        prefix = "".join(sep + esc for sep, esc in escaped_pairs[:active_idx])
+                        active_sep, active_word = escaped_pairs[active_idx]
+                        suffix = "".join(sep + esc for sep, esc in escaped_pairs[active_idx + 1 :])
+                        hl_line = (
+                            (f"{hide}{prefix}{active_sep}" if (prefix or active_sep) else "")
+                            + f"{show}{active_word}"
+                            + (f"{hide}{suffix}" if suffix else "")
+                        )
+                        events.append(f"Dialogue: 3,{t_start},{t_end},Caption,,0,0,0,,{base_line}")
+                        events.append(f"Dialogue: 4,{t_start},{t_end},CaptionHL,,0,0,0,,{hl_line}")
+                    else:
+                        rendered_parts: list[str] = []
+                        for j, (sep, esc) in enumerate(escaped_pairs):
+                            if j == active_idx:
                                 rendered_parts.append(
-                                    f"{{\\c{keyword_ass}\\b1\\fscx108\\fscy108"
-                                    f"\\t(0,110,\\fscx100\\fscy100)}}{esc}{{\\rCaption}}"
+                                    f"{sep}{{\\c{keyword_ass}\\b1\\fscx108\\fscy108"
+                                    f"\\t(0,110,\\fscx100\\fscy100)}}{esc}{{\\rCaptionText}}"
                                 )
                             else:
-                                # highlight-box: khối nền màu accent nhảy theo từ đang đọc
-                                rendered_parts.append(
-                                    f"{{\\3c{hl_box_ass}\\c{hl_box_fg_ass}\\b1}}"
-                                    f" {esc} {{\\rCaption}}"
-                                )
-                        else:
-                            rendered_parts.append(esc)
-                    line = " ".join(rendered_parts)
-                    events.append(
-                        f"Dialogue: 3,{_ass_time(ws)},{_ass_time(we)},Caption,,0,0,0,,{line}"
-                    )
+                                rendered_parts.append(f"{sep}{esc}")
+                        line = "".join(rendered_parts)
+                        events.append(
+                            f"Dialogue: 3,{t_start},{t_end},"
+                            f"Caption,,0,0,0,,{{\\1a&HFF&}}{base_line}"
+                        )
+                        events.append(f"Dialogue: 4,{t_start},{t_end},CaptionText,,0,0,0,,{line}")
         else:
             for chunk, (start, end) in zip(chunks, chunk_spans, strict=True):
                 entrance = (
@@ -811,11 +1130,25 @@ def _ass(
                     if resolved_caption_style in {"highlight-box", "karaoke-pop"}
                     else r"{\fad(90,90)}"
                 )
-                hl = _highlight_ass(chunk, list(graphics.get("keywords", [])), keyword_ass)
-                events.append(
-                    f"Dialogue: 3,{_ass_time(start)},{_ass_time(end)},"
-                    f"Caption,,0,0,0,,{entrance}{hl}"
-                )
+                t_start, t_end = _ass_time(start), _ass_time(end)
+                if caption_uses_box:
+                    bg_entrance = entrance[:-1] + r"\1a&HFF&}"
+                    hl = _highlight_ass(
+                        chunk,
+                        list(graphics.get("keywords", [])),
+                        keyword_ass,
+                        reset_style="CaptionText",
+                    )
+                    events.append(
+                        f"Dialogue: 3,{t_start},{t_end},"
+                        f"Caption,,0,0,0,,{bg_entrance}{_ass_escape(chunk)}"
+                    )
+                    events.append(
+                        f"Dialogue: 4,{t_start},{t_end},CaptionText,,0,0,0,,{entrance}{hl}"
+                    )
+                else:
+                    hl = _highlight_ass(chunk, list(graphics.get("keywords", [])), keyword_ass)
+                    events.append(f"Dialogue: 3,{t_start},{t_end},Caption,,0,0,0,,{entrance}{hl}")
     else:
         events.append(
             f"Dialogue: 0,0:00:00.00,{_ass_time(duration)},Caption,,0,0,0,,{_ass_escape(text)}"
@@ -829,6 +1162,8 @@ WrapStyle: 0
 [V4+ Styles]
 {style_format}
 {style}
+{caption_hl_style}
+{caption_text_style}
 {headline_style}
 {badge_style}
 {card_style}
@@ -1546,7 +1881,7 @@ def _apply_p1_demo_clips_mode(
     slots_payload: list[dict[str, Any]] = []
     for idx, item in enumerate(prepared):
         role = str(item.get("role") or "").strip().lower()
-        if role == "cta" or item.get("asset") is None:
+        if role in {"cta", "outro"}:
             slots_payload.append({"role": "cta", "allow_video": False})
             continue
         topic = classify_scene_topic(item["scene"])
@@ -1600,7 +1935,7 @@ def _apply_p1_demo_clips_mode(
             if (
                 prev_clip is not None
                 and prev_clip.asset_id == clip.asset_id
-                and clip.duration_s >= 2.0
+                and clip.duration_s >= 5.5
             ):
                 half = round(clip.duration_s * 0.48, 2)
                 clip = DemoClip(
@@ -1614,11 +1949,12 @@ def _apply_p1_demo_clips_mode(
                     width=clip.width,
                     height=clip.height,
                     is_sliced=clip.is_sliced,
+                    zoom_mode=clip.zoom_mode,
                 )
             elif (
                 next_clip is not None
                 and next_clip.asset_id == clip.asset_id
-                and clip.duration_s >= 2.0
+                and clip.duration_s >= 5.5
             ):
                 half = round(clip.duration_s * 0.52, 3)
                 clip = DemoClip(
@@ -1632,6 +1968,7 @@ def _apply_p1_demo_clips_mode(
                     width=clip.width,
                     height=clip.height,
                     is_sliced=clip.is_sliced,
+                    zoom_mode=clip.zoom_mode,
                 )
             item["asset_id"] = clip.asset_id
             item["asset"] = clip.path
@@ -1676,19 +2013,19 @@ def _render_video_impl(
         return RenderResult(video=kp_video, manifest=kp_manifest)
     if req_template == "modular-saas":
         try:
-            ms_video, ms_manifest = render_modular_saas(script, options, output_dir, settings)
+            ms_video, ms_manifest = render_modular_saas(script, options, output_dir, settings, tts)
         except (ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             raise RenderError(str(exc)) from exc
         return RenderResult(video=ms_video, manifest=ms_manifest)
     if req_template == "stomp-typo":
         try:
-            st_video, st_manifest = render_stomp_typo(script, options, output_dir, settings)
+            st_video, st_manifest = render_stomp_typo(script, options, output_dir, settings, tts)
         except (ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             raise RenderError(str(exc)) from exc
         return RenderResult(video=st_video, manifest=st_manifest)
     if req_template == "swiss-lab":
         try:
-            sw_video, sw_manifest = render_swiss_lab(script, options, output_dir, settings)
+            sw_video, sw_manifest = render_swiss_lab(script, options, output_dir, settings, tts)
         except (ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             raise RenderError(str(exc)) from exc
         except Exception as exc:  # noqa: BLE001
@@ -2067,9 +2404,11 @@ def _render_video_impl(
         )
         # Chỉ gắn WordBoundary trực tiếp khi phụ đề khớp lời đọc;
         # nếu bị ghi đè nội dung khác thì chia đều trong speech_span.
-        if word_timings is not None and len(subtitle_text.split()) != len(narration.split()):
-            if abs(len(subtitle_text.split()) - len(narration.split())) > max(
-                2, len(narration.split()) // 3
+        if word_timings is not None:
+            sub_tok_count = len(_tokenize_caption_text(subtitle_text))
+            nar_tok_count = len(_tokenize_caption_text(narration))
+            if sub_tok_count != nar_tok_count and abs(sub_tok_count - nar_tok_count) > max(
+                2, nar_tok_count // 3
             ):
                 word_timings = None
 
@@ -2253,7 +2592,7 @@ def _render_video_impl(
                     scene=item["scene"],
                     override=item["override"],
                     headline=item["headline"],
-                    badge=str(item["graphics"].get("badge", "ĐIỂM NỔI BẬT")),
+                    badge=str(item["graphics"].get("badge", ui_label("highlight"))),
                     narration=item["narration"],
                     scene_index=scene_index,
                     scene_total=len(prepared),
@@ -2289,7 +2628,7 @@ def _render_video_impl(
                     scene=item["scene"],
                     override=item["override"],
                     headline=item["headline"],
-                    badge=str(item["graphics"].get("badge", "ĐIỂM NỔI BẬT")),
+                    badge=str(item["graphics"].get("badge", ui_label("highlight"))),
                     narration=item["narration"],
                     scene_index=scene_index,
                     scene_total=len(prepared),
@@ -2325,7 +2664,7 @@ def _render_video_impl(
                     scene=item["scene"],
                     override=item["override"],
                     headline=item["headline"],
-                    badge=str(item["graphics"].get("badge", "ĐIỂM NỔI BẬT")),
+                    badge=str(item["graphics"].get("badge", ui_label("highlight"))),
                     narration=item["narration"],
                     scene_index=scene_index,
                     scene_total=len(prepared),
@@ -2360,7 +2699,7 @@ def _render_video_impl(
                     scene=item["scene"],
                     override=item["override"],
                     headline=item["headline"],
-                    badge=str(item["graphics"].get("badge", "ĐIỂM NỔI BẬT")),
+                    badge=str(item["graphics"].get("badge", ui_label("highlight"))),
                     narration=item["narration"],
                     scene_index=scene_index,
                     scene_total=len(prepared),

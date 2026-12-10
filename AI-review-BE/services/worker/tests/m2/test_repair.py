@@ -8,7 +8,7 @@ from typing import Any
 from tests.m2.test_generate import example_input, ok, run, valid_script
 from worker.m2.generate import narration_syllables
 from worker.m2.kind import MISSING, allowlist_errors, prepare_kinds
-from worker.m2.repair import build_repair_prompt, syllable_feedback
+from worker.m2.repair import build_repair_prompt, syllable_feedback, validator_feedback
 from worker.m2.validate import content_errors, schema_errors
 
 SCRIPT_SCHEMA = "p1-ac-03-script-vi.v1.schema.json"
@@ -178,4 +178,12 @@ def test_syllable_feedback_range() -> None:
     assert syllable_feedback(150) == [] and syllable_feedback(170) == []
     assert syllable_feedback(149)[0]["source"] == "syllable_advisory"
     assert syllable_feedback(171)[0]["syllables"] == 171
+
+
+def test_validator_feedback_quotes_requested_cta() -> None:
+    inp = example_input()
+    fb = validator_feedback([], ["cta.text không giữ nguyên nội dung người dùng cung cấp"], inp=inp)
+    assert len(fb) == 1
+    assert fb[0]["source"] == "content_validator"
+    assert inp["content_context"]["cta"]["text"] in fb[0]["message"]
     assert schema_errors(SCRIPT_SCHEMA, long_script()) == []

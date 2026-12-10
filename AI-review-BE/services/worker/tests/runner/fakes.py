@@ -66,6 +66,12 @@ class JobsDb:
             r.update(patch)
         return [dict(r) for r in hit]
 
+    def delete(self, table: str, filters: Mapping[str, str]) -> list[Row]:
+        assert table == "generation_jobs"
+        removed = [r for r in self.jobs if self._match(r, filters)]
+        self.jobs = [r for r in self.jobs if not self._match(r, filters)]
+        return [dict(r) for r in removed]
+
     def rpc(self, name: str, args: Mapping[str, Any]) -> Any:
         assert name == "create_pkb_version"
         self.pkb_calls.append(dict(args))

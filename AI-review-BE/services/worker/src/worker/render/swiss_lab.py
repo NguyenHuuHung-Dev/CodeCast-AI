@@ -49,6 +49,12 @@ from worker.render.swiss_script_gen import (
     _pricing_summary,
     resolve_swiss_palette,
 )
+from worker.render.tts import Synthesizer
+from worker.render.voiceover_mix import (
+    extract_voiceover_segments,
+    mix_voiceover_over_bed,
+    synthesize_timeline_voiceover,
+)
 from worker.settings import Settings
 
 log = logging.getLogger("worker.render.swiss_lab")
@@ -419,10 +425,8 @@ def _assemble_swiss_audio(
         inputs.extend(["-i", str(built_seq)])
         filter_parts.append(
             f"[{idx_seq}:a]aformat=sample_fmts=fltp:sample_rates={SAMPLE_RATE}:channel_layouts=stereo,"
-            "equalizer=f=68:width_type=o:width=1.2:g=2.2,"
-            "equalizer=f=4200:width_type=o:width=1.4:g=1.6,"
-            "acompressor=threshold=-14dB:ratio=3.0:attack=5:release=85:makeup=2,"
-            "aecho=0.88:0.80:42:0.14,"
+            "highpass=f=32,lowpass=f=15500,"
+            "acompressor=threshold=-16dB:ratio=2.2:attack=8:release=110:makeup=1,"
             f"afade=t=out:st={fade_out_st:.3f}:d=0.50[seq]"
         )
         mix_labels.append("[seq]")
@@ -504,8 +508,9 @@ def render_swiss_lab(
     options: dict[str, Any],
     output_dir: Path,
     settings: Settings,
+    tts: Synthesizer | None = None,
 ) -> tuple[Path, dict[str, Any]]:
-    """Render template `swiss-lab` (ElevenLabs Tech-Beat + Playwright 30fps -> FFmpeg H.264)."""
+    """Render template `swiss-lab` (hỗ trợ `voiceover` + nhạc hoặc ElevenLabs Tech-Beat)."""
 
     started = time.monotonic()
     if not SWISS_STAGE_HTML.is_file():
@@ -529,7 +534,11 @@ def render_swiss_lab(
     sfx_source = str(options.get("sfx_source") or "elevenlabs-fresh").strip().lower()
     if sfx_source not in {"elevenlabs-fresh", "default"}:
         sfx_source = "elevenlabs-fresh"
-    force_refresh_sfx = sfx_source == "elevenlabs-fresh"
+    if sfx_source == "default":
+        use_el_audio = False
+    force_refresh_sfx = use_el_audio and sfx_source == "elevenlabs-fresh"
+    raw_audio_mode = str(options.get("audio_mode") or "music-sfx").strip().lower()
+    audio_mode = "voiceover" if raw_audio_mode == "voiceover" and tts is not None else "music-sfx"
     palette_preset = str(options.get("palette_preset") or "vermilion-carbon").strip().lower()
     raw_tempo = options.get("tempo")
     try:
@@ -633,10 +642,30 @@ def render_swiss_lab(
     frames_root = output_dir / "_clip_frames"
     used_clip_ids: list[str] = []
 
+    base_durs = [
+        max(0.75, round(float(sc.get("duration_s") or 1.5) * tempo_scale, 4)) for sc in scenes
+    ]
+    base_total_s = sum(base_durs)
+    voice_wav: Path | None = None
+    tts_provider = "none"
+    voice_scale = 1.0
+    if audio_mode == "voiceover" and tts is not None:
+        vo_items = extract_voiceover_segments(
+            script,
+            scenes,
+            max_target_s=base_total_s,
+            product_name=str(options.get("product_name") or ""),
+        )
+        voice_wav, voice_dur_s, tts_provider = synthesize_timeline_voiceover(
+            vo_items, output_dir / "audio", settings, tts
+        )
+        if base_total_s > 0 and voice_dur_s + 0.5 > base_total_s:
+            voice_scale = (voice_dur_s + 0.5) / base_total_s
+
     timeline: list[dict[str, Any]] = []
     cursor = 0.0
     for s_idx, sc in enumerate(scenes):
-        dur = max(0.75, round(float(sc.get("duration_s") or 1.5) * tempo_scale, 4))
+        dur = max(0.75, round(base_durs[s_idx] * voice_scale, 4))
         data = dict(sc.get("data") or {})
         scene_clip_ids: list[str] = []
         if str(sc.get("type") or "") == "depth_carousel" and isinstance(data.get("cards"), list):
@@ -691,7 +720,7 @@ def render_swiss_lab(
                 break
     header_label = f"{(product_name or 'SHOWREEL').upper()[:14]} '26"
 
-    vocal_tag_enabled = bool(options.get("vocal_tag", False))
+    vocal_tag_enabled = bool(options.get("vocal_tag", False)) and voice_wav is None
     vocal_tag_text = (product_name or "Reviewlab") if vocal_tag_enabled else None
 
     master_wav, audio_source = _assemble_swiss_audio(
@@ -706,6 +735,15 @@ def render_swiss_lab(
         tempo_bpm=tempo_bpm,
         vocal_tag_text=vocal_tag_text,
     )
+    if voice_wav is not None:
+        master_wav = mix_voiceover_over_bed(
+            master_wav,
+            voice_wav,
+            master_wav,
+            total_s,
+            settings,
+            bed_gain_db=-11.0,
+        )
 
     video = output_dir / "video.mp4"
     base_payload = {
@@ -795,9 +833,10 @@ def render_swiss_lab(
             "scene_sequence": [str(item["type"]) for item in timeline],
         },
         "tempo": tempo_bpm,
+        "audio_mode": "voiceover" if voice_wav is not None else "music_and_sfx_only",
         "audio_source": audio_source,
         "sfx_source": sfx_source,
-        "tts_provider": "none",
+        "tts_provider": tts_provider,
         "render_elapsed_s": elapsed,
         "scene_render_stats": {
             "total_scenes": render_stats.total_scenes,

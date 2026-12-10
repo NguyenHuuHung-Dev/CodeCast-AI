@@ -82,18 +82,38 @@ def _locate(message: str) -> dict[str, str]:
     return where
 
 
-def validator_feedback(schema: list[str], content: list[str]) -> list[dict[str, Any]]:
+def validator_feedback(
+    schema: list[str],
+    content: list[str],
+    *,
+    inp: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     """Lỗi schema/content của validator → feedback. `schema` hoặc `content` rỗng thì bỏ."""
     out: list[dict[str, Any]] = []
     for msg in schema:
         path = msg.split(":", 1)[0]
         out.append({"source": "schema", "message": msg, "path": path})
+    requested_cta = ((inp or {}).get("content_context") or {}).get("cta")
+    req_cta_text = requested_cta.get("text") if isinstance(requested_cta, dict) else None
     for msg in content:
         enriched = msg
         if "đang có xung đột chưa được giải quyết" in msg or "không dùng fact inferred" in msg:
             enriched = (
                 f"{msg}. Bắt buộc XÓA hẳn fact_ref bị cấm này khỏi hook/cta/claims và thay bằng "
                 "đường dẫn khác không xung đột trong identity/features/usp, hoặc bỏ claim này."
+            )
+        elif (
+            isinstance(req_cta_text, str)
+            and req_cta_text.strip()
+            and (
+                "cta.text không giữ nguyên" in msg
+                or "cảnh cta phải kết bằng lời đọc cta.text" in msg
+            )
+        ):
+            enriched = (
+                f"{msg}. Bắt buộc chép NGUYÊN VĂN từng ký tự (kể cả dấu chấm cuối) chuỗi "
+                f"{_dump(req_cta_text)} vào cả `cta.text` lẫn cuối lời đọc của cảnh cuối có "
+                '`role: "cta"`.'
             )
         out.append({"source": "content_validator", "message": enriched, **_locate(msg)})
     return out

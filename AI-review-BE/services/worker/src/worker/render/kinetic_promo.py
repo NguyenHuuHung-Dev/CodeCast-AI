@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from worker.render.asset_paths import resolve_page_asset_path
+from worker.render.canvas import ui_label
 from worker.render.demo_clips import (
     DemoClip,
     collect_product_demo_clips,
@@ -422,10 +423,10 @@ def build_kinetic_scenes_from_p1_script(
                     "min_duration_s": 3.4,
                     "pad_after_s": 0.14,
                     "data": {
-                        "line1_pre": "Trải nghiệm",
+                        "line1_pre": ui_label("try"),
                         "line1_bold": product_name[:18],
                         "line2": host[:24],
-                        "prompt_pre": "Khám phá ngay",
+                        "prompt_pre": ui_label("explore"),
                         "prompt_bold": _short_words(headline, 3)[:22],
                         "giant_top": word1[:4] or "MO",
                         "giant_bottom": word2[:4] or "VE",
@@ -1080,9 +1081,7 @@ def render_kinetic_promo(
     if sfx_source not in {"elevenlabs-fresh", "default"}:
         sfx_source = "elevenlabs-fresh"
     use_el_sfx = (
-        bool(options.get("use_elevenlabs_audio", True))
-        and audio_mode == "music-sfx"
-        and sfx_source == "elevenlabs-fresh"
+        bool(options.get("use_elevenlabs_audio", True)) and sfx_source == "elevenlabs-fresh"
     )
     master_wav, audio_source = _assemble_master_audio(
         timeline,
@@ -1163,7 +1162,7 @@ def render_kinetic_promo(
         "tts_provider": tts_provider,
         "audio_mode": audio_mode,
         "audio_source": audio_source,
-        "sfx_source": sfx_source if audio_mode == "music-sfx" else "default",
+        "sfx_source": sfx_source,
         "theme_preset": theme_preset or "crimson-agency",
         "template_variation": {
             **variation_meta,

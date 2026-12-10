@@ -110,7 +110,7 @@ class LoginRecordStopOut(BaseModel):
 
 class LoginAiTourRequest(Strict):
     focus: str | None = Field(default=None, max_length=500)
-    max_steps: int = Field(default=8, ge=1, le=12)
+    max_steps: int = Field(default=10, ge=1, le=12)
     playbook: TourPlaybookId = "auto"
     auto_stop: bool = True
     privacy_blur: bool = True

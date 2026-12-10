@@ -148,6 +148,11 @@ def test_map_bbox_and_plan_segments_for_tour_and_manual() -> None:
         "config_panel",
         "features",
     )
+    assert infer_scene_role("press", "right_panel", "Đóng menu chọn chế độ") == (
+        "dismiss",
+        "demo",
+    )
+    assert infer_scene_role("wait", "main", "Chờ phản hồi") == ("wait", "demo")
 
     # AI tour markers (step đầu bắt đầu ở 1.8s -> tự chèn overview ở đầu, tối đa 6 cảnh)
     markers = [
@@ -208,6 +213,114 @@ def test_map_bbox_and_plan_segments_for_tour_and_manual() -> None:
     assert type_segs[0].end_s >= 5.1
     assert type_segs[0].screenshot_filename == "tour-02-result.png"
     assert "kết quả" in type_segs[0].label
+
+    # Lọc bỏ bước Escape/dismiss/wait đứng lẻ;
+    # giữ nguyên trọn phần hiện kết quả của prompt_input (~10s).
+    with_dismiss_and_long_prompt = [
+        TourSegmentMarker(
+            index=1,
+            op="click",
+            label="Mở menu Model",
+            scene_role="config_panel",
+            section_type="features",
+            zone="right_panel",
+            start_s=1.0,
+            end_s=2.0,
+            bbox=(1040.0, 200.0, 180.0, 42.0),
+        ),
+        TourSegmentMarker(
+            index=2,
+            op="press",
+            label="Đóng menu chọn chế độ",
+            scene_role="dismiss",
+            section_type="demo",
+            zone="main",
+            start_s=2.2,
+            end_s=2.8,
+        ),
+        TourSegmentMarker(
+            index=3,
+            op="wait",
+            label="Chờ ổn định",
+            scene_role="wait",
+            section_type="demo",
+            zone="main",
+            start_s=3.0,
+            end_s=3.6,
+        ),
+        TourSegmentMarker(
+            index=4,
+            op="type",
+            label="Nhập prompt tạo dashboard",
+            scene_role="prompt_input",
+            section_type="demo",
+            zone="main",
+            start_s=4.5,
+            end_s=6.5,
+            bbox=(260.0, 620.0, 620.0, 48.0),
+        ),
+        TourSegmentMarker(
+            index=5,
+            op="click",
+            label="Bấm nút Send để chạy",
+            scene_role="prompt_submit",
+            section_type="demo",
+            zone="main",
+            start_s=6.6,
+            end_s=12.6,
+            bbox=(900.0, 620.0, 80.0, 42.0),
+        ),
+    ]
+    clean_long = plan_scene_segments(
+        with_dismiss_and_long_prompt, total_duration_s=15.0, max_clips=6
+    )
+    assert all(m.op not in {"press", "wait"} for m in clean_long)
+    assert all(m.scene_role not in {"dismiss", "wait"} for m in clean_long)
+    long_prompt = next(m for m in clean_long if m.scene_role == "prompt_input")
+    assert (long_prompt.end_s - long_prompt.start_s) >= 9.5
+    assert long_prompt.end_s >= 13.8
+
+    # Các thao tác click/nav/feature ngắn (~0.8-1.2s) trên video 20s phải được nới lên >= 3.5s
+    short_clicks = [
+        TourSegmentMarker(
+            index=1,
+            op="click",
+            label="Mở công cụ Search",
+            scene_role="tool_action",
+            section_type="demo",
+            zone="right_panel",
+            start_s=2.0,
+            end_s=2.9,
+            bbox=(1060.0, 220.0, 160.0, 38.0),
+        ),
+        TourSegmentMarker(
+            index=2,
+            op="click",
+            label="Chuyển tab History",
+            scene_role="navigation",
+            section_type="features",
+            zone="left_sidebar",
+            start_s=6.5,
+            end_s=7.5,
+            bbox=(20.0, 200.0, 140.0, 36.0),
+        ),
+        TourSegmentMarker(
+            index=3,
+            op="click",
+            label="Mở ứng dụng mẫu",
+            scene_role="feature_action",
+            section_type="demo",
+            zone="main",
+            start_s=12.0,
+            end_s=13.2,
+            bbox=(420.0, 260.0, 220.0, 140.0),
+        ),
+    ]
+    expanded = plan_scene_segments(short_clicks, total_duration_s=20.0, max_clips=6)
+    assert len(expanded) == 4  # overview + 3 thao tác
+    for seg in expanded:
+        span = round(seg.end_s - seg.start_s, 3)
+        assert 3.5 <= span <= 6.0, f"Clip quá ngắn hoặc quá dài: {seg.label} ({span}s)"
 
 
 def test_slice_walkthrough_media_and_ingest_crawl_assets(tmp_path: Path) -> None:
@@ -409,3 +522,38 @@ def test_slice_walkthrough_media_playback_speed(tmp_path: Path) -> None:
         assert ipath.is_file() and ipath.stat().st_size > 1_000
         raw_span = item["end_s"] - item["start_s"]
         assert item["duration_s"] < raw_span * 0.85
+
+    # Video 6s ở tốc độ 1.35x: clip giữ thời lượng phát ra >= 3.4s nhờ bù theo playback_speed
+    raw_mp4_6s = tmp_path / "raw-speed-6s.mp4"
+    subprocess.run(
+        [
+            ffmpeg,
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=1280x720:rate=24:duration=6.0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            str(raw_mp4_6s),
+        ],
+        check=True,
+    )
+    sliced_6s = slice_walkthrough_media(
+        raw_mp4_6s,
+        tmp_path / "clips-fast-6s",
+        markers,
+        total_duration_s=6.0,
+        enable_smart_zoom=True,
+        playback_speed=1.35,
+        max_clips=6,
+        ffmpeg_bin=ffmpeg,
+    )
+    assert len(sliced_6s) == 2
+    assert all(float(item["duration_s"]) >= 3.4 for item in sliced_6s)
