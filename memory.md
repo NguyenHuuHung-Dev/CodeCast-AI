@@ -98,6 +98,17 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-10 (lần 18) — Sửa lỗi CI fail trên `main` (2 test Stomp SFX cũ trong `test_kinetic_promo.py` + `cache-dependency-glob` của `setup-uv`)
+- **Tóm tắt:**
+  - Chẩn đoán log CI run `#48543408603` trên `main`: `Web` pass hoàn toàn, riêng job `Worker` fail 2 test cũ (`test_stomp_typo_registered_scripts_palettes_and_elevenlabs_sfx` và `test_stomp_slot_based_pool_and_anti_repetition_history`) do vẫn kiểm tra các loại SFX chuyển trang đã bỏ (`whoosh`, `slash_cut`, `flash_impact`, `impact_tail`) sau thay đổi đưa `stomp-typo` về thuần 4 lớp bộ gõ acoustic ở phiên `lần 16`.
+  - Cập nhật 2 assertion trong `AI-review-BE/services/worker/tests/test_kinetic_promo.py` về đúng tập 4 lớp bộ gõ acoustic (`bass_hit`, `perc_hit`, `perc_accent`, `digital_tick`).
+  - Sửa cảnh báo cache trong `.github/workflows/ci.yml`: đổi `cache-dependency-glob` từ `AI-review-BE/services/worker/uv.lock` sang `uv.lock` (do `setup-uv` đã đặt `working-directory: AI-review-BE/services/worker`, tránh lặp đường dẫn).
+- **File sửa:** `AI-review-BE/services/worker/tests/test_kinetic_promo.py`, `.github/workflows/ci.yml`, `memory.md`.
+- **Kết quả kiểm tra (sau chỉnh sửa cuối):**
+  - Backend `ruff check .` & `ruff format --check .`: **All checks passed! / 225 files already formatted**.
+  - Backend `pyright tests/test_kinetic_promo.py`: **0 errors, 0 warnings, 0 informations**.
+  - Backend `pytest tests/test_kinetic_promo.py tests/test_stomp_audio_quality.py`: **18 passed in 6.58s** (`0 failed`).
+
 ### 2026-12-10 (lần 17) — Commit & push đợt âm thanh, popover `Âm thanh` 2 mục, xóa video job và merge nhánh `fix/subtitle-sync-cta-timeout-auth-crawl` vào `main`
 - **Tóm tắt:**
   - Tổng hợp các thay đổi từ phiên `lần 11`–`lần 16` trên nhánh `fix/subtitle-sync-cta-timeout-auth-crawl`:
