@@ -82,19 +82,46 @@ def build_system_prompt(
             "vào `fact_refs`, `hook.fact_refs`, `cta.fact_refs` hay `claims`. "
             "Hãy chỉ chọn các fact khác không xung đột trong `identity`, `features`, `usp`."
         )
+    norm_lang = normalize_language(language)
     if narration_range is not None:
         low, high = narration_range
         rendered = rendered.replace("115–150", f"{low}–{high}").replace("150–170", f"{low}–{high}")
-        rendered += (
-            f"\n\nLƯU Ý ĐỘ DÀI BẮT BUỘC: Tổng số âm tiết toàn bộ `narration_segments` phải gọn "
-            f"trong khoảng {low}–{high} âm tiết (mỗi cảnh chỉ 1–2 câu ngắn khoảng 18–26 từ, "
-            f"tuyệt đối không viết dài vượt quá {high} âm tiết để video có nhịp cuốn hút)."
-        )
+        if low >= 150:
+            rendered = rendered.replace("30–40 giây", "42–55 giây")
+        per_low = max(22, low // 6)
+        per_high = max(32, high // 5)
+        if norm_lang == "vi":
+            rendered += (
+                "\n\nLƯU Ý ĐỘ DÀI BẮT BUỘC: Tổng số âm tiết toàn bộ `narration_segments` phải đạt "
+                f"trong khoảng {low}–{high} âm tiết (~{per_low}–{per_high} âm tiết / 2–3 câu ngắn "
+                f"mỗi cảnh trên 5–6 cảnh) để video đạt thời lượng tự nhiên khoảng 42–55 giây, "
+                f"không viết quá ngắn dưới {low} âm tiết và không vượt quá {high} âm tiết."
+            )
+        else:
+            rendered += (
+                "\n\nLƯU Ý ĐỘ DÀI BẮT BUỘC: Giữ tổng độ dài lời đọc cân đối quanh "
+                f"{low}–{high} âm tiết/đơn vị tương đương (~5–6 cảnh, mỗi cảnh 2–3 câu rõ ý) để "
+                "video đạt thời lượng tự nhiên khoảng 42–55 giây."
+            )
     if asset_catalog:
         rendered += format_asset_catalog_prompt(asset_catalog)
-    norm_lang = normalize_language(language)
     if norm_lang != "vi":
         rendered += "\n\n" + script_language_prompt_rule(norm_lang, for_m2_schema=True)
+        if norm_lang == "zh":
+            rendered += (
+                "\n\nTARGET SPOKEN LENGTH (Chinese): Write roughly 185–240 Chinese characters "
+                "across all `narration_segments` (about 45–55 seconds spoken across 5–6 scenes, "
+                "2–3 concise sentences per scene). Do not write only one short sentence per scene."
+            )
+        else:
+            lang_label = {"en": "English", "hi": "Hindi", "es": "Spanish"}.get(
+                norm_lang, "target-language"
+            )
+            rendered += (
+                f"\n\nTARGET SPOKEN LENGTH ({lang_label}): Write roughly 125–165 {lang_label} "
+                "words across all `narration_segments` (about 45–55 seconds spoken across "
+                "5–6 scenes, 2–3 natural sentences per scene) so every clip has breathing room."
+            )
     requested_cta = (inp.get("content_context") or {}).get("cta")
     if isinstance(requested_cta, dict):
         req_text = requested_cta.get("text")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import pytest
 from PIL import Image, ImageDraw
@@ -36,8 +37,10 @@ from worker.m2.prompt import build_system_prompt
 from worker.render.canvas import (
     _load_font,
     _wrap_text,
+    format_cta_button,
     reset_render_font_language,
     set_render_font_language,
+    ui_label,
 )
 from worker.render.tts import align_beats_to_words, alignment_to_words
 
@@ -209,3 +212,143 @@ def test_canvas_cjk_and_hindi_font_and_wrapping() -> None:
         assert len(hi_lines) >= 2
     finally:
         reset_render_font_language(hi_tok)
+
+
+def test_localized_ui_labels_and_cta_button_all_5_languages() -> None:
+    leaked_vi = ("Khám phá", "ĐIỂM NỔI BẬT", "TRẢI NGHIỆM", "GÓI BẮT ĐẦU", "TIN NHANH")
+    keys = ("highlight", "try", "try_now", "explore", "starter", "pro", "metric", "news_badge")
+    for lang in ("en", "zh", "hi", "es"):
+        for key in keys:
+            val = ui_label(key, lang)
+            assert val.strip()
+            for bad in leaked_vi:
+                assert bad not in val
+
+    assert format_cta_button("Google AI Studio", lang="hi") == "Google AI Studio जानें >"
+    assert "→" not in format_cta_button("Google AI Studio", lang="hi")
+    assert format_cta_button("Google AI Studio", lang="en") == "Explore Google AI Studio  →"
+    assert format_cta_button("Google AI Studio", lang="vi") == "Khám phá Google AI Studio  →"
+
+
+def test_graphic_cues_design_canvas_and_template_library_non_vi(tmp_path: Path) -> None:
+    from worker.render.design import _fallback_headline
+    from worker.render.ffmpeg import _graphic_cues
+    from worker.render.layouts import SceneLayoutPlan
+    from worker.render.offset_lite_canvas import build_offset_lite_layers
+    from worker.render.review_pro_canvas import build_review_pro_layers
+    from worker.render.social_canvas import build_social_media_layers
+    from worker.render.template_library import SceneSpec, compose_scene_html, load_library
+
+    tok = set_render_font_language("hi")
+    try:
+        assert _graphic_cues("feature", "AI", "Fast search engine")["badge"] == ui_label(
+            "search", "hi"
+        )
+        assert _graphic_cues("feature", "Other", "Simple text")["badge"] == ui_label(
+            "highlight", "hi"
+        )
+
+        cta_hl, cta_bdg = _fallback_headline(
+            {"role": "cta", "narration_segments": []},
+            "Google AI Studio",
+            "",
+            language="hi",
+        )
+        assert cta_hl == "Google AI Studio जानें"
+        assert cta_bdg == ui_label("try", "hi")
+
+        plan = SceneLayoutPlan(layout="cta-closer", surface="base")
+        scene = {"role": "cta", "narration_segments": [{"segment_id": "s05-u01", "text": "जानें"}]}
+        ol = build_offset_lite_layers(
+            output_dir=tmp_path / "ol",
+            scene_id="s05",
+            width=1280,
+            height=720,
+            scene=scene,
+            override={},
+            headline="Google AI Studio और जानें",
+            badge="",
+            narration="आज ही शुरू करें",
+            scene_index=5,
+            scene_total=5,
+            product_name="Google AI Studio",
+            website_url="https://aistudio.google.com",
+            bg_hex="0F766E",
+            accent_hex="FACC15",
+            card_hex="FFFFFF",
+            media_size=None,
+            is_video_media=False,
+            layout_plan=plan,
+        )
+        assert ol.cta_btn_path is not None and ol.cta_btn_path.is_file()
+        rp = build_review_pro_layers(
+            output_dir=tmp_path / "rp",
+            scene_id="s05",
+            width=1280,
+            height=720,
+            scene=scene,
+            override={},
+            headline="Google AI Studio और जानें",
+            badge="",
+            narration="आज ही शुरू करें",
+            scene_index=5,
+            scene_total=5,
+            product_name="Google AI Studio",
+            website_url="https://aistudio.google.com",
+            bg_hex="07110D",
+            accent_hex="8EE8BC",
+            card_hex="15231D",
+            media_size=None,
+            is_video_media=False,
+            layout_plan=plan,
+        )
+        assert rp.cta_btn_path is not None and rp.cta_btn_path.is_file()
+        sm = build_social_media_layers(
+            output_dir=tmp_path / "sm",
+            scene_id="s05",
+            width=1280,
+            height=720,
+            scene=scene,
+            override={},
+            headline="Google AI Studio और जानें",
+            badge="",
+            narration="आज ही शुरू करें",
+            scene_index=5,
+            scene_total=5,
+            product_name="Google AI Studio",
+            website_url="https://aistudio.google.com",
+            bg_hex="FFFFFF",
+            accent_hex="E1306C",
+            card_hex="FFFFFF",
+            media_size=None,
+            is_video_media=False,
+            layout_plan=plan,
+        )
+        assert sm.cta_btn_path is not None and sm.cta_btn_path.is_file()
+    finally:
+        reset_render_font_language(tok)
+
+    lib = load_library()
+    spec = SceneSpec(
+        scene_id="s01",
+        role="hook",
+        layout="hook",
+        narration=[("s01-u01", "नमस्ते")],
+        claims=[],
+        subtitle="नमस्ते",
+        props={"title": {"text": "Google AI Studio"}},
+    )
+    html_out = compose_scene_html(
+        spec=spec,
+        plan={"duration_s": 4.0, "segments": [{"id": "s01-u01", "start": 0.2}]},
+        final={"layout": "hook", "transition": "none", "rank": None},
+        tpl=lib["ban-tin"],
+        ratio="16:9",
+        zoom=1.0,
+        scene_index=0,
+        clip_info=None,
+        lang="hi",
+    )
+    assert '<html lang="hi">' in html_out
+    assert "ब्रेकिंग" in html_out
+    assert "TIN NHANH" not in html_out

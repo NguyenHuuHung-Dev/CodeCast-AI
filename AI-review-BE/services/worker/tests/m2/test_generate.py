@@ -310,3 +310,15 @@ def test_system_prompt_includes_exact_cta_preservation_after_language_rule() -> 
     cta_idx = system.find("BẢO TOÀN CTA NGƯỜI DÙNG")
     assert lang_idx != -1 and cta_idx > lang_idx
     assert inp["content_context"]["cta"]["text"] in system[cta_idx:]
+
+
+def test_system_prompt_targets_42_55s_and_localized_word_budget() -> None:
+    inp = example_input()
+    hi_prompt = build_system_prompt(inp, narration_range=(160, 210), language="hi")
+    assert "160–210" in hi_prompt
+    assert "42–55 giây" in hi_prompt
+    assert "TARGET SPOKEN LENGTH (Hindi)" in hi_prompt
+    assert "125–165 Hindi words" in hi_prompt
+
+    zh_prompt = build_system_prompt(inp, narration_range=(160, 210), language="zh")
+    assert "185–240 Chinese characters" in zh_prompt

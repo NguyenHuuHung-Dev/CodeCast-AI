@@ -54,7 +54,7 @@
   background: #e11d2e;
 }
 .preset-ban-tin .bg::after {
-  content: "TIN NHANH";
+  content: var(--news-badge, "TIN NHANH");
   position: absolute;
   left: var(--pad);
   padding: 8px 22px 8px 22px;

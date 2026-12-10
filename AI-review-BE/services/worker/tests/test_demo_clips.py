@@ -295,6 +295,24 @@ def test_offset_shadow_demo_mode_vs_pure_ad(tmp_path: Path) -> None:
         )
         assert all(it.get("demo_clip") is None for it in prep_ad)
 
+    # 3. Nếu cảnh feature (như split-checklist) ban đầu asset=None
+    # nhưng còn clip chưa dùng -> vẫn gán clip
+    prep_sparse = _make_prepared()
+    prep_sparse[2]["asset_id"] = None
+    prep_sparse[2]["asset"] = None
+    enabled_sparse = _apply_p1_demo_clips_mode(
+        prep_sparse,
+        assets,
+        tmp_path,
+        {"asset_paths": assets, "crawl_assets": crawl_assets, "include_product_demo": True},
+        settings,
+        "offset-shadow",
+    )
+    assert enabled_sparse is True
+    assert prep_sparse[2]["demo_clip"] is not None
+    assert prep_sparse[2]["asset"] is not None
+    assert prep_sparse[3]["asset"] is None
+
 
 def test_semantic_clip_matching_aligns_narration_to_action(tmp_path: Path) -> None:
     from worker.render.demo_clips import match_demo_clips_semantic
@@ -750,3 +768,82 @@ def test_final_4_opt_in_templates_clip_planning(tmp_path: Path) -> None:
     assert mv_map[2].asset_id == "clip-04"
     assert 3 not in mv_map
     assert _plan_music_mv_demo_clips(mv_sections, []) == {}
+
+
+def test_collect_filters_dismiss_clips_and_ranks_chinese_smart_zoom(tmp_path: Path) -> None:
+    from worker.render.demo_clips import match_demo_clips_semantic
+
+    settings = _make_settings(tmp_path)
+    p1 = tmp_path / "clip-01-overview.mp4"
+    p2 = tmp_path / "clip-02-dismiss.mp4"
+    p3 = tmp_path / "clip-03-prompt.mp4"
+    p4 = tmp_path / "clip-04-tool.mp4"
+    for p in (p1, p2, p3, p4):
+        p.write_bytes(b"V" * 4096)
+
+    options = {
+        "asset_paths": {
+            "crawl:screen-recording:clip-01": str(p1),
+            "crawl:screen-recording:clip-02": str(p2),
+            "crawl:screen-recording:clip-03": str(p3),
+            "crawl:screen-recording:clip-04": str(p4),
+        },
+        "crawl_assets": [
+            {
+                "asset_id": "crawl:screen-recording:clip-01",
+                "is_sliced_clip": True,
+                "label": "Toàn cảnh Workspace ban đầu",
+                "scene_role": "overview",
+                "zoom_mode": "none",
+                "duration_s": 3.0,
+                "width": 1280,
+                "height": 720,
+            },
+            {
+                "asset_id": "crawl:screen-recording:clip-02",
+                "is_sliced_clip": True,
+                "label": "Đóng menu chọn chế độ",
+                "scene_role": "dismiss",
+                "zoom_mode": "none",
+                "duration_s": 1.6,
+                "width": 1280,
+                "height": 720,
+            },
+            {
+                "asset_id": "crawl:screen-recording:clip-03",
+                "is_sliced_clip": True,
+                "label": "Nhập prompt tạo app & xem kết quả",
+                "scene_role": "prompt_input",
+                "zoom_mode": "smart_zoom",
+                "duration_s": 9.8,
+                "width": 1280,
+                "height": 720,
+            },
+            {
+                "asset_id": "crawl:screen-recording:clip-04",
+                "is_sliced_clip": True,
+                "label": "Mở cài đặt mô hình bên phải",
+                "scene_role": "tool_action",
+                "zoom_mode": "smart_zoom",
+                "duration_s": 4.2,
+                "width": 1280,
+                "height": 720,
+            },
+        ],
+    }
+    clips = collect_product_demo_clips(options, settings, max_clips=6)
+    ids = [c.asset_id for c in clips]
+    assert "crawl:screen-recording:clip-02" not in ids
+    assert [c.zoom_mode for c in clips] == ["none", "smart_zoom", "smart_zoom"]
+
+    slots = [
+        {"role": "hook", "parent_id": "s01", "text": "打开浏览器上的开发工作台"},
+        {"role": "feature", "parent_id": "s02", "text": "配置模型参数与工具开关"},
+        {"role": "demo", "parent_id": "s03", "text": "输入提示词后立即生成应用预览效果"},
+        {"role": "cta", "parent_id": "s04", "allow_video": False, "text": "立即体验"},
+    ]
+    matched = match_demo_clips_semantic(slots, clips)
+    assert matched[0] is not None and matched[0].asset_id == "crawl:screen-recording:clip-01"
+    assert matched[1] is not None and matched[1].asset_id == "crawl:screen-recording:clip-04"
+    assert matched[2] is not None and matched[2].asset_id == "crawl:screen-recording:clip-03"
+    assert matched[3] is None

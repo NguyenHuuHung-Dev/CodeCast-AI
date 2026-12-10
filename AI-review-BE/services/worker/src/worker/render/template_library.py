@@ -32,7 +32,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from worker.language_utils import resolve_video_language
 from worker.render.asset_paths import resolve_page_asset_path
+from worker.render.canvas import ui_label
 from worker.render.demo_clips import (
     collect_product_demo_clips,
     match_demo_clips_semantic,
@@ -723,12 +725,16 @@ def compose_scene_html(
     zoom: float,
     scene_index: int,
     clip_info: dict[str, Any] | None,
+    lang: str = "vi",
 ) -> str:
     """Trang HTML tĩnh của một cảnh: CSS thư viện + layout đã đổ dữ liệu + phụ đề."""
     layout = final["layout"]
     fragment = _layout_fragment(layout)
     props = json.loads(json.dumps(spec.props))  # bản sao sâu
-    css: dict[str, str] = {"--dur": f"{plan['duration_s']:.3f}s"}
+    css: dict[str, str] = {
+        "--dur": f"{plan['duration_s']:.3f}s",
+        "--news-badge": json.dumps(ui_label("news_badge", lang), ensure_ascii=False),
+    }
     seg_at: dict[str, float] = {}
     for n, seg in enumerate(plan["segments"], start=1):
         css[f"--b{n}"] = f"{seg['start']:.3f}s"
@@ -761,7 +767,7 @@ def compose_scene_html(
     out_cls = " tr-out" if tpl.get("exit") else ""
     zoom_css = f"html {{ zoom: {zoom:.6f}; }}" if abs(zoom - 1.0) > 1e-6 else ""
     return f"""<!doctype html>
-<html lang="vi">
+<html lang="{html.escape(lang)}">
 <head>
 <meta charset="utf-8">
 <link rel="stylesheet" href="{_asset_uri("base.css")}">
@@ -906,6 +912,7 @@ def render_template_library(
     zoom = width / design_w
 
     product_name = str(options.get("product_name") or "").strip() or "Sản phẩm"
+    target_lang = resolve_video_language(options, script)
     website_url = str(options.get("website_url") or "").strip()
     raw_cta, raw_hook = script.get("cta"), script.get("hook")
     cta: dict[str, Any] = raw_cta if isinstance(raw_cta, dict) else {}
@@ -957,7 +964,7 @@ def render_template_library(
         stage.write_text(
             compose_scene_html(
                 spec=spec, plan=plan, final=final, tpl=tpl, ratio=ratio, zoom=zoom,
-                scene_index=idx, clip_info=clip_info,
+                scene_index=idx, clip_info=clip_info, lang=target_lang,
             ),
             encoding="utf-8",
         )  # fmt: skip

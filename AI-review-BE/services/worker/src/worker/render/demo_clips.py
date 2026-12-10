@@ -70,6 +70,7 @@ class DemoClip:
     width: int = 1280
     height: int = 720
     is_sliced: bool = True
+    zoom_mode: str = "none"
 
     @property
     def aspect_ratio(self) -> float:
@@ -87,6 +88,7 @@ class DemoClip:
             "width": self.width,
             "height": self.height,
             "is_sliced": self.is_sliced,
+            "zoom_mode": self.zoom_mode,
         }
 
 
@@ -174,6 +176,17 @@ def _clean_clip_label(raw_label: str, path: Path) -> str:
     return stem.title() if stem else "Thao tác sản phẩm"
 
 
+def _is_dismiss_clip(clip: DemoClip, meta: Mapping[str, Any]) -> bool:
+    op = str(meta.get("op") or "").strip().lower()
+    if clip.scene_role in {"dismiss", "wait"} or op in {"press", "wait"}:
+        return True
+    if clip.zoom_mode == "none":
+        low_lbl = clip.label.strip().lower()
+        if low_lbl.startswith(("đóng ", "close ", "dismiss ", "tắt popup", "esc")):
+            return True
+    return False
+
+
 def collect_product_demo_clips(
     options: Mapping[str, Any],
     settings: Settings,
@@ -193,7 +206,7 @@ def collect_product_demo_clips(
             if isinstance(item, Mapping) and item.get("asset_id"):
                 meta_by_id[str(item["asset_id"])] = dict(item)
 
-    sliced_entries: list[tuple[str, DemoClip]] = []
+    sliced_entries: list[tuple[str, DemoClip, bool]] = []
     master_entries: list[tuple[int, str, DemoClip]] = []
     seen_paths: set[str] = set()
 
@@ -236,9 +249,10 @@ def collect_product_demo_clips(
             width=w,
             height=h,
             is_sliced=is_sliced,
+            zoom_mode=str(meta.get("zoom_mode") or "none").strip().lower() or "none",
         )
         if is_sliced:
-            sliced_entries.append((asset_id or path.name, clip))
+            sliced_entries.append((asset_id or path.name, clip, _is_dismiss_clip(clip, meta)))
         else:
             low = f"{asset_id} {path.stem}".lower()
             prio = 0 if "guided" in low else (1 if "walkthrough" in low else 2)
@@ -246,8 +260,10 @@ def collect_product_demo_clips(
 
     limit = max(1, int(max_clips))
     if sliced_entries:
-        sliced_entries.sort(key=lambda pair: pair[0])
-        return [item for _, item in sliced_entries[:limit]]
+        meaningful_entries = [row for row in sliced_entries if not row[2]]
+        selected_entries = meaningful_entries if meaningful_entries else sliced_entries
+        selected_entries.sort(key=lambda pair: pair[0])
+        return [item for _, item, _ in selected_entries[:limit]]
 
     if not master_entries:
         return []
@@ -301,8 +317,11 @@ _SEMANTIC_CONCEPTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "chọn mô hình",
             "chọn model",
             "chuyển đổi mô hình",
+            "模型",
+            "切换模型",
+            "系统指令",
         ),
-        ("model", "selector", "mô hình", "chon-mo-hinh"),
+        ("model", "selector", "mô hình", "chon-mo-hinh", "config_panel"),
     ),
     (
         (
@@ -318,8 +337,16 @@ _SEMANTIC_CONCEPTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tùy chỉnh",
             "search",
             "code execution",
+            "工具",
+            "设置",
+            "参数",
+            "配置",
+            "开关",
+            "思考",
+            "搜索",
+            "代码",
         ),
-        ("tool", "tools", "toggle", "setting", "công cụ", "bật"),
+        ("tool", "tools", "toggle", "setting", "công cụ", "bật", "tool_action", "config_panel"),
     ),
     (
         (
@@ -333,8 +360,33 @@ _SEMANTIC_CONCEPTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "run",
             "gửi yêu cầu",
             "phản hồi",
+            "build",
+            "generate",
+            "app",
+            "preview",
+            "kết quả",
+            "提示词",
+            "输入",
+            "运行",
+            "发送",
+            "生成",
+            "应用",
+            "对话",
+            "预览",
+            "效果",
+            "代码",
         ),
-        ("chat", "prompt", "run", "input", "nhập", "gõ", "interaction"),
+        (
+            "chat",
+            "prompt",
+            "run",
+            "input",
+            "nhập",
+            "gõ",
+            "interaction",
+            "prompt_input",
+            "prompt_submit",
+        ),
     ),
     (
         (
@@ -344,6 +396,9 @@ _SEMANTIC_CONCEPTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "phiên làm việc",
             "lưu lại",
             "quản lý lịch sử",
+            "历史",
+            "记录",
+            "项目",
         ),
         ("history", "lịch sử", "saved", "library"),
     ),
@@ -356,8 +411,13 @@ _SEMANTIC_CONCEPTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "danh mục",
             "thanh công cụ trái",
             "không gian làm việc",
+            "侧边栏",
+            "导航",
+            "菜单",
+            "工作区",
+            "画廊",
         ),
-        ("sidebar", "left", "menu", "nav", "điều hướng"),
+        ("sidebar", "left", "menu", "nav", "điều hướng", "navigation"),
     ),
     (
         (
@@ -370,6 +430,11 @@ _SEMANTIC_CONCEPTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "pricing",
             "plan",
             "billing",
+            "价格",
+            "定价",
+            "费用",
+            "免费",
+            "套餐",
         ),
         ("pricing", "price", "plan", "billing", "bảng giá"),
     ),
@@ -383,6 +448,12 @@ _SEMANTIC_CONCEPTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "giao diện",
             "overview",
             "trang chủ",
+            "总览",
+            "界面",
+            "浏览器",
+            "无需安装",
+            "工作台",
+            "打开",
         ),
         ("overview", "hero", "home", "toàn cảnh", "tổng quan"),
     ),
@@ -494,16 +565,41 @@ def score_clip_for_scene_text(
     if preferred_asset_id and str(preferred_asset_id).strip() == clip.asset_id:
         score += 2.5
 
-    # 4. Vai trò cảnh cơ bản (chỉ làm điểm phụ khi chưa có khớp ngữ nghĩa mạnh)
+    # 4. Vai trò cảnh & Smart-Zoom (ưu tiên clip thao tác thật, tránh clip đóng popup)
     sr = str(slot_role or "").strip().lower()
     cr = str(clip.scene_role or "").strip().lower()
+    if cr in {"dismiss", "wait"}:
+        score -= 5.0
     if sr in {"hook", "hero", "overview", "intro"} and cr == "overview":
         score += 2.5
     elif sr in {"pricing", "price", "plan"} and cr == "pricing":
         score += 5.0
-    elif sr in {"demo", "interaction"} and cr in {"interaction", "demo"}:
-        score += 0.8
-    elif sr in {"feature", "features"} and cr in {"feature", "interaction"}:
+    elif sr in {"demo", "interaction"}:
+        if cr == "prompt_input":
+            score += 2.2
+        elif cr in {"tool_action", "config_panel"}:
+            score += 1.4
+        elif cr in {"feature_action", "navigation"}:
+            score += 1.0
+        elif cr in {"interaction", "demo"}:
+            score += 0.8
+    elif sr in {"feature", "features"}:
+        if cr in {"tool_action", "config_panel", "feature_action", "navigation"}:
+            score += 1.4
+        elif cr == "prompt_input":
+            score += 1.2
+        elif cr in {"feature", "interaction"}:
+            score += 0.8
+
+    if clip.zoom_mode == "smart_zoom" and sr not in {
+        "hook",
+        "hero",
+        "overview",
+        "intro",
+        "pricing",
+        "price",
+        "plan",
+    }:
         score += 0.8
 
     return round(score, 3)

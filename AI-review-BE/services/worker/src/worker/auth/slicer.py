@@ -89,6 +89,10 @@ def infer_scene_role(op: str, zone: str, label: str) -> tuple[str, str]:
 
     if norm_op == "overview":
         return ("overview", "hero")
+    if norm_op == "wait":
+        return ("wait", "demo")
+    if norm_op == "press":
+        return ("dismiss", "demo")
     if norm_op == "type":
         return ("prompt_input", "demo")
     if norm_op in {"scroll", "scroll_panel"}:
@@ -143,7 +147,7 @@ def decide_zoom_policy(
     if not enable_smart_zoom:
         return ZoomDecision("none", mid_x, mid_y, 1.0, 1.0, "smart_zoom_disabled")
 
-    if marker.scene_role in {"overview", "scroll", "subpage"} or marker.op in {
+    if marker.scene_role in {"overview", "scroll", "subpage", "dismiss", "wait"} or marker.op in {
         "overview",
         "scroll",
         "scroll_panel",
@@ -227,18 +231,24 @@ def _fit_window(
     *,
     min_clip_s: float,
     max_clip_s: float,
-    post_pad_s: float = 0.45,
+    pre_pad_s: float = 0.55,
+    post_pad_s: float = 0.8,
+    preserve_end: bool = False,
 ) -> tuple[float, float]:
-    s = max(0.0, float(start_s) - 0.25)
+    s = max(0.0, float(start_s) - pre_pad_s)
     e = min(float(total_duration_s), max(s + 0.4, float(end_s) + post_pad_s))
     dur = e - s
     if dur > max_clip_s:
-        mid = (s + e) * 0.5
-        s = max(0.0, mid - max_clip_s * 0.5)
-        e = min(float(total_duration_s), s + max_clip_s)
+        if preserve_end:
+            e = min(float(total_duration_s), e)
+            s = max(0.0, e - max_clip_s)
+        else:
+            mid = (s + e) * 0.5
+            s = max(0.0, mid - max_clip_s * 0.5)
+            e = min(float(total_duration_s), s + max_clip_s)
     elif dur < min_clip_s and total_duration_s >= min_clip_s:
         need = min_clip_s - dur
-        s = max(0.0, s - need * 0.35)
+        s = max(0.0, s - need * 0.25)
         e = min(float(total_duration_s), s + min_clip_s)
         if e - s < min_clip_s:
             s = max(0.0, e - min_clip_s)
@@ -250,15 +260,15 @@ def plan_scene_segments(
     total_duration_s: float,
     *,
     max_clips: int = 6,
-    min_clip_s: float = 1.6,
-    max_clip_s: float = 5.0,
+    min_clip_s: float = 3.5,
+    max_clip_s: float = 6.0,
 ) -> list[TourSegmentMarker]:
     """Chọn và căn chỉnh tối đa `max_clips` phân cảnh từ danh sách mốc thao tác."""
     if total_duration_s < 1.0 or max_clips <= 0:
         return []
 
     if not markers:
-        count = max(1, min(max_clips, int(round(total_duration_s / 4.2))))
+        count = max(1, min(max_clips, int(round(total_duration_s / 4.5))))
         step = total_duration_s / count
         fallback_list: list[TourSegmentMarker] = []
         for idx in range(count):
@@ -328,12 +338,21 @@ def plan_scene_segments(
             continue
         coalesced.append(cur)
 
-    ordered = coalesced
+    meaningful = [
+        m
+        for m in coalesced
+        if m.scene_role not in {"dismiss", "wait"} and m.op not in {"wait", "press"}
+    ]
+    ordered = meaningful if meaningful else coalesced
     selected: list[TourSegmentMarker] = []
 
     first = ordered[0]
     if first.scene_role != "overview" and first.start_s >= 1.2:
-        ov_end = min(3.2, max(min_clip_s, first.start_s + 0.3), total_duration_s)
+        ov_end = min(
+            max(4.2, min_clip_s),
+            max(min_clip_s, first.start_s + 0.4),
+            total_duration_s,
+        )
         selected.append(
             TourSegmentMarker(
                 index=0,
@@ -380,16 +399,28 @@ def plan_scene_segments(
 
     final_segments: list[TourSegmentMarker] = []
     for new_idx, seg in enumerate(selected[:max_clips], start=1):
-        reveal_roles = {"navigation", "config_panel", "tool_action", "prompt_input"}
-        post_pad = 0.85 if seg.scene_role in reveal_roles else 0.45
-        eff_max = max(max_clip_s, 6.5) if seg.scene_role == "prompt_input" else max_clip_s
+        reveal_roles = {
+            "navigation",
+            "config_panel",
+            "tool_action",
+            "prompt_input",
+            "feature_action",
+        }
+        post_pad = (
+            1.8
+            if seg.scene_role == "prompt_input"
+            else (1.25 if seg.scene_role in reveal_roles else 0.8)
+        )
+        eff_max = max(max_clip_s, 10.5) if seg.scene_role == "prompt_input" else max_clip_s
         s_fit, e_fit = _fit_window(
             seg.start_s,
             seg.end_s,
             total_duration_s,
             min_clip_s=min_clip_s,
             max_clip_s=eff_max,
+            pre_pad_s=0.55,
             post_pad_s=post_pad,
+            preserve_end=seg.scene_role in reveal_roles,
         )
         final_segments.append(
             TourSegmentMarker(
@@ -426,12 +457,12 @@ def compute_zoom_level(u: float, decision: ZoomDecision) -> float:
     if not decision.return_to_wide:
         zoom_p = _ease_out_cubic(min(1.0, t / 0.34))
         return decision.z_start + (decision.z_end - decision.z_start) * zoom_p + 0.04 * t
-    if t < 0.22:
-        return decision.z_start + (decision.z_end - decision.z_start) * _ease_out_cubic(t / 0.22)
-    if t < 0.54:
-        return decision.z_end + 0.03 * ((t - 0.22) / 0.32)
-    if t < 0.76:
-        p = _ease_in_out_cubic((t - 0.54) / 0.22)
+    if t < 0.18:
+        return decision.z_start + (decision.z_end - decision.z_start) * _ease_out_cubic(t / 0.18)
+    if t < 0.56:
+        return decision.z_end + 0.03 * ((t - 0.18) / 0.38)
+    if t < 0.78:
+        p = _ease_in_out_cubic((t - 0.56) / 0.22)
         return (decision.z_end + 0.03) + (1.0 - (decision.z_end + 0.03)) * p
     return 1.0
 
@@ -641,17 +672,27 @@ def slice_walkthrough_media(
     enable_smart_zoom: bool = True,
     playback_speed: float = 1.0,
     max_clips: int = 6,
+    min_clip_s: float = 3.5,
+    max_clip_s: float = 6.0,
     ffmpeg_bin: str = "ffmpeg",
 ) -> list[dict[str, Any]]:
     """Tách `raw_mp4` song song thành tối đa `max_clips` cặp `.mp4` + `.png` cho từng phân cảnh."""
     if not raw_mp4.is_file():
         return []
 
-    planned = plan_scene_segments(markers, total_duration_s, max_clips=max_clips)
+    speed = max(1.0, min(2.0, float(playback_speed)))
+    eff_min_s = min(total_duration_s, round(min_clip_s * speed, 3))
+    eff_max_s = round(max_clip_s * speed, 3)
+    planned = plan_scene_segments(
+        markers,
+        total_duration_s,
+        max_clips=max_clips,
+        min_clip_s=eff_min_s,
+        max_clip_s=eff_max_s,
+    )
     if not planned:
         return []
 
-    speed = max(1.0, min(2.0, float(playback_speed)))
     clips_dir.mkdir(parents=True, exist_ok=True)
     for stale in clips_dir.glob("clip-*"):
         if stale.suffix.lower() in {".mp4", ".png"}:

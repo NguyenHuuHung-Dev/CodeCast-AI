@@ -46,36 +46,44 @@ PLAYBOOKS: dict[ConcretePlaybookId, TourPlaybook] = {
         ),
         zone_strategy=(
             "PLAYBOOK: AI Workspace / Chat Studio (e.g., Google AI Studio, ChatGPT, Claude).\n"
-            "Mandatory 3-zone order:\n"
-            "1) RIGHT PANEL (`right_panel`): 2–3 clicks/scrolls (open Model selector + press "
-            "Escape to close if it overlays controls, toggle a safe tool/thinking/settings "
-            "accordion, and scroll_panel on the right settings panel).\n"
+            "Mandatory multi-zone order (target 7–10 meaningful clicks/types/scrolls):\n"
+            "1) RIGHT PANEL (`right_panel`): 2–3 clicks/scrolls (toggle/select Model or "
+            "System Instructions / temperature / tools / settings accordion, and "
+            "scroll_panel on the right settings panel; avoid pressing Escape — click directly "
+            "onto the next setting or button instead).\n"
             "2) MAIN CHAT / PROMPT INPUT (`is_input`: true) + SEND/RUN RESULT: 1 `type` step "
             "typing a short sample prompt (5–8 words), IMMEDIATELY followed by clicking the "
             "visible Send / Run / Gửi button (or `press` `Enter` if no Send/Run button is tagged) "
-            'with `"ms": 2000` so the viewer sees the live AI output on screen.\n'
-            "3) LEFT SIDEBAR (`left_sidebar`): 2 clicks on key workspace navigation tabs "
-            "(e.g., History, My apps, Gallery) placed LAST so users see inside other sections."
+            'with `"ms": 2200` so the viewer sees the live AI output / app preview on screen.\n'
+            "3) LEFT SIDEBAR (`left_sidebar`) / WORKSPACE TABS: 2–3 clicks on key workspace "
+            "navigation tabs or preview toggles (e.g., History, My apps, Gallery, Preview/Code) "
+            "placed LAST so users see inside multiple sections."
         ),
         sample_prompt_text="Build a sleek analytics dashboard with interactive charts",
         few_shot_example={
             "playbook_used": "ai-workspace",
-            "summary": "Chỉnh Model bên phải, gõ & gửi prompt xem kết quả AI rồi mở menu bên trái",
+            "summary": "Chỉnh Model bên phải, gõ & gửi prompt xem kết quả AI rồi mở menu trái",
             "steps": [
                 {
                     "op": "click",
                     "selector": '[data-cc-el="e14"]',
-                    "label": "Mở danh sách chọn Model",
+                    "label": "Mở mục cấu hình Model",
                     "ms": 850,
                     "capture": True,
                 },
-                {"op": "press", "key": "Escape", "label": "Đóng popup Model", "ms": 350},
                 {
                     "op": "click",
                     "selector": '[data-cc-el="e18"]',
-                    "label": "Bật công tắc hoặc mở mục cài đặt",
-                    "ms": 800,
+                    "label": "Bật công tắc hoặc mở mục công cụ",
+                    "ms": 850,
                     "capture": True,
+                },
+                {
+                    "op": "scroll_panel",
+                    "selector": '[data-cc-scroll="p0"]',
+                    "dy": 320,
+                    "label": "Cuộn bảng tham số bên phải",
+                    "ms": 750,
                 },
                 {
                     "op": "type",
@@ -89,7 +97,7 @@ PLAYBOOKS: dict[ConcretePlaybookId, TourPlaybook] = {
                     "op": "click",
                     "selector": '[data-cc-el="e10"]',
                     "label": "Bấm gửi / Run để xem kết quả AI",
-                    "ms": 2000,
+                    "ms": 2200,
                     "capture": True,
                 },
                 {
@@ -102,7 +110,7 @@ PLAYBOOKS: dict[ConcretePlaybookId, TourPlaybook] = {
                 {
                     "op": "click",
                     "selector": '[data-cc-el="e4"]',
-                    "label": "Mở Gallery / Templates trên menu trái",
+                    "label": "Mở Gallery / Apps trên menu trái",
                     "ms": 950,
                     "capture": True,
                 },
@@ -392,7 +400,7 @@ def build_tour_system_prompt(playbook: TourPlaybook, *, auto_detected: bool = Fa
     return (
         "You design a crisp, decisive, read-only interactive UI tour inside a live web app or "
         "website so a screen recording clearly demonstrates its key components and workflows in "
-        "roughly 16 to 24 seconds.\n\n"
+        "roughly 20 to 32 seconds.\n\n"
         "You will receive a live screenshot (when available) AND tagged DOM elements "
         '("selector" like "[data-cc-el=\\"e0\\"]", optional "is_input": true, "region", and '
         '"scroll_panels" like "[data-cc-scroll=\\"p0\\"]").\n\n'
@@ -413,8 +421,12 @@ def build_tour_system_prompt(playbook: TourPlaybook, *, auto_detected: bool = Fa
         "API key, account/email button, revoke, reset, upgrade, publish, export, download, "
         "send email/payment, or order/form submit (Send/Run is allowed ONLY to submit the typed "
         "demo prompt).\n"
+        '- Avoid wasteful "press" ("Escape") steps unless a blocking modal/overlay strictly '
+        "prevents clicking the next control; clicking another tab or panel directly is cleaner "
+        "and produces better demo clips.\n"
         '- Copy EXACT "selector" strings from "elements" or "scroll_panels" verbatim.\n'
-        '- Target 6 to 8 steps, "ms" around 650 to 950, "capture": true on 4 to 6 key views.\n\n'
+        '- Target 7 to 10 meaningful steps, "ms" around 650 to 950, "capture": true on 5 to 7 '
+        "key views.\n\n"
         f"{archetype_note}"
         f"{playbook.zone_strategy}\n\n"
         f"Few-shot output pattern for {playbook.id} (adapt to actual selectors on this page):\n"

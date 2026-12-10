@@ -897,7 +897,7 @@ async def plan_ai_tour(
     *,
     screenshot_bytes: bytes | None = None,
     focus: str | None = None,
-    max_steps: int = 8,
+    max_steps: int = 10,
     playbook: TourPlaybookId = "auto",
     llm: Any | None = None,
     gemini_api_key: str = "",
@@ -1139,17 +1139,17 @@ async def run_ai_tour(
                     await page.wait_for_timeout(40)
                     await loc.click(timeout=2_000 if is_submit_action else 1_200)
                     if is_submit_action:
-                        settle_ms = max(1_800, min(step.ms, 2_600))
+                        settle_ms = max(2_600, min(step.ms + 1_200, 3_800))
                     elif step_zone_hint == "left_sidebar":
-                        settle_ms = max(750, min(step.ms, 1_150))
+                        settle_ms = max(1_300, min(step.ms + 500, 1_800))
                     elif step_zone_hint == "right_panel":
-                        settle_ms = max(450, min(int(step.ms * 0.65), 650))
+                        settle_ms = max(1_050, min(step.ms + 300, 1_500))
                     else:
-                        settle_ms = max(260, min(int(step.ms * 0.45), 480))
+                        settle_ms = max(1_000, min(step.ms + 300, 1_500))
                     await page.wait_for_timeout(settle_ms)
                     if page.url != prev_url:
-                        if settle_ms < 750:
-                            await page.wait_for_timeout(750 - settle_ms)
+                        if settle_ms < 1_600:
+                            await page.wait_for_timeout(1_600 - settle_ms)
                         await _inject_page_helpers(page, privacy_blur=privacy_blur)
                 did_step = True
 
@@ -1218,7 +1218,7 @@ async def run_ai_tour(
                     for _ in range(3):
                         await page.mouse.wheel(0, dy / 3)
                         await page.wait_for_timeout(25)
-                await page.wait_for_timeout(max(180, min(int(step.ms * 0.35), 320)))
+                await page.wait_for_timeout(max(650, min(step.ms, 1_000)))
                 did_step = True
 
             elif step.op == "scroll":
@@ -1246,7 +1246,7 @@ async def run_ai_tour(
                     for _ in range(3):
                         await page.mouse.wheel(0, dy / 3)
                         await page.wait_for_timeout(25)
-                await page.wait_for_timeout(max(180, min(int(step.ms * 0.35), 320)))
+                await page.wait_for_timeout(max(650, min(step.ms, 1_000)))
                 did_step = True
 
             elif step.op == "press":
@@ -1256,7 +1256,7 @@ async def run_ai_tour(
                     await page.keyboard.press(step.key)
                     if step.key in {"Enter", "Control+Enter"}:
                         is_submit_action = True
-                        await page.wait_for_timeout(max(1_800, min(step.ms, 2_600)))
+                        await page.wait_for_timeout(max(2_600, min(step.ms + 1_200, 3_800)))
                     else:
                         await page.wait_for_timeout(max(180, min(int(step.ms * 0.4), 380)))
                     did_step = True
@@ -1284,7 +1284,7 @@ async def run_ai_tour(
         shot_filename: str | None = None
 
         executed.append({"index": idx, "op": step.op, "label": step_label})
-        if step.op in {"click", "type"} or step.capture:
+        if step.op in {"click", "type"} or (step.capture and scene_role not in {"dismiss", "wait"}):
             slug = _slugify(step_label, default=f"step-{shot_idx:02d}")
             shot_name = f"tour-{shot_idx:02d}-{slug}.png"
             shot_path = capture_dir / shot_name

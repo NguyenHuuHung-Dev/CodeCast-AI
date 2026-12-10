@@ -491,6 +491,83 @@ const LAYOUT_SHORT_LABELS: Record<string, string> = {
   "cta-closer": "CTA",
 };
 
+const PREVIEW_UI_LABELS: Record<
+  UiLanguage,
+  {
+    try: string;
+    explore: string;
+    exploreNow: string;
+    metric: string;
+    starter: string;
+    pro: string;
+    highlight: string;
+    starterDesc: string;
+    proDesc: string;
+    productFallback: string;
+  }
+> = {
+  vi: {
+    try: "TRẢI NGHIỆM",
+    explore: "Khám phá",
+    exploreNow: "Khám phá ngay",
+    metric: "SỐ LIỆU THẬT",
+    starter: "GÓI BẮT ĐẦU",
+    pro: "NÂNG CẤP PRO",
+    highlight: "ĐIỂM NỔI BẬT",
+    starterDesc: "Dùng thử miễn phí ngay",
+    proDesc: "Mở khóa toàn bộ tính năng",
+    productFallback: "Sản phẩm của bạn",
+  },
+  en: {
+    try: "TRY NOW",
+    explore: "Explore",
+    exploreNow: "Explore now",
+    metric: "KEY METRIC",
+    starter: "STARTER",
+    pro: "PRO PLAN",
+    highlight: "HIGHLIGHT",
+    starterDesc: "Start free in seconds",
+    proDesc: "Unlock the full workflow",
+    productFallback: "Your product",
+  },
+  zh: {
+    try: "立即体验",
+    explore: "立即体验",
+    exploreNow: "立即体验",
+    metric: "核心数据",
+    starter: "入门版",
+    pro: "专业版",
+    highlight: "核心亮点",
+    starterDesc: "免费开始体验",
+    proDesc: "解锁全部高级功能",
+    productFallback: "您的产品",
+  },
+  hi: {
+    try: "अभी आज़माएं",
+    explore: "जानें",
+    exploreNow: "अभी जानें",
+    metric: "मुख्य आंकड़ा",
+    starter: "स्टार्टर",
+    pro: "प्रो प्लान",
+    highlight: "मुख्य विशेषता",
+    starterDesc: "मुफ़्त में तुरंत शुरू करें",
+    proDesc: "सभी एडवांस फ़ीचर अनलॉक करें",
+    productFallback: "आपका उत्पाद",
+  },
+  es: {
+    try: "PRUÉBALO",
+    explore: "Explora",
+    exploreNow: "Explora ahora",
+    metric: "DATO CLAVE",
+    starter: "INICIAL",
+    pro: "PLAN PRO",
+    highlight: "DESTACADO",
+    starterDesc: "Empieza gratis ahora",
+    proDesc: "Desbloquea todo el flujo",
+    productFallback: "Tu producto",
+  },
+};
+
 function hexDistance(hexA: string, hexB: string): number {
   const parse = (h: string): [number, number, number] => {
     const c = h.replace(/^#/, "");
@@ -2798,7 +2875,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       setStatus("AI đang chụp màn hình & lên lộ trình click trước khi bấm máy quay…");
       const result = await post<Json>(`products/${session.productId}/login/ai-tour`, {
         focus: aiTourFocus.trim() || null,
-        max_steps: 8,
+        max_steps: 10,
         playbook: aiTourPlaybook,
         auto_stop: aiTourAutoStop,
         privacy_blur: privacyBlur,
@@ -2926,7 +3003,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           try {
             await post<Json>(`products/${session.productId}/login/ai-tour`, {
               focus: aiTourFocus.trim() || null,
-              max_steps: 8,
+              max_steps: 10,
               playbook: "auto",
               auto_stop: true,
               privacy_blur: privacyBlur,
@@ -7531,6 +7608,10 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             try { if (url) host = new URL(url).hostname.replace(/^www\./, ""); } catch {}
             const stepCount = Math.max(1, sceneDrafts.length);
             const stepNum = Math.min(stepCount, previewSceneIndex + 1);
+            const pvUi = PREVIEW_UI_LABELS[effectiveScriptLanguage] ?? PREVIEW_UI_LABELS.vi;
+            const ctaBtnLabel = effectiveScriptLanguage === "hi"
+              ? `${name || host} ${pvUi.explore} >`
+              : `${pvUi.explore} ${name || host} →`;
             const badgeTilt = stepNum % 2 === 1 ? "-3deg" : "3deg";
             const pvHighlights = activeScene?.highlights?.length ? activeScene.highlights.slice(0, 2) : [activeScene?.headline || description || "Tính năng nổi bật của sản phẩm"];
             const mediaEl = previewAsset && session.crawlJobId ? (
@@ -7824,15 +7905,15 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
               <div className={`local-p1-pv-center ${isOffset ? "is-stamp" : ""}`}>
                 <div className="local-p1-pv-cta-card" style={pvCardStyle}>
                   {!isSocial && <span className="local-p1-pv-cta-ribbon" style={{ background: pvCardAccent }} />}
-                  <span className={`local-p1-pv-badge ${isOffset ? "is-corner-pop" : ""}`} style={{ background: badgeBg, color: badgeFg, borderRadius: isSocial ? "999px" : "4px", border: isOffset ? `2px solid ${borderColor}` : "none", ...(isOffset ? { ["--badge-tilt" as string]: badgeTilt } : {}) }}>{isSocial ? `# ${activeScene?.badge || "TRẢI NGHIỆM"}` : (activeScene?.badge || "TRẢI NGHIỆM")}</span>
-                  <strong>{activeScene?.headline || name || "Khám phá ngay"}</strong>
-                  <span className="local-p1-pv-cta-btn" style={{ background: badgeBg, color: badgeFg, borderRadius: isSocial ? "999px" : "6px", border: isOffset ? `2px solid ${borderColor}` : "none", boxShadow: isOffset ? `3px 3px 0 ${shadowColor}` : "0 6px 14px rgb(0 0 0 / .22)" }}>Khám phá {name || host} →</span>
+                  <span className={`local-p1-pv-badge ${isOffset ? "is-corner-pop" : ""}`} style={{ background: badgeBg, color: badgeFg, borderRadius: isSocial ? "999px" : "4px", border: isOffset ? `2px solid ${borderColor}` : "none", ...(isOffset ? { ["--badge-tilt" as string]: badgeTilt } : {}) }}>{isSocial ? `# ${activeScene?.badge || pvUi.try}` : (activeScene?.badge || pvUi.try)}</span>
+                  <strong>{activeScene?.headline || name || pvUi.exploreNow}</strong>
+                  <span className="local-p1-pv-cta-btn" style={{ background: badgeBg, color: badgeFg, borderRadius: isSocial ? "999px" : "6px", border: isOffset ? `2px solid ${borderColor}` : "none", boxShadow: isOffset ? `3px 3px 0 ${shadowColor}` : "0 6px 14px rgb(0 0 0 / .22)" }}>{ctaBtnLabel}</span>
                 </div>
               </div>
             ) : pvLayout === "stat-callout" ? (
               <div className="local-p1-pv-stack">
                 <div className={`local-p1-pv-stat-box ${isOffset ? "is-stamp" : ""}`} style={pvCardStyle}>
-                  <span className="local-p1-pv-badge" style={{ background: badgeBg, color: badgeFg }}>{activeScene?.badge || "SỐ LIỆU THẬT"}</span>
+                  <span className="local-p1-pv-badge" style={{ background: badgeBg, color: badgeFg }}>{activeScene?.badge || pvUi.metric}</span>
                   <strong className="local-p1-pv-stat-val" style={{ color: pvCardAccent }}>{pvStat || `${String(stepNum).padStart(2, "0")}/${String(stepCount).padStart(2, "0")}`}</strong>
                   <span className="local-p1-pv-stat-lbl">{activeScene?.headline || name}</span>
                 </div>
@@ -7843,12 +7924,12 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 <strong className="local-p1-pv-headline" style={{ color: textColor }}>{activeScene?.headline || name}</strong>
                 <div className="local-p1-pv-compare-grid">
                   <div className="local-p1-pv-compare-col" style={pvCardStyle}>
-                    <span className="local-p1-pv-badge" style={{ background: "#111827", color: "#FFFFFF" }}>GÓI BẮT ĐẦU</span>
-                    <p>{pvHighlights[0] || "Dùng thử miễn phí ngay"}</p>
+                    <span className="local-p1-pv-badge" style={{ background: "#111827", color: "#FFFFFF" }}>{pvUi.starter}</span>
+                    <p>{pvHighlights[0] || pvUi.starterDesc}</p>
                   </div>
                   <div className="local-p1-pv-compare-col" style={{ ...pvCardStyle, borderColor: pvAccent }}>
-                    <span className="local-p1-pv-badge" style={{ background: pvAccent, color: contrastOn(pvAccent) }}>NÂNG CẤP PRO</span>
-                    <p>{pvHighlights[1] || activeScene?.headline || "Mở khóa toàn bộ tính năng"}</p>
+                    <span className="local-p1-pv-badge" style={{ background: pvAccent, color: contrastOn(pvAccent) }}>{pvUi.pro}</span>
+                    <p>{pvHighlights[1] || activeScene?.headline || pvUi.proDesc}</p>
                   </div>
                 </div>
                 {mediaEl && <div className="local-p1-pv-card" style={pvCardStyle}><div className="local-p1-pv-media local-p1-pv-media-compact">{mediaEl}</div></div>}
@@ -7856,7 +7937,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             ) : pvLayout === "split-checklist" ? (
               <div className="local-p1-pv-stack">
                 <div className={`local-p1-pv-info-card local-p1-pv-checklist-top ${isOffset ? "is-stamp" : ""}`} style={pvCardStyle}>
-                  <span className="local-p1-pv-kicker" style={{ color: pvAccent }}>◆ {(activeScene?.badge || "ĐIỂM NỔI BẬT").toUpperCase()}</span>
+                  <span className="local-p1-pv-kicker" style={{ color: pvAccent }}>◆ {(activeScene?.badge || pvUi.highlight).toUpperCase()}</span>
                   <strong className="local-p1-pv-headline" style={{ color: cardText }}>{activeScene?.headline || name}</strong>
                   {isOffsetLite && <span className="local-p1-ol-underline" style={{ background: pvAccent }} />}
                   <ul>{pvHighlights.map((pt, i) => <li key={i}><i style={{ background: badgeBg, color: badgeFg }}>✓</i><span>{pt}</span></li>)}</ul>
@@ -7884,8 +7965,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             ) : isOffsetLite ? (
               <div className="local-p1-pv-center">
                 <div className="local-p1-ol-card" style={pvCardStyle}>
-                  <span className="local-p1-ol-kicker">{(activeScene?.badge || "ĐIỂM NỔI BẬT").toUpperCase()}</span>
-                  <strong className="local-p1-ol-headline" style={{ color: cardText }}>{activeScene?.headline || name || "Sản phẩm của bạn"}</strong>
+                  <span className="local-p1-ol-kicker">{(activeScene?.badge || pvUi.highlight).toUpperCase()}</span>
+                  <strong className="local-p1-ol-headline" style={{ color: cardText }}>{activeScene?.headline || name || pvUi.productFallback}</strong>
                   <span className="local-p1-ol-underline" style={{ background: pvAccent }} />
                   {pvHighlights[0] && <p className="local-p1-ol-sub">{pvHighlights[0]}</p>}
                   {mediaEl && <div className="local-p1-pv-media local-p1-ol-media">{mediaEl}</div>}
@@ -7897,7 +7978,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 <span>Review Poster</span>
               </div>
               <div className="local-p1-sm-hero">
-                <strong className="local-p1-pv-headline" style={{ color: textColor }}>{activeScene?.headline || name || "Sản phẩm của bạn"}</strong>
+                <strong className="local-p1-pv-headline" style={{ color: textColor }}>{activeScene?.headline || name || pvUi.productFallback}</strong>
                 <div className="local-p1-sm-hero-right">
                   <span className="local-p1-sm-url-pill" style={{ background: textColor, color: pvBg }}>https://{host}</span>
                   <span className="local-p1-sm-count" style={{ color: textColor }}>{String(stepNum).padStart(2, "0")}/{String(stepCount).padStart(2, "0")} ↖</span>
@@ -7929,7 +8010,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 </div>
               </div>
               <div className="local-p1-sm-editorial">
-                <strong style={{ color: textColor }}>{activeScene?.badge || "NỔI BẬT"}</strong>
+                <strong style={{ color: textColor }}>{activeScene?.badge || pvUi.highlight}</strong>
                 <p style={{ color: textColor }}>{pvHighlights.join(". ")}</p>
               </div>
             </> : <>
@@ -7948,9 +8029,9 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                     ...(isOffset ? { ["--badge-tilt" as string]: badgeTilt } : {}),
                   }}
                 >
-                  {activeScene?.badge || TEMPLATE_CATALOG.find(item => item.id === template)?.badge || "ĐIỂM NỔI BẬT"}
+                  {activeScene?.badge || (effectiveScriptLanguage === "vi" ? TEMPLATE_CATALOG.find(item => item.id === template)?.badge : undefined) || pvUi.highlight}
                 </span>
-                <strong className="local-p1-pv-headline" style={{ color: isOffset ? cardText : textColor }}>{activeScene?.headline || name || "Sản phẩm của bạn"}</strong>
+                <strong className="local-p1-pv-headline" style={{ color: isOffset ? cardText : textColor }}>{activeScene?.headline || name || pvUi.productFallback}</strong>
               </div>
               {mediaEl && <div className={`local-p1-pv-center ${isOffset ? "is-stamp" : ""}`}>
                 <div className={`local-p1-pv-card ${isOffset ? "is-stamp-card" : ""} ${isReviewPro ? "is-review-pro" : ""}`} style={pvCardStyle}>

@@ -23,6 +23,7 @@ from worker.render.canvas import (
     build_offset_shadow_layers,
     reset_render_font_language,
     set_render_font_language,
+    ui_label,
 )
 from worker.render.demo_clips import (
     DemoClip,
@@ -194,21 +195,21 @@ TEMPLATE_PALETTES = {
 }
 
 ICON_RULES = (
-    (("lịch", "calendar", "schedule", "thời khóa"), "calendar-days", "LỊCH"),
-    (("bảo mật", "secure", "security", "quyền"), "shield-check", "AN TOÀN"),
-    (("tìm", "search", "tra cứu"), "search", "TÌM KIẾM"),
-    (("nhanh", "tốc độ", "instant", "real-time"), "zap", "NHANH"),
+    (("lịch", "calendar", "schedule", "thời khóa"), "calendar-days", "schedule"),
+    (("bảo mật", "secure", "security", "quyền"), "shield-check", "security"),
+    (("tìm", "search", "tra cứu"), "search", "search"),
+    (("nhanh", "tốc độ", "instant", "real-time"), "zap", "speed"),
     (
         ("thống kê", "kết quả", "report", "analytics", "điểm"),
         "chart-no-axes-column-increasing",
-        "KẾT QUẢ",
+        "results",
     ),
-    (("người dùng", "sinh viên", "đội ngũ", "team", "users"), "users-round", "NGƯỜI DÙNG"),
-    (("điện thoại", "smartphone", "mobile", "hướng dẫn"), "smartphone", "HƯỚNG DẪN"),
-    (("giọng", "audio", "voice", "nghe"), "headphones", "NGHE THỬ"),
-    (("đối đầu", "so sánh", "versus", " vs "), "scale", "SO SÁNH"),
-    (("top 3", "đếm ngược", "thứ ba", "hạng"), "trophy", "TOP 3"),
-    (("video", "demo", "xem", "play"), "circle-play", "DEMO"),
+    (("người dùng", "sinh viên", "đội ngũ", "team", "users"), "users-round", "users"),
+    (("điện thoại", "smartphone", "mobile", "hướng dẫn"), "smartphone", "guide"),
+    (("giọng", "audio", "voice", "nghe"), "headphones", "audio"),
+    (("đối đầu", "so sánh", "versus", " vs "), "scale", "compare"),
+    (("top 3", "đếm ngược", "thứ ba", "hạng"), "trophy", "top3"),
+    (("video", "demo", "xem", "play"), "circle-play", "demo_short"),
 )
 ICON_GLYPHS = {
     "calendar-days": "▦",
@@ -625,10 +626,10 @@ def _ass_color(hex_color: str) -> str:
 
 def _graphic_cues(role: str, headline: str, narration: str) -> dict[str, Any]:
     haystack = f"{role} {headline} {narration}".lower()
-    icon, badge = "sparkles", "ĐIỂM NỔI BẬT"
+    icon, badge = "sparkles", ui_label("highlight")
     for keywords, candidate_icon, candidate_badge in ICON_RULES:
         if any(keyword in haystack for keyword in keywords):
-            icon, badge = candidate_icon, candidate_badge
+            icon, badge = candidate_icon, ui_label(candidate_badge)
             break
     words = [word.strip(".,:;!?()[]{}\"'“”").lower() for word in narration.split()]
     keywords = sorted(
@@ -1002,7 +1003,7 @@ def _ass(
     if template in PRO_TEMPLATES:
         if not captions_only:
             countdown = str(graphics.get("countdown", ""))
-            badge_label = str(graphics.get("badge", "ĐIỂM NỔI BẬT")).strip()
+            badge_label = str(graphics.get("badge", ui_label("highlight"))).strip()
             badge_text = (
                 f"#{countdown}  ·  {badge_label}"
                 if (template == "short-countdown" and countdown)
@@ -1880,7 +1881,7 @@ def _apply_p1_demo_clips_mode(
     slots_payload: list[dict[str, Any]] = []
     for idx, item in enumerate(prepared):
         role = str(item.get("role") or "").strip().lower()
-        if role == "cta" or item.get("asset") is None:
+        if role in {"cta", "outro"}:
             slots_payload.append({"role": "cta", "allow_video": False})
             continue
         topic = classify_scene_topic(item["scene"])
@@ -1934,7 +1935,7 @@ def _apply_p1_demo_clips_mode(
             if (
                 prev_clip is not None
                 and prev_clip.asset_id == clip.asset_id
-                and clip.duration_s >= 2.0
+                and clip.duration_s >= 5.5
             ):
                 half = round(clip.duration_s * 0.48, 2)
                 clip = DemoClip(
@@ -1948,11 +1949,12 @@ def _apply_p1_demo_clips_mode(
                     width=clip.width,
                     height=clip.height,
                     is_sliced=clip.is_sliced,
+                    zoom_mode=clip.zoom_mode,
                 )
             elif (
                 next_clip is not None
                 and next_clip.asset_id == clip.asset_id
-                and clip.duration_s >= 2.0
+                and clip.duration_s >= 5.5
             ):
                 half = round(clip.duration_s * 0.52, 3)
                 clip = DemoClip(
@@ -1966,6 +1968,7 @@ def _apply_p1_demo_clips_mode(
                     width=clip.width,
                     height=clip.height,
                     is_sliced=clip.is_sliced,
+                    zoom_mode=clip.zoom_mode,
                 )
             item["asset_id"] = clip.asset_id
             item["asset"] = clip.path
@@ -2589,7 +2592,7 @@ def _render_video_impl(
                     scene=item["scene"],
                     override=item["override"],
                     headline=item["headline"],
-                    badge=str(item["graphics"].get("badge", "ĐIỂM NỔI BẬT")),
+                    badge=str(item["graphics"].get("badge", ui_label("highlight"))),
                     narration=item["narration"],
                     scene_index=scene_index,
                     scene_total=len(prepared),
@@ -2625,7 +2628,7 @@ def _render_video_impl(
                     scene=item["scene"],
                     override=item["override"],
                     headline=item["headline"],
-                    badge=str(item["graphics"].get("badge", "ĐIỂM NỔI BẬT")),
+                    badge=str(item["graphics"].get("badge", ui_label("highlight"))),
                     narration=item["narration"],
                     scene_index=scene_index,
                     scene_total=len(prepared),
@@ -2661,7 +2664,7 @@ def _render_video_impl(
                     scene=item["scene"],
                     override=item["override"],
                     headline=item["headline"],
-                    badge=str(item["graphics"].get("badge", "ĐIỂM NỔI BẬT")),
+                    badge=str(item["graphics"].get("badge", ui_label("highlight"))),
                     narration=item["narration"],
                     scene_index=scene_index,
                     scene_total=len(prepared),
@@ -2696,7 +2699,7 @@ def _render_video_impl(
                     scene=item["scene"],
                     override=item["override"],
                     headline=item["headline"],
-                    badge=str(item["graphics"].get("badge", "ĐIỂM NỔI BẬT")),
+                    badge=str(item["graphics"].get("badge", ui_label("highlight"))),
                     narration=item["narration"],
                     scene_index=scene_index,
                     scene_total=len(prepared),

@@ -797,7 +797,7 @@ class LoginWindows:
         key: str,
         *,
         focus: str | None = None,
-        max_steps: int = 8,
+        max_steps: int = 10,
         playbook: TourPlaybookId = "auto",
         auto_stop: bool = True,
         privacy_blur: bool = True,
@@ -859,41 +859,139 @@ class LoginWindows:
                     f"AI ({planner_mode} · {playbook_used}) đang thao tác "
                     f"{len(plan.steps)} bước trên Chrome…"
                 )
-                fallback_selectors = {
-                    str(el["selector"]): str(el["fallback_selector"])
-                    for el in (snap.get("elements") or [])
-                    if isinstance(el, dict) and el.get("selector") and el.get("fallback_selector")
-                }
-                element_regions = {
-                    str(el["selector"]): str(el["region"])
-                    for el in (snap.get("elements") or [])
-                    if isinstance(el, dict) and el.get("selector") and el.get("region")
-                }
                 capture_dir = window.auth_dir / "captured-media"
-                tour_res = await execute_ai_tour(
-                    page,
-                    plan,
-                    capture_dir=capture_dir,
-                    start_index=len(window.screenshots) + 1,
-                    privacy_blur=privacy_blur,
-                    fallback_selectors=fallback_selectors,
-                    clock_fn=(
-                        window.recorder.current_video_time_s
-                        if window.recorder is not None and window.recorder.active
-                        else None
-                    ),
-                    element_regions=element_regions,
-                    frame_snapshot_fn=(
-                        window.recorder.latest_frame_jpeg
-                        if window.recorder is not None and window.recorder.active
-                        else None
-                    ),
-                )
-                window.screenshots.extend(tour_res.get("screenshots") or [])
-                window.segments.extend(tour_res.get("segments") or [])
-                window.collected_texts.extend(tour_res.get("texts") or [])
+                initial_url = page.url
+
+                def _snap_selector_hints(
+                    source_snap: dict[str, Any],
+                ) -> tuple[dict[str, str], dict[str, str]]:
+                    elements = [
+                        el for el in (source_snap.get("elements") or []) if isinstance(el, dict)
+                    ]
+                    return (
+                        {
+                            str(el["selector"]): str(el["fallback_selector"])
+                            for el in elements
+                            if el.get("selector") and el.get("fallback_selector")
+                        },
+                        {
+                            str(el["selector"]): str(el["region"])
+                            for el in elements
+                            if el.get("selector") and el.get("region")
+                        },
+                    )
+
+                async def _run_plan_pass(
+                    round_plan: Any, round_snap: dict[str, Any]
+                ) -> dict[str, Any]:
+                    fallback_selectors, element_regions = _snap_selector_hints(round_snap)
+                    tour_out = await execute_ai_tour(
+                        page,
+                        round_plan,
+                        capture_dir=capture_dir,
+                        start_index=len(window.screenshots) + 1,
+                        privacy_blur=privacy_blur,
+                        fallback_selectors=fallback_selectors,
+                        clock_fn=(
+                            window.recorder.current_video_time_s
+                            if window.recorder is not None and window.recorder.active
+                            else None
+                        ),
+                        element_regions=element_regions,
+                        frame_snapshot_fn=(
+                            window.recorder.latest_frame_jpeg
+                            if window.recorder is not None and window.recorder.active
+                            else None
+                        ),
+                    )
+                    window.screenshots.extend(tour_out.get("screenshots") or [])
+                    window.segments.extend(tour_out.get("segments") or [])
+                    window.collected_texts.extend(tour_out.get("texts") or [])
+                    return tour_out
+
+                tour_res = await _run_plan_pass(plan, snap)
                 steps_done = len(tour_res.get("executed") or [])
                 window.ai_steps_completed += steps_done
+
+                # Vòng 2 thích ứng: nếu vừa chuyển trang (vd: /apps -> /apps/<id>?showPreview=true)
+                # làm selector cũ biến mất, hoặc số bước thực chất quá ít, chụp DOM mới và đi tiếp.
+                r1_segments = tour_res.get("segments") or []
+                meaningful_r1 = sum(
+                    1
+                    for seg in r1_segments
+                    if seg.scene_role not in {"dismiss", "wait"} and seg.op not in {"wait", "press"}
+                )
+                remaining_steps = max_steps - steps_done
+                elapsed_s = (
+                    float(window.recorder.current_video_time_s())
+                    if (window.recorder is not None and window.recorder.active)
+                    else 0.0
+                )
+                if (
+                    remaining_steps >= 2
+                    and elapsed_s < 34.0
+                    and (page.url != initial_url or meaningful_r1 < 6)
+                ):
+                    try:
+                        window.last_message = "AI đang quét lại màn hình mới để quay tiếp vòng 2…"
+                        await page.wait_for_timeout(700)
+                        with contextlib.suppress(Exception):
+                            await page.evaluate(INTERACTIVE_CURSOR_JS)
+                            if privacy_blur:
+                                await page.evaluate(PRIVACY_SCAN_JS)
+                                await page.add_style_tag(content=SMART_PRIVACY_CSS)
+                        snap2 = await snapshot_spa_dom(page)
+                        screenshot_bytes2: bytes | None = None
+                        with contextlib.suppress(Exception):
+                            screenshot_bytes2 = await page.screenshot(
+                                type="jpeg", quality=80, full_page=False
+                            )
+                        done_labels = [
+                            str(item.get("label") or "").strip()
+                            for item in (tour_res.get("executed") or [])
+                            if isinstance(item, dict) and str(item.get("label") or "").strip()
+                        ]
+                        done_note = ", ".join(done_labels[:8])
+                        follow_note = (
+                            "Follow-up Round 2 on updated view: explore live preview/output, "
+                            "switch remaining panels or sidebar tabs not yet shown"
+                            + (f" (already done: {done_note})" if done_note else "")
+                        )
+                        focus2 = (
+                            f"{focus.strip()}. {follow_note}"
+                            if (focus and focus.strip())
+                            else follow_note
+                        )
+                        plan2 = await plan_ai_tour(
+                            snap2,
+                            screenshot_bytes=screenshot_bytes2,
+                            focus=focus2[:500],
+                            max_steps=min(remaining_steps, 5),
+                            playbook=playbook,
+                            gemini_api_key=window.gemini_api_key,
+                            tour_model=window.ai_tour_model,
+                            tour_provider=window.ai_tour_provider,
+                        )
+                        if plan2.steps:
+                            window.last_message = (
+                                f"AI (vòng 2 · {plan2.planner_mode}) đang thao tác "
+                                f"{len(plan2.steps)} bước tiếp theo trên Chrome…"
+                            )
+                            tour_res2 = await _run_plan_pass(plan2, snap2)
+                            steps_r2 = len(tour_res2.get("executed") or [])
+                            steps_done += steps_r2
+                            window.ai_steps_completed += steps_r2
+                            if plan2.summary and plan2.summary not in plan_summary:
+                                plan_summary = f"{plan_summary} -> {plan2.summary}".strip(" ->")[
+                                    :240
+                                ]
+                    except Exception as exc:  # noqa: BLE001
+                        log.warning("AI tour vòng 2 bỏ qua do lỗi: %s", exc)
+
+                if auto_stop and window.recorder is not None and window.recorder.active:
+                    with contextlib.suppress(Exception):
+                        await page.wait_for_timeout(1_200)
+
                 tail = "đang hoàn tất video..." if auto_stop else "bạn có thể thao tác tiếp."
                 window.last_message = f"AI đã hoàn thành {steps_done} bước khám phá; {tail}"
             finally:

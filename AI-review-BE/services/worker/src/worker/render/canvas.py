@@ -60,42 +60,147 @@ _CANVAS_LABELS: dict[str, dict[str, str]] = {
     "vi": {
         "highlight": "ĐIỂM NỔI BẬT",
         "try": "TRẢI NGHIỆM",
+        "try_now": "TRẢI NGHIỆM NGAY",
         "explore": "Khám phá",
         "starter": "GÓI BẮT ĐẦU",
         "pro": "NÂNG CẤP PRO",
         "metric": "SỐ LIỆU THẬT",
+        "demo": "THAO TÁC",
+        "demo_live": "DEMO THỰC TẾ",
+        "feature": "TÍNH NĂNG",
+        "pricing": "BẢNG GIÁ",
+        "intro": "MỞ ĐẦU",
+        "problem": "VẤN ĐỀ",
+        "result": "HIỆU QUẢ",
+        "proof": "BẰNG CHỨNG",
+        "news_badge": "TIN NHANH",
+        "schedule": "LỊCH",
+        "security": "AN TOÀN",
+        "search": "TÌM KIẾM",
+        "speed": "NHANH",
+        "results": "KẾT QUẢ",
+        "users": "NGƯỜI DÙNG",
+        "guide": "HƯỚNG DẪN",
+        "audio": "NGHE THỬ",
+        "compare": "SO SÁNH",
+        "top3": "TOP 3",
+        "demo_short": "DEMO",
     },
     "en": {
         "highlight": "HIGHLIGHT",
         "try": "TRY NOW",
+        "try_now": "TRY IT NOW",
         "explore": "Explore",
         "starter": "STARTER",
         "pro": "PRO PLAN",
         "metric": "KEY METRIC",
+        "demo": "LIVE DEMO",
+        "demo_live": "LIVE DEMO",
+        "feature": "FEATURE",
+        "pricing": "PRICING",
+        "intro": "OVERVIEW",
+        "problem": "CHALLENGE",
+        "result": "IMPACT",
+        "proof": "PROOF",
+        "news_badge": "BREAKING",
+        "schedule": "SCHEDULE",
+        "security": "SECURITY",
+        "search": "SEARCH",
+        "speed": "FAST",
+        "results": "RESULTS",
+        "users": "TEAMS",
+        "guide": "GUIDE",
+        "audio": "AUDIO",
+        "compare": "COMPARE",
+        "top3": "TOP 3",
+        "demo_short": "DEMO",
     },
     "zh": {
         "highlight": "核心亮点",
         "try": "立即体验",
+        "try_now": "立即体验",
         "explore": "立即体验",
         "starter": "入门版",
         "pro": "专业版",
         "metric": "核心数据",
+        "demo": "实操演示",
+        "demo_live": "实操演示",
+        "feature": "核心功能",
+        "pricing": "价格方案",
+        "intro": "概览",
+        "problem": "痛点",
+        "result": "成效",
+        "proof": "实测",
+        "news_badge": "快讯",
+        "schedule": "日程",
+        "security": "安全",
+        "search": "搜索",
+        "speed": "高效",
+        "results": "数据结果",
+        "users": "用户",
+        "guide": "指南",
+        "audio": "语音",
+        "compare": "对比",
+        "top3": "前三亮点",
+        "demo_short": "演示",
     },
     "hi": {
         "highlight": "मुख्य विशेषता",
         "try": "अभी आज़माएं",
+        "try_now": "अभी आज़माएं",
         "explore": "जानें",
         "starter": "स्टार्टर",
         "pro": "प्रो प्लान",
         "metric": "मुख्य आंकड़ा",
+        "demo": "लाइव डेमो",
+        "demo_live": "लाइव डेमो",
+        "feature": "मुख्य फीचर",
+        "pricing": "कीमत",
+        "intro": "परिचय",
+        "problem": "समस्या",
+        "result": "परिणाम",
+        "proof": "प्रमाण",
+        "news_badge": "ब्रेकिंग",
+        "schedule": "शेड्यूल",
+        "security": "सुरक्षा",
+        "search": "खोज",
+        "speed": "तेज़",
+        "results": "परिणाम",
+        "users": "यूज़र्स",
+        "guide": "गाइड",
+        "audio": "ऑडियो",
+        "compare": "तुलना",
+        "top3": "टॉप 3",
+        "demo_short": "डेमो",
     },
     "es": {
         "highlight": "DESTACADO",
         "try": "PRUÉBALO",
+        "try_now": "PRUÉBALO AHORA",
         "explore": "Explora",
         "starter": "INICIAL",
         "pro": "PLAN PRO",
         "metric": "DATO CLAVE",
+        "demo": "DEMO EN VIVO",
+        "demo_live": "DEMO EN VIVO",
+        "feature": "FUNCIÓN",
+        "pricing": "PRECIOS",
+        "intro": "RESUMEN",
+        "problem": "DESAFÍO",
+        "result": "IMPACTO",
+        "proof": "PRUEBA",
+        "news_badge": "ÚLTIMA HORA",
+        "schedule": "AGENDA",
+        "security": "SEGURIDAD",
+        "search": "BÚSQUEDA",
+        "speed": "RÁPIDO",
+        "results": "RESULTADOS",
+        "users": "USUARIOS",
+        "guide": "GUÍA",
+        "audio": "AUDIO",
+        "compare": "COMPARAR",
+        "top3": "TOP 3",
+        "demo_short": "DEMO",
     },
 }
 
@@ -108,9 +213,27 @@ def reset_render_font_language(token: Token[str]) -> None:
     _ACTIVE_RENDER_LANG.reset(token)
 
 
+def ui_label(key: str, lang: str | None = None) -> str:
+    """Trả về nhãn UI bản địa hóa theo 5 ngôn ngữ (mặc định theo context render hiện tại)."""
+    active = normalize_language(lang, default="vi") if lang else _ACTIVE_RENDER_LANG.get()
+    labels = _CANVAS_LABELS.get(active, _CANVAS_LABELS["vi"])
+    return labels.get(key) or _CANVAS_LABELS["vi"].get(key, key)
+
+
 def _ui_label(key: str) -> str:
-    lang = _ACTIVE_RENDER_LANG.get()
-    return _CANVAS_LABELS.get(lang, _CANVAS_LABELS["vi"])[key]
+    return ui_label(key)
+
+
+def format_cta_button(product_name: str, *, max_len: int = 20, lang: str | None = None) -> str:
+    """Định dạng nhãn nút CTA theo ngôn ngữ (dùng `>` cho tiếng Hindi để tránh thiếu glyph `→`)."""
+    active = normalize_language(lang, default="vi") if lang else _ACTIVE_RENDER_LANG.get()
+    clean_name = str(product_name or "").strip()[:max_len]
+    verb = ui_label("explore", active)
+    if active == "hi":
+        return f"{clean_name} {verb} >".strip()
+    if active == "zh":
+        return f"{verb} {clean_name} →".strip()
+    return f"{verb} {clean_name}  →".strip()
 
 
 @dataclass(frozen=True)
@@ -958,7 +1081,7 @@ def _build_offset_shadow_layers_impl(
             btn_img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
             b_draw = ImageDraw.Draw(btn_img)
             btn_font = _load_font(round(32 * scale), bold=True)
-            btn_text = f"{_ui_label('explore')} {product_name[:18]}  →"
+            btn_text = format_cta_button(product_name, max_len=18)
             btn_w = min(
                 content_w - round(100 * scale),
                 int(b_draw.textlength(btn_text, font=btn_font)) + round(84 * scale),
@@ -1368,7 +1491,7 @@ def _build_offset_shadow_layers_impl(
                 t_draw,
                 pad_x + round(34 * scale),
                 t_y - round(26 * scale),
-                badge or "TÍNH NĂNG",
+                badge or ui_label("feature"),
                 round(24 * scale),
             )
             in_x = pad_x + border_px + stripe_w + round(28 * scale)
@@ -1990,7 +2113,7 @@ def _build_offset_shadow_layers_impl(
         btn_img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         b_draw = ImageDraw.Draw(btn_img)
         btn_font = _load_font(round(28 * scale), bold=True)
-        btn_text = f"{_ui_label('explore')} {product_name[:20]}  →"
+        btn_text = format_cta_button(product_name, max_len=20)
         btn_w = int(b_draw.textlength(btn_text, font=btn_font)) + round(72 * scale)
         btn_h = round(72 * scale)
         btn_x = (width - btn_w) // 2
