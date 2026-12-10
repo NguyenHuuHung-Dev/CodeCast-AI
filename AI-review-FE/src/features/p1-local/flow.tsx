@@ -651,19 +651,73 @@ function resolvePreviewSurface(bg: string, accent: string, card: string, surface
   return { bg: chosenBg, accent, card: accent };
 }
 
-function defaultBadgeForRole(role: string): string {
-  const map: Record<string, string> = {
-    hook: "MỞ ĐẦU",
-    problem: "VẤN ĐỀ",
-    demo: "THAO TÁC",
-    feature: "TÍNH NĂNG",
-    result: "HIỆU QUẢ",
-    cta: "TRẢI NGHIỆM",
+function defaultBadgeForRole(role: string, lang: string = "vi"): string {
+  const norm = lang.toLowerCase().slice(0, 2);
+  const byLang: Record<string, Record<string, string>> = {
+    vi: {
+      hook: "MỞ ĐẦU",
+      problem: "VẤN ĐỀ",
+      demo: "THAO TÁC",
+      feature: "TÍNH NĂNG",
+      result: "HIỆU QUẢ",
+      proof: "BẰNG CHỨNG",
+      cta: "TRẢI NGHIỆM",
+      default: "ĐIỂM NỔI BẬT",
+    },
+    en: {
+      hook: "OVERVIEW",
+      problem: "CHALLENGE",
+      demo: "LIVE DEMO",
+      feature: "FEATURE",
+      result: "IMPACT",
+      proof: "PROOF",
+      cta: "TRY NOW",
+      default: "HIGHLIGHT",
+    },
+    zh: {
+      hook: "概览",
+      problem: "痛点",
+      demo: "实操演示",
+      feature: "核心功能",
+      result: "成效",
+      proof: "实测",
+      cta: "立即体验",
+      default: "核心亮点",
+    },
+    hi: {
+      hook: "परिचय",
+      problem: "समस्या",
+      demo: "लाइव डेमो",
+      feature: "मुख्य फीचर",
+      result: "परिणाम",
+      proof: "प्रमाण",
+      cta: "अभी आज़माएं",
+      default: "मुख्य विशेषता",
+    },
+    es: {
+      hook: "RESUMEN",
+      problem: "DESAFÍO",
+      demo: "DEMO EN VIVO",
+      feature: "FUNCIÓN",
+      result: "IMPACTO",
+      proof: "PRUEBA",
+      cta: "PRUÉBALO",
+      default: "DESTACADO",
+    },
   };
-  return map[role.toLowerCase()] ?? "ĐIỂM NỔI BẬT";
+  const table = byLang[norm] ?? byLang.vi;
+  return table[role.toLowerCase()] ?? table.default;
 }
 
-function fallbackSceneHeadline(scene: Json, scriptContent: Json): string {
+function fallbackSceneHeadline(scene: Json, scriptContent: Json, lang: string = "vi"): string {
+  const norm = lang.toLowerCase().slice(0, 2);
+  const fallbackByLang: Record<string, string> = {
+    vi: "Khám phá sản phẩm",
+    en: "Explore the product",
+    zh: "探索核心亮点",
+    hi: "प्रोडक्ट जानें",
+    es: "Explora el producto",
+  };
   const role = text(scene.role).toLowerCase();
   const conceptTitle = text(record(scriptContent.concept).title);
   const hookText = text(record(scriptContent.hook).text);
@@ -676,7 +730,7 @@ function fallbackSceneHeadline(scene: Json, scriptContent: Json): string {
     firstClaim ||
     text(scene.subtitle_text) ||
     narration ||
-    "Khám phá sản phẩm";
+    (fallbackByLang[norm] ?? fallbackByLang.vi);
   const words = raw.trim().split(/\s+/u).filter(Boolean);
   return words.slice(0, 8).join(" ").slice(0, 56);
 }
@@ -1505,14 +1559,18 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     setStage("pkb");
   }
 
-  async function loadScript(productId: string, revision: number) {
+  async function loadScript(productId: string, revision: number, fallbackLang: string = "vi") {
     const value = await api<Json>(`products/${productId}/scripts/${revision}`);
     setScript(value);
     const content = record(value.content);
+    const scriptLang =
+      text(record(record(record(value.validation_report).stages).final).output_language) ||
+      text(record(value.validation_report).output_language) ||
+      fallbackLang;
     setSceneDrafts(list(content.scenes).map((scene, index) => ({
       id: text(scene.scene_id, `s${String(index + 1).padStart(2, "0")}`),
-      headline: fallbackSceneHeadline(scene, content),
-      badge: defaultBadgeForRole(text(scene.role, "feature")),
+      headline: fallbackSceneHeadline(scene, content, scriptLang),
+      badge: defaultBadgeForRole(text(scene.role, "feature"), scriptLang),
       highlights: list(scene.claims).map(c => text(c.text).trim().slice(0, 64)).filter(Boolean).slice(0, 2),
       subtitle: text(scene.subtitle_text) || list(scene.narration_segments).map(segment => text(segment.text)).join(" "),
       assetId: text(record(scene.visual_plan).asset_id),
@@ -1971,8 +2029,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         const content = record(scriptVal.content);
         const nextDrafts: SceneDraft[] = list(content.scenes).map((scene, index) => ({
           id: text(scene.scene_id, `s${String(index + 1).padStart(2, "0")}`),
-          headline: fallbackSceneHeadline(scene, content),
-          badge: defaultBadgeForRole(text(scene.role, "feature")),
+          headline: fallbackSceneHeadline(scene, content, resolvedScriptLang),
+          badge: defaultBadgeForRole(text(scene.role, "feature"), resolvedScriptLang),
           highlights: list(scene.claims).map(c => text(c.text).trim().slice(0, 64)).filter(Boolean).slice(0, 2),
           subtitle: text(scene.subtitle_text) || list(scene.narration_segments).map(segment => text(segment.text)).join(" "),
           assetId: text(record(scene.visual_plan).asset_id),
@@ -5807,7 +5865,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           <article key={text(scene.scene_id, String(index))}>
             <div className="local-p1-scene-head">
               <b>{t("Cảnh", "Scene")} {index + 1}</b>
-              <span className="local-p1-role-chip">{defaultBadgeForRole(text(scene.role))}</span>
+              <span className="local-p1-role-chip">{defaultBadgeForRole(text(scene.role), effectiveScriptLanguage)}</span>
             </div>
             <p>{list(scene.narration_segments).map(segment => text(segment.text)).join(" ")}</p>
             <div className="local-p1-scene-foot">

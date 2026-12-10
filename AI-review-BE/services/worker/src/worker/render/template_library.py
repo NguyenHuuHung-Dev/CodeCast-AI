@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from worker.language_utils import resolve_video_language
+from worker.language_utils import is_text_wrong_language, resolve_video_language
 from worker.render.asset_paths import resolve_page_asset_path
 from worker.render.canvas import ui_label
 from worker.render.demo_clips import (
@@ -357,14 +357,28 @@ def build_scene_specs(
     return specs
 
 
-def _claim_items(spec: SceneSpec) -> list[dict[str, Any]]:
+def _claim_items(spec: SceneSpec, *, target_lang: str = "vi") -> list[dict[str, Any]]:
     """Các ý của cảnh theo thứ tự, mỗi ý gắn với câu thoại nói tới nó (`at`).
-    Có claim thì dùng claim; không thì mỗi câu thoại là một ý."""
-    first_seg = {sid for sid, _ in spec.narration}
+    Có claim đúng ngôn ngữ thì dùng claim; nếu claim bị dính sai ngôn ngữ (vd. chép nguyên văn
+    tiếng Anh từ PKB trên video Hindi/Trung/Việt), tự fallback về câu thoại tương ứng."""
+    seg_by_id = dict(spec.narration)
     items: list[dict[str, Any]] = []
+    seen_texts: set[str] = set()
     for c in spec.claims:
-        at = next((s for s in c.get("segment_ids") or [] if s in first_seg), None)
-        items.append({"text": str(c["text"]).strip(), **({"at": at} if at else {})})
+        at = next((s for s in c.get("segment_ids") or [] if s in seg_by_id), None)
+        text = str(c["text"]).strip()
+        if not text:
+            continue
+        if is_text_wrong_language(text, target_lang):
+            alt = seg_by_id.get(at, "").strip() if at else ""
+            if alt and not is_text_wrong_language(alt, target_lang):
+                text = alt
+            else:
+                continue
+        if text in seen_texts:
+            continue
+        seen_texts.add(text)
+        items.append({"text": text, **({"at": at} if at else {})})
     if not items:
         items = [{"text": t, "at": sid} for sid, t in spec.narration]
     return items
@@ -377,12 +391,16 @@ def build_props(
     url: str,
     cta_text: str,
     hook_text: str,
+    target_lang: str = "vi",
 ) -> dict[str, Any]:
     """Props của layout gốc. Layout thay thế (punch, count_*, split_*) dùng cùng props."""
-    items = _claim_items(spec)
+    items = _claim_items(spec, target_lang=target_lang)
     layout = spec.layout
     if layout == "hook":
-        title = _clip_chars(hook_text or items[0]["text"], 80)
+        safe_hook = (
+            hook_text if (hook_text and not is_text_wrong_language(hook_text, target_lang)) else ""
+        )
+        title = _clip_chars(safe_hook or items[0]["text"], 80)
         props: dict[str, Any] = {
             "brand": _text(brand, icon=BRAND_ICON),
             "title": _text(title, highlight=True),
@@ -395,10 +413,22 @@ def build_props(
         c = next(c for c in spec.claims if isinstance(c.get("stat_display"), dict))
         sd = c["stat_display"]
         value = f"{sd.get('value', '')} {sd.get('unit') or ''}".strip()
+        raw_scope = str(sd.get("scope") or "").strip()
+        safe_scope = (
+            raw_scope
+            if (raw_scope and not is_text_wrong_language(raw_scope, target_lang))
+            else brand
+        )
+        raw_label = str(sd.get("label") or c["text"]).strip()
+        safe_label = (
+            raw_label
+            if (raw_label and not is_text_wrong_language(raw_label, target_lang))
+            else (items[0]["text"] or spec.subtitle)
+        )
         return {
-            "eyebrow": _text(_clip_chars(str(sd.get("scope") or brand), 40)),
+            "eyebrow": _text(_clip_chars(safe_scope, 40)),
             "value": _text(_clip_chars(value, 14)),
-            "label": _text(_clip_chars(str(sd.get("label") or c["text"]), 70), highlight=True),
+            "label": _text(_clip_chars(safe_label, 70), highlight=True),
             "visual": {"icon": BRAND_ICON, "badge_icon": CHECK_ICON},
             "chips": [],
         }
@@ -422,10 +452,13 @@ def build_props(
             props["url"] = url
         return props
     if layout == "cta":
+        safe_cta = (
+            cta_text if (cta_text and not is_text_wrong_language(cta_text, target_lang)) else ""
+        )
         props = {
             "brand": _text(brand, icon=BRAND_ICON),
             "chips": [],
-            "button": {"text": _clip_chars(cta_text or items[0]["text"], 60)},
+            "button": {"text": _clip_chars(safe_cta or items[0]["text"], 60)},
         }
         if url:
             props["url"] = url
@@ -959,6 +992,7 @@ def render_template_library(
             url=url,
             cta_text=str(cta.get("text") or ""),
             hook_text=str(hook.get("text") or ""),
+            target_lang=target_lang,
         )
         stage = stages_dir / f"{spec.scene_id}.html"
         stage.write_text(

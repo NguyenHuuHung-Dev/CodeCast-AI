@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 from PIL import Image, ImageDraw, ImageFont
 
-from worker.language_utils import normalize_language
+from worker.language_utils import is_text_wrong_language, normalize_language
 from worker.render.design import contrast_text_for, normalize_hex, relative_luminance
 from worker.render.layouts import SceneLayoutPlan, contrast_ratio_hex
 
@@ -85,6 +85,11 @@ _CANVAS_LABELS: dict[str, dict[str, str]] = {
         "compare": "SO SÁNH",
         "top3": "TOP 3",
         "demo_short": "DEMO",
+        "before": "TRƯỚC ĐÂY",
+        "with_product": "VỚI SẢN PHẨM",
+        "highlight_01": "ĐIỂM NỔI BẬT 01",
+        "highlight_02": "ĐIỂM NỔI BẬT 02",
+        "web_experience": "Tối ưu trải nghiệm trực tiếp trên web",
     },
     "en": {
         "highlight": "HIGHLIGHT",
@@ -114,6 +119,11 @@ _CANVAS_LABELS: dict[str, dict[str, str]] = {
         "compare": "COMPARE",
         "top3": "TOP 3",
         "demo_short": "DEMO",
+        "before": "BEFORE",
+        "with_product": "WITH PRODUCT",
+        "highlight_01": "HIGHLIGHT 01",
+        "highlight_02": "HIGHLIGHT 02",
+        "web_experience": "Streamlined workflow directly on the web",
     },
     "zh": {
         "highlight": "核心亮点",
@@ -143,6 +153,11 @@ _CANVAS_LABELS: dict[str, dict[str, str]] = {
         "compare": "对比",
         "top3": "前三亮点",
         "demo_short": "演示",
+        "before": "之前",
+        "with_product": "使用后",
+        "highlight_01": "亮点 01",
+        "highlight_02": "亮点 02",
+        "web_experience": "在网页端顺畅完成全流程体验",
     },
     "hi": {
         "highlight": "मुख्य विशेषता",
@@ -172,6 +187,11 @@ _CANVAS_LABELS: dict[str, dict[str, str]] = {
         "compare": "तुलना",
         "top3": "टॉप 3",
         "demo_short": "डेमो",
+        "before": "पहले",
+        "with_product": "प्रोडक्ट के साथ",
+        "highlight_01": "मुख्य बिंदु 01",
+        "highlight_02": "मुख्य बिंदु 02",
+        "web_experience": "सीधे वेब पर सहज अनुभव",
     },
     "es": {
         "highlight": "DESTACADO",
@@ -201,6 +221,11 @@ _CANVAS_LABELS: dict[str, dict[str, str]] = {
         "compare": "COMPARAR",
         "top3": "TOP 3",
         "demo_short": "DEMO",
+        "before": "ANTES",
+        "with_product": "CON EL PRODUCTO",
+        "highlight_01": "DESTACADO 01",
+        "highlight_02": "DESTACADO 02",
+        "web_experience": "Experiencia fluida directamente en la web",
     },
 }
 
@@ -477,10 +502,11 @@ def _extract_highlights(
 ) -> list[str]:
     raw = override.get("highlights")
     points: list[str] = []
+    active_lang = _ACTIVE_RENDER_LANG.get()
     if isinstance(raw, list):
         for item in raw:
             text = str(item or "").strip()
-            if text:
+            if text and not is_text_wrong_language(text, active_lang):
                 points.append(text[:68])
     if not points:
         claims = scene.get("claims")
@@ -488,7 +514,7 @@ def _extract_highlights(
             for claim in claims:
                 if isinstance(claim, dict):
                     t = str(claim.get("text") or "").strip()
-                    if t:
+                    if t and not is_text_wrong_language(t, active_lang):
                         points.append(t[:74])
     if not points:
         parts = [p.strip() for p in narration.replace(";", ".").split(".") if len(p.strip()) > 8]

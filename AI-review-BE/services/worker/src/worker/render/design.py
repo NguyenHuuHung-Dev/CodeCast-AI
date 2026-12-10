@@ -12,6 +12,7 @@ from typing import Any, cast
 from PIL import Image
 
 from worker.language_utils import (
+    is_text_wrong_language,
     language_display_name,
     normalize_language,
     script_language_prompt_rule,
@@ -162,7 +163,10 @@ def _fallback_headline(
     )
     segments = scene.get("narration_segments") or []
     narration = " ".join(str(seg.get("text") or "").strip() for seg in segments).strip()
-    source = first_claim or narration
+    safe_claim = (
+        first_claim if (first_claim and not is_text_wrong_language(first_claim, norm_lang)) else ""
+    )
+    source = safe_claim or narration
     words = [w.strip(".,:;!?") for w in source.split() if w.strip(".,:;!?")]
     short = " ".join(words[:7]) if words else product_name
     from worker.render.canvas import ui_label
@@ -174,7 +178,12 @@ def _fallback_headline(
         else f"{explore} {product_name}".strip()
     )
     if role == "hook":
-        return (concept_title[:48] or cta_fallback), ui_label("intro", norm_lang)
+        safe_title = (
+            concept_title[:48]
+            if (concept_title and not is_text_wrong_language(concept_title, norm_lang))
+            else ""
+        )
+        return (safe_title or short[:48] or cta_fallback), ui_label("intro", norm_lang)
     if role == "cta":
         cta_full = f"Trải nghiệm {product_name} ngay" if norm_lang == "vi" else cta_fallback
         return cta_full[:52], ui_label("try", norm_lang)

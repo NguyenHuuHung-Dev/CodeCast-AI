@@ -35,7 +35,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from worker.language_utils import normalize_language
+from worker.language_utils import m2_language_mismatch_feedback, normalize_language
 from worker.m1.llm import LLM, CostBreakdown, CostItem, LLMError, LLMErrorCode, make_llm
 from worker.m2.assets_match import align_scene_assets
 from worker.m2.kind import allowlist_errors, allowlist_revision, prepare_kinds
@@ -328,10 +328,15 @@ async def generate_script(
     stages["initial"] = {"raw": first.raw, "prepared": first.prepared, **first.stage()}
     final = first
     warnings = list(first.warnings)
+    lang_fb = (
+        m2_language_mismatch_feedback(first.prepared, norm_lang) if not first.schema_errors else []
+    )
     feedback = (
-        _feedback(first, qa, narration_range, inp=inp)
+        _feedback(first, qa, narration_range, inp=inp) + lang_fb
         if norm_lang == "vi"
-        else validator_feedback(first.schema_errors, first.content_errors, inp=inp) + list(qa)
+        else validator_feedback(first.schema_errors, first.content_errors, inp=inp)
+        + lang_fb
+        + list(qa)
     )
     stages["feedback"] = feedback
 

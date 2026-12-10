@@ -98,6 +98,26 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-10 (lần 19) — Chặn triệt để lỗi lọt tiếng Anh/tiếng Việt trên video đa ngôn ngữ (`claims[].text` trong M2, Renderer Preset/Canvas và badge FE)
+- **Tóm tắt:**
+  - **Chẩn đoán từ ảnh thực tế (`ban-tin` tiếng Hindi):** Badge (`ब्रेकिंग`) và phụ đề (`और वीडियो जनरेशन...`) đã ra tiếng Hindi nhưng tiêu đề lớn bên phải lại hiện tiếng Anh (`Comprehensive model breadth (text, image, video, embeddings) within a...`). Nguyên nhân: prompt M2 (`script_language_prompt_rule`) chỉ nêu tên field cũ/chung chung thay vì chỉ đích danh `scenes[].claims[].text` & `stat_display.label/scope`, nên LLM dịch lời thoại sang Hindi nhưng chép nguyên văn câu tiếng Anh từ PKB vào `claims[].text`, rồi `template_library.py` lấy `claims[0]["text"]` đưa thẳng lên tiêu đề lớn.
+  - **Tầng 1 — Siết prompt M2 & tự kiểm/tự sửa sai ngôn ngữ (`language_utils.py`, `m2/generate.py`):**
+    - Cập nhật `script_language_prompt_rule(..., for_m2_schema=True)` chỉ đích danh toàn bộ field schema M2 (`concept.title`, `hook.text`, `cta.text`, `scenes[].narration_segments[].text`, `scenes[].subtitle_text`, `scenes[].visual_plan.text`, `scenes[].claims[].text`, `scenes[].claims[].stat_display.label/scope/unit`) và cấm chép nguyên văn câu tiếng Anh/Việt từ PKB vào `claims[].text`.
+    - Bổ sung `is_text_wrong_language(text, lang)` và `m2_language_mismatch_feedback(script, lang)`, gắn thẳng vào vòng `feedback` của `generate_script` để tự động kích hoạt lượt sửa `repair` dịch lại mọi field bị dính sai ngôn ngữ.
+  - **Tầng 2 — Chắn bảo vệ tại Renderer & bản địa hóa nốt `layouts.py` (`template_library.py`, `design.py`, `canvas.py`, `layouts.py`):**
+    - `template_library.py`: truyền `target_lang` vào `_claim_items` và `build_props` — nếu `claims[].text` / `hook_text` / `cta_text` / `stat_display.label/scope` bị dính sai ngôn ngữ (kể cả kịch bản cũ trong DB), tự fallback sang câu thoại tương ứng (`at`) đã đúng ngôn ngữ đích.
+    - `design.py` (`_fallback_headline`) và `canvas.py` (`_extract_highlights`): bỏ qua `claim` / `concept_title` bị dính sai ngôn ngữ, ưu tiên `narration` đúng ngôn ngữ.
+    - `canvas.py` & `layouts.py`: bổ sung 5 nhãn còn sót (`before`, `with_product`, `highlight_01`, `highlight_02`, `web_experience`) vào `_CANVAS_LABELS` cho đủ 5 ngôn ngữ và thay toàn bộ chuỗi tiếng Việt cứng trong `extract_compare_pair`.
+  - **Tầng 3 — Frontend (`AI-review-FE/src/features/p1-local/flow.tsx`):**
+    - Bản địa hóa `defaultBadgeForRole(role, lang)` và `fallbackSceneHeadline(..., lang)` cho đủ 5 ngôn ngữ (`vi`, `en`, `zh`, `hi`, `es`) thay vì gửi nhãn badge tiếng Việt cứng vào `scene_overrides`.
+- **File sửa:** `AI-review-BE/services/worker/src/worker/{language_utils.py,m2/generate.py,render/template_library.py,render/design.py,render/canvas.py,render/layouts.py}`, `AI-review-BE/services/worker/tests/test_language_utils.py`, `AI-review-FE/src/features/p1-local/flow.tsx`, `memory.md`.
+- **Kết quả kiểm tra (sau chỉnh sửa cuối):**
+  - Backend `ruff check .` & `ruff format --check .`: **All checks passed! / 225 files already formatted**.
+  - Backend `pyright` (7 file sửa): **0 errors, 0 warnings, 0 informations**.
+  - Backend `pytest tests/test_language_utils.py tests/m2 tests/test_template_library.py`: **170 passed in 50.61s** (`0 failed`).
+  - Frontend (`AI-review-FE`): `eslint src/features/p1-local/flow.tsx` (**0 errors**, 2 cảnh báo có sẵn), `tsc --noEmit` (**exit 0**), `corepack pnpm test` (**63 passed, 0 failed**).
+- **Lưu ý còn mở:** Cần khởi động lại Backend Worker (`worker.api` + `worker.runner`) và tải lại FE để áp dụng bản vá cho các video tạo mới.
+
 ### 2026-12-10 (lần 18) — Sửa lỗi CI fail trên `main` (2 test Stomp SFX cũ trong `test_kinetic_promo.py` + `cache-dependency-glob` của `setup-uv`)
 - **Tóm tắt:**
   - Chẩn đoán log CI run `#48543408603` trên `main`: `Web` pass hoàn toàn, riêng job `Worker` fail 2 test cũ (`test_stomp_typo_registered_scripts_palettes_and_elevenlabs_sfx` và `test_stomp_slot_based_pool_and_anti_repetition_history`) do vẫn kiểm tra các loại SFX chuyển trang đã bỏ (`whoosh`, `slash_cut`, `flash_impact`, `impact_tail`) sau thay đổi đưa `stomp-typo` về thuần 4 lớp bộ gõ acoustic ở phiên `lần 16`.

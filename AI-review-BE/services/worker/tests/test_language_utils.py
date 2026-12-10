@@ -26,6 +26,8 @@ from worker.language_utils import (
     edge_tts_voice_for_language,
     elevenlabs_language_code,
     gtts_lang_for_language,
+    is_text_wrong_language,
+    m2_language_mismatch_feedback,
     normalize_language,
     resolve_video_language,
     script_language_prompt_rule,
@@ -352,3 +354,107 @@ def test_graphic_cues_design_canvas_and_template_library_non_vi(tmp_path: Path) 
     assert '<html lang="hi">' in html_out
     assert "ब्रेकिंग" in html_out
     assert "TIN NHANH" not in html_out
+
+
+def test_wrong_language_detector_and_m2_auto_repair_feedback() -> None:
+    leaked_en = (
+        "Comprehensive model breadth (text, image, video, embeddings) within a single platform"
+    )
+    assert is_text_wrong_language(leaked_en, "hi") is True
+    assert is_text_wrong_language(leaked_en, "zh") is True
+    assert is_text_wrong_language(leaked_en, "vi") is True
+    assert is_text_wrong_language(leaked_en, "es") is True
+    assert is_text_wrong_language(leaked_en, "en") is False
+
+    # Tên thương hiệu ngắn không bị báo nhầm
+    assert is_text_wrong_language("Google AI Studio", "hi") is False
+    assert is_text_wrong_language("Gemini 4 Pro", "zh") is False
+    assert is_text_wrong_language("और वीडियो जनरेशन का परीक्षण कर सकते हैं", "hi") is False
+    assert is_text_wrong_language("Google AI Studio में एक साथ टेक्स्ट और वीडियो बनाएं", "hi") is False
+    assert is_text_wrong_language("Tiếng Việt bị lọt sang tiếng Anh", "en") is True
+
+    script_with_leak = {
+        "concept": {"title": "Google AI Studio डेमो"},
+        "hook": {"text": "Google AI Studio में तेज़ी से प्रोटोटाइप बनाएं।"},
+        "cta": {"text": "आज ही शुरू करें।"},
+        "scenes": [
+            {
+                "scene_id": "s02",
+                "role": "demo",
+                "subtitle_text": "आप टेक्स्ट, इमेज और वीडियो जनरेशन का परीक्षण कर सकते हैं।",
+                "narration_segments": [
+                    {
+                        "segment_id": "s02-u01",
+                        "text": "आप टेक्स्ट, इमेज और वीडियो जनरेशन का परीक्षण कर सकते हैं।",
+                    }
+                ],
+                "claims": [
+                    {
+                        "text": leaked_en,
+                        "segment_ids": ["s02-u01"],
+                    }
+                ],
+            }
+        ],
+    }
+    fb = m2_language_mismatch_feedback(script_with_leak, "hi")
+    assert len(fb) == 1
+    assert fb[0]["path"] == "scenes[0].claims[0].text"
+    assert fb[0]["scene_id"] == "s02"
+
+
+def test_template_library_design_canvas_and_layouts_guard_leaked_claim_language() -> None:
+    from worker.render.canvas import _extract_highlights
+    from worker.render.design import _fallback_headline
+    from worker.render.layouts import extract_compare_pair
+    from worker.render.template_library import SceneSpec, build_props
+
+    leaked_en = (
+        "Comprehensive model breadth (text, image, video, embeddings) within a single platform"
+    )
+    hi_line = "आप एक ही जगह टेक्स्ट, इमेज और वीडियो जनरेशन का परीक्षण कर सकते हैं।"
+    spec = SceneSpec(
+        scene_id="s02",
+        role="demo",
+        layout="feature_clip",
+        narration=[("s02-u01", hi_line)],
+        claims=[{"text": leaked_en, "segment_ids": ["s02-u01"]}],
+        subtitle=hi_line,
+    )
+    props = build_props(
+        spec,
+        brand="Google AI Studio",
+        url="aistudio.google.com",
+        cta_text="आज ही आज़माएं",
+        hook_text="Google AI Studio जानें",
+        target_lang="hi",
+    )
+    assert "Comprehensive model breadth" not in props["title"]["text"]
+    assert "टेक्स्ट" in props["title"]["text"]
+
+    scene_dict = {
+        "role": "demo",
+        "claims": [{"text": leaked_en}],
+        "narration_segments": [{"segment_id": "s02-u01", "text": hi_line}],
+    }
+    hl, _ = _fallback_headline(scene_dict, "Google AI Studio", "", language="hi")
+    assert "Comprehensive" not in hl
+    assert "टेक्स्ट" in hl
+
+    tok = set_render_font_language("hi")
+    try:
+        pts = _extract_highlights(scene_dict, {}, hi_line, hl)
+        assert all("Comprehensive" not in p for p in pts)
+        left, right = extract_compare_pair(
+            role="problem",
+            topic="feature",
+            headline=hl,
+            highlights=pts,
+            narration=hi_line,
+        )
+        assert left[0] == ui_label("before", "hi")
+        assert right[0] == ui_label("with_product", "hi")
+        assert "TRƯỚC ĐÂY" not in left[0]
+        assert "Tối ưu trải nghiệm" not in right[1]
+    finally:
+        reset_render_font_language(tok)
