@@ -98,6 +98,9 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-10 — Kiểm tra contract URL sản phẩm trùng (NOTE-05)
+- Bổ sung test chế độ local trả sản phẩm cũ và mô tả sự khác biệt 200 local / 409 chế độ khác; không đổi hành vi API.
+
 ### 2026-12-10 — Làm rõ alias phiên bản PKB (BUG-04)
 - Giữ hai alias đã hỗ trợ, bổ sung kiểm thử từ chối gửi đồng thời hai trường và tài liệu sử dụng.
 

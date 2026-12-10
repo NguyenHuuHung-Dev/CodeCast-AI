@@ -161,6 +161,23 @@ def test_tao_product_trung_url_409(client: TestClient, db: FakeDb) -> None:
     assert r.json()["detail"] == "website_url đã tồn tại"
 
 
+def test_tao_product_trung_url_local_tra_san_pham_cu(
+    client: TestClient, db: FakeDb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app.dependency_overrides[get_settings] = lambda: Settings(local_p1_mode=True)
+    db.tables["merchants"] = [{"id": "m-1"}]
+    db.tables["products"] = [PRODUCT]
+
+    def duplicate(*_args: object, **_kwargs: object) -> None:
+        raise DatabaseError(409, "23505", "duplicate key")
+
+    monkeypatch.setattr(db, "insert", duplicate)
+    r = client.post("/products", json={"website_url": PRODUCT["website_url"] + "/"}, headers=OWNER)
+    assert r.status_code == 200
+    assert r.json()["id"] == PRODUCT_ID
+    assert db.last("select:products")["filters"]["website_url"] == f"eq.{PRODUCT['website_url']}"
+
+
 def test_body_thua_truong_422_khong_lo_gia_tri(client: TestClient) -> None:
     r = client.post(
         "/products", json={"website_url": "https://example.com", "x": "bi-mat-123"}, headers=OWNER

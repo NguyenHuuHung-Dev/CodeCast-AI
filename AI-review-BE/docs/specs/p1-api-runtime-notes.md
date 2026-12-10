@@ -1,5 +1,11 @@
 # P1 API: ghi chú vận hành
 
+## Tạo sản phẩm
+
+`POST /products` trả `201` khi tạo mới. URL được chuẩn hóa, bao gồm bỏ dấu `/` cuối.
+Khi URL đã tồn tại trong cùng merchant, chế độ `LOCAL_P1_MODE` trả `200` và sản phẩm cũ;
+các chế độ khác trả `409`. Client không nên giả định mọi môi trường đều trả `200`.
+
 ## Phiên bản PKB
 
 `POST /products/{id}/scripts/generate` dùng `knowledge_version`; các endpoint kịch bản
