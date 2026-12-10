@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
-import { ArrowLeft, ArrowRight, AudioLines, Camera, Check, Download, Globe, Layers, Lock, Pause, Play, RotateCcw, Search, SlidersHorizontal, Sparkles, Square, Video, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, AudioLines, Camera, Check, Download, Globe, Layers, Lock, Pause, Play, RotateCcw, Search, SlidersHorizontal, Sparkles, Square, Trash2, Video, Zap } from "lucide-react";
 import "./local-p1.css";
 import { Wave3DCanvas } from "./wave-3d";
 import { getP1AccessToken, p1AuthHeaders, p1MediaUrl, recoverOrClearStaleP1Session } from "./auth";
@@ -22,6 +22,7 @@ import {
 } from "@/features/studio/i18n";
 import { useStudio } from "@/features/studio/provider";
 import { TemplatePickerTray, TemplatePickerTrigger, TemplateSummaryCard } from "@/features/studio/template-picker-modal";
+import { AudioConfigPopover } from "@/features/studio/audio-config-popover";
 import {
   DEFAULT_FREE_TEMPLATE,
   checkExportEntitlement,
@@ -214,7 +215,7 @@ const TEMPLATE_CATALOG = [
   { id: "social-media", name: "Social Media", use: "Instagram Story Poster nền ô vuông, khung Post nổi ♥ & editorial", badge: "SOCIAL" },
   { id: "review-pro", name: "Review Pro", use: "Khung trình duyệt macOS tối giản, tập trung vào ảnh & clip thao tác", badge: "DEMO" },
   { id: "kinetic-promo", name: "Kinetic Promo", use: "Motion graphics cường điệu, nền mesh động, chạy chữ kinetic, dải sóng KPI & kịch bản riêng", badge: "MOTION" },
-  { id: "modular-saas", name: "Modular SaaS", use: "Bauhaus / Composer: Bento Grid, Prompt AI, biểu đồ, thuần nhạc + SFX (không TTS)", badge: "SAAS" },
+  { id: "modular-saas", name: "Modular SaaS", use: "Bauhaus / Composer: Bento Grid, Prompt AI, biểu đồ, giọng đọc hoặc nhạc + SFX", badge: "SAAS" },
   { id: "stomp-typo", name: "Stomp Typo", use: "Cắt siêu nhanh theo nhịp trống/vỗ tay ElevenLabs: chữ đơn IN HOA, chém chéo /, 6 hàng viền rỗng & 3 khối màu phẳng", badge: "STOMP" },
   { id: "swiss-lab", name: "Swiss Motion Lab", use: "Showreel kỹ thuật kiểu Thụy Sĩ 9:16: khung ngắm timecode, hạt 3D, băng chuyền thẻ 3D ảnh web, Bento KPI & nhịp 120 BPM", badge: "SWISS" },
   { id: "modular-composer", name: "Modular Composer", use: "Kho 14 scene xoay vòng chống trùng lặp (Text Punch, UI Showcase, Bento, Typing, Bar Chart, Overlay Clip WebM) + màu thương hiệu động & khóa nhịp TTS", badge: "MODULAR" },
@@ -836,6 +837,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const body = await response.json().catch(() => ({}));
     throw new Error(text(record(body).detail, `Yêu cầu thất bại (${response.status}).`));
   }
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 
@@ -990,6 +992,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const [autoBatchCurrent, setAutoBatchCurrent] = useState(1);
   const [autoSubmittedUrl, setAutoSubmittedUrl] = useState("");
   const [autoCompletedVideos, setAutoCompletedVideos] = useState<{ jobId: string; templateName: string; ratio: string; resolution: string; duration: string }[]>([]);
+  const [deletingVideoJobId, setDeletingVideoJobId] = useState<string | null>(null);
+  const [confirmDeleteJobId, setConfirmDeleteJobId] = useState<string | null>(null);
   const autoScrollRef = useRef<HTMLDivElement>(null);
   const autoRunStartedRef = useRef(false);
   const [session, setSession] = useState<Session>({});
@@ -1084,7 +1088,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
   const [kineticLength, setKineticLength] = useState<KineticFormatLength>("standard");
   const [kineticSeed, setKineticSeed] = useState(1);
   const [kineticTheme, setKineticTheme] = useState<KineticThemePresetId>("crimson-agency");
-  const [kineticAudioMode, setKineticAudioMode] = useState<KineticAudioMode>("music-sfx");
+  const [kineticAudioMode, setKineticAudioMode] = useState<KineticAudioMode>("voiceover");
   const [kineticMediaIds, setKineticMediaIds] = useState<string[]>([]);
   const [kineticScenes, setKineticScenes] = useState<KineticSceneItem[]>([]);
   const [kineticSummary, setKineticSummary] = useState("");
@@ -1302,7 +1306,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             const resolvedCap = templateCapability(resolvedTpl);
             const resolvedRatio = resolvedCap.lockedRatio ?? intake.ratio ?? resolvedCap.defaultRatio ?? DEFAULT_VIDEO_PREFS.ratio;
             const resolvedRes = intake.resolution || DEFAULT_VIDEO_PREFS.resolution;
-            const resolvedVoice = intake.voice || DEFAULT_VIDEO_PREFS.voice || "vi-VN-HoaiMyNeural";
+            const resolvedVoice = intake.voice || DEFAULT_VIDEO_PREFS.voice || "auto";
             if (intake.audioMode) setKineticAudioMode(intake.audioMode);
             if (intake.sfxSource === "elevenlabs-fresh" || intake.sfxSource === "default") {
               setSfxSource(intake.sfxSource);
@@ -2498,7 +2502,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       if (tpl === "stomp-typo" && autoMedia3) setStompMediaIds(autoMedia3);
       if (tpl === "swiss-lab" && autoMedia4) setSwissMediaIds(autoMedia4);
 
-      const usesVoiceoverNow = cap.usesTtsVoice && ((tpl !== "kinetic-promo" && tpl !== "modular-composer" && tpl !== "explainer-host" && tpl !== "brand-ribbon" && tpl !== "light-grunge") || resolvedAudioMode === "voiceover");
+      const usesVoiceoverNow = cap.usesTtsVoice && (!cap.audioModeToggle || resolvedAudioMode === "voiceover");
       const createdVideo = await post<Json>(`products/${productId}/videos`, {
         pkb_version: version,
         script_revision: revision,
@@ -2515,8 +2519,8 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           tts_voice: usesVoiceoverNow && opts.targetVoice && opts.targetVoice !== "auto" ? opts.targetVoice : undefined,
           sfx_preset: tplFx.sfxPreset || (tpl === "modular-saas" ? "ui-minimal" : (tpl === "kinetic-promo" || tpl === "stomp-typo" || tpl === "swiss-lab") ? "dramatic" : sfxPreset || "subtle"),
           bgm_preset: tplFx.bgmPreset,
-          use_elevenlabs_audio: (tpl === "modular-saas" || tpl === "stomp-typo" || tpl === "swiss-lab" || (tpl === "kinetic-promo" && resolvedAudioMode === "music-sfx")) ? true : undefined,
-          sfx_source: (tpl === "modular-saas" || tpl === "stomp-typo" || tpl === "swiss-lab" || (tpl === "kinetic-promo" && resolvedAudioMode === "music-sfx")) ? resolvedSfxSource : undefined,
+          use_elevenlabs_audio: (tpl === "modular-saas" || tpl === "stomp-typo" || tpl === "swiss-lab" || tpl === "kinetic-promo") ? resolvedSfxSource === "elevenlabs-fresh" : undefined,
+          sfx_source: (tpl === "modular-saas" || tpl === "stomp-typo" || tpl === "swiss-lab" || tpl === "kinetic-promo") ? resolvedSfxSource : undefined,
           template_effects: true,
           include_product_demo: resolvedIncludeProductDemo,
           bg_color: cap.usesGenericColors ? finalBg : undefined,
@@ -2572,6 +2576,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             brand_accent: autoBrandAccent || undefined,
           } : {}),
           ...(tpl === "swiss-lab" ? {
+            audio_mode: resolvedAudioMode,
             palette_preset: autoSwissPalette,
             tempo: swissTempo,
             format_length: resolvedSwissLen,
@@ -2581,6 +2586,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             brand_accent: autoBrandAccent || undefined,
           } : {}),
           ...(tpl === "stomp-typo" ? {
+            audio_mode: resolvedAudioMode,
             palette_preset: autoStompPalette,
             tempo: stompTempo,
             format_length: resolvedStompLen,
@@ -2597,6 +2603,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             brand_accent: autoBrandAccent || undefined,
           } : {}),
           ...(tpl === "modular-saas" ? {
+            audio_mode: resolvedAudioMode,
             palette_preset: autoModularPalette,
             grid_texture: autoModularTexture,
             intro_style: autoModularIntro,
@@ -3044,7 +3051,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 targetCount: autoVideoCount,
                 targetVoice: voice,
                 targetAudioMode: cap.audioModeToggle ? kineticAudioMode : undefined,
-                targetSfxSource: (!cap.usesTtsVoice || (cap.audioModeToggle && kineticAudioMode === "music-sfx")) ? sfxSource : undefined,
+                targetSfxSource: cap.audioModeToggle ? sfxSource : undefined,
                 targetScriptLanguage: effectiveScriptLanguage,
                 targetGoal: videoGoal,
                 targetAudience: audience,
@@ -3291,7 +3298,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         targetCount: effectiveAutoCount,
         targetVoice: voice,
         targetAudioMode: cap.audioModeToggle ? kineticAudioMode : undefined,
-        targetSfxSource: (!cap.usesTtsVoice || (cap.audioModeToggle && kineticAudioMode === "music-sfx")) ? sfxSource : undefined,
+        targetSfxSource: cap.audioModeToggle ? sfxSource : undefined,
         targetScriptLanguage: effectiveScriptLanguage,
         targetGoal: videoGoal,
         targetAudience: audience,
@@ -3998,12 +4005,12 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     }
     const manualDuration = resolveTemplateDuration(template, requestedDuration);
     const manualCap = templateCapability(template);
-    const manualSfxSource = (!manualCap.usesTtsVoice || (manualCap.audioModeToggle && kineticAudioMode === "music-sfx")) ? sfxSource : undefined;
+    const manualSfxSource = manualCap.audioModeToggle ? sfxSource : undefined;
     const manualEnt = checkExportEntitlement(studioUser?.planId, {
       template,
       resolution,
       count: 1,
-      voice,
+      voice: manualCap.audioModeToggle && kineticAudioMode === "music-sfx" ? undefined : voice,
       sfxSource: manualSfxSource,
       isAdmin: account?.role === "admin",
     });
@@ -4065,11 +4072,11 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
           caption_style: cap.usesCaptionStyle ? captionStyle : "clean-minimal",
           aspect_ratio: effectiveRatio,
           resolution,
-          tts_voice: cap.usesTtsVoice && ((template !== "kinetic-promo" && template !== "modular-composer" && template !== "explainer-host" && template !== "brand-ribbon" && template !== "light-grunge") || kineticAudioMode === "voiceover") && voice && voice !== "auto" ? voice : undefined,
+          tts_voice: cap.usesTtsVoice && (!cap.audioModeToggle || kineticAudioMode === "voiceover") && voice && voice !== "auto" ? voice : undefined,
           sfx_preset: sfxPreset || (template === "modular-saas" ? "ui-minimal" : (template === "kinetic-promo" || template === "stomp-typo" || template === "swiss-lab") ? "dramatic" : "subtle"),
           bgm_preset: bgmPreset || "none",
-          use_elevenlabs_audio: (template === "modular-saas" || template === "stomp-typo" || template === "swiss-lab" || (template === "kinetic-promo" && kineticAudioMode === "music-sfx")) ? true : undefined,
-          sfx_source: (template === "modular-saas" || template === "stomp-typo" || template === "swiss-lab" || (template === "kinetic-promo" && kineticAudioMode === "music-sfx")) ? sfxSource : undefined,
+          use_elevenlabs_audio: (template === "modular-saas" || template === "stomp-typo" || template === "swiss-lab" || template === "kinetic-promo") ? sfxSource === "elevenlabs-fresh" : undefined,
+          sfx_source: (template === "modular-saas" || template === "stomp-typo" || template === "swiss-lab" || template === "kinetic-promo") ? sfxSource : undefined,
           template_effects: true,
           include_product_demo: currentIncludeProductDemo,
           bg_color: cap.usesGenericColors ? bgColor : undefined,
@@ -4119,6 +4126,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             brand_accent: musicMvBrandColor || detectedColors[0] || undefined,
           } : {}),
           ...(template === "swiss-lab" ? {
+            audio_mode: kineticAudioMode,
             palette_preset: swissPalette,
             tempo: swissTempo,
             format_length: swissLength,
@@ -4128,6 +4136,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             brand_accent: swissBrandColor || detectedColors[0] || undefined,
           } : {}),
           ...(template === "stomp-typo" ? {
+            audio_mode: kineticAudioMode,
             palette_preset: stompPalette,
             tempo: stompTempo,
             format_length: stompLength,
@@ -4148,6 +4157,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             brand_accent: detectedColors[0] || undefined,
           } : {}),
           ...(template === "modular-saas" ? {
+            audio_mode: kineticAudioMode,
             palette_preset: modularPalette,
             grid_texture: modularTexture,
             intro_style: modularIntro,
@@ -4247,6 +4257,37 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     save({ videoJobId: undefined });
     setVideoJob(null); setStage("production");
     setStatus("Có thể đổi template, tỷ lệ hoặc độ phân giải rồi tạo một video job mới.");
+  }
+
+  async function deleteVideoJob(jobId?: string) {
+    if (deletingVideoJobId) return;
+    if (!jobId) {
+      clearError();
+      setVideoJob(null);
+      setConfirmDeleteJobId(null);
+      return;
+    }
+    setDeletingVideoJobId(jobId);
+    setConfirmDeleteJobId(null);
+    clearError();
+    try {
+      await api<void>(`jobs/${jobId}`, { method: "DELETE" });
+      const remaining = autoCompletedVideos.filter(item => item.jobId !== jobId);
+      setAutoCompletedVideos(remaining);
+      if (session.videoJobId === jobId) {
+        const nextJobId = remaining[remaining.length - 1]?.jobId;
+        save({ videoJobId: nextJobId });
+        setVideoJob(null);
+        if (stage === "done" && !nextJobId) {
+          setStage("production");
+        }
+      }
+      setStatus(t("Đã xóa video.", "Video deleted."));
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setDeletingVideoJobId(null);
+    }
   }
 
   function fillDurationFeedback() {
@@ -4378,12 +4419,12 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       return;
     }
     const cap = templateCapability(template);
-    const autoSfxSource = (!cap.usesTtsVoice || (cap.audioModeToggle && kineticAudioMode === "music-sfx")) ? sfxSource : undefined;
+    const autoSfxSource = cap.audioModeToggle ? sfxSource : undefined;
     const autoEnt = checkExportEntitlement(studioUser?.planId, {
       template,
       resolution,
       count: effectiveAutoCount,
-      voice,
+      voice: cap.audioModeToggle && kineticAudioMode === "music-sfx" ? undefined : voice,
       sfxSource: autoSfxSource,
       isAdmin: account?.role === "admin",
     });
@@ -4400,7 +4441,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       targetCount: effectiveAutoCount,
       targetVoice: voice,
       targetAudioMode: cap.audioModeToggle ? kineticAudioMode : undefined,
-      targetSfxSource: (!cap.usesTtsVoice || (cap.audioModeToggle && kineticAudioMode === "music-sfx")) ? sfxSource : undefined,
+      targetSfxSource: cap.audioModeToggle ? sfxSource : undefined,
       targetScriptLanguage: effectiveScriptLanguage,
       targetGoal: videoGoal,
       targetAudience: audience,
@@ -4462,7 +4503,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
       targetCount: effectiveAutoCount,
       targetVoice: voice,
       targetAudioMode: autoCap.audioModeToggle ? kineticAudioMode : pendingAutoConfig?.targetAudioMode,
-      targetSfxSource: (!autoCap.usesTtsVoice || (autoCap.audioModeToggle && kineticAudioMode === "music-sfx"))
+      targetSfxSource: autoCap.audioModeToggle
         ? sfxSource
         : pendingAutoConfig?.targetSfxSource,
       targetScriptLanguage: effectiveScriptLanguage,
@@ -4663,6 +4704,29 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                           <SlidersHorizontal size={12} aria-hidden="true" />
                           {t("Chỉnh", "Edit")}
                         </button>
+                        <button
+                          type="button"
+                          className={`local-p1-delete-link ${confirmDeleteJobId === item.jobId ? "is-confirm" : ""}`}
+                          disabled={deletingVideoJobId === item.jobId}
+                          onClick={() => {
+                            if (confirmDeleteJobId === item.jobId) {
+                              void deleteVideoJob(item.jobId);
+                            } else {
+                              setConfirmDeleteJobId(item.jobId);
+                            }
+                          }}
+                          onBlur={() => {
+                            if (confirmDeleteJobId === item.jobId) setConfirmDeleteJobId(null);
+                          }}
+                          title={t("Xóa video này", "Delete this video")}
+                        >
+                          <Trash2 size={12} aria-hidden="true" />
+                          {deletingVideoJobId === item.jobId
+                            ? t("Đang xóa…", "Deleting…")
+                            : confirmDeleteJobId === item.jobId
+                              ? t("Xác nhận?", "Confirm?")
+                              : t("Xóa", "Delete")}
+                        </button>
                       </div>
                     </div>
                   </article>
@@ -4783,6 +4847,16 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                         <button type="button" className="secondary-button local-p1-auto-mini-btn" onClick={openManualStudio} disabled={busy}>
                           {t("Thủ công", "Manual")}
                         </button>
+                        <button
+                          type="button"
+                          className="secondary-button local-p1-auto-mini-btn local-p1-danger-btn"
+                          onClick={() => void deleteVideoJob(session.videoJobId)}
+                          disabled={busy || Boolean(deletingVideoJobId)}
+                          title={t("Xóa video bị lỗi", "Delete failed video")}
+                        >
+                          <Trash2 size={12} aria-hidden="true" />
+                          {deletingVideoJobId ? t("Đang xóa…", "Deleting…") : t("Xóa video lỗi", "Delete")}
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -4826,60 +4900,22 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 </select>
               </label>
 
-              {autoCap.audioModeToggle && (
-                <label className="composer-strip-control composer-voice-control" title="Chọn nhạc + SFX (ElevenLabs hoặc mặc định) hoặc giọng đọc + nhạc.">
+              {!autoCap.usesTtsVoice ? (
+                <span className="composer-strip-control composer-voice-control" title={autoCap.audioBadge}>
                   <AudioLines size={13} aria-hidden="true" />
-                  <span>{t("Âm thanh", "Audio")}</span>
-                  <select
-                    aria-label={t("Âm thanh", "Audio")}
-                    value={kineticAudioMode === "voiceover" ? "voiceover" : `music-sfx:${sfxSource}`}
-                    onChange={event => {
-                      const val = event.target.value;
-                      if (val === "voiceover") {
-                        setKineticAudioMode("voiceover");
-                      } else {
-                        setKineticAudioMode("music-sfx");
-                        setSfxSource(val === "music-sfx:default" ? "default" : "elevenlabs-fresh");
-                      }
-                    }}
-                  >
-                    <option value="music-sfx:elevenlabs-fresh">{t("Nhạc + SFX · ElevenLabs", "Music + SFX · ElevenLabs")}</option>
-                    <option value="music-sfx:default">{t("Nhạc + SFX · Mặc định", "Music + SFX · Default")}</option>
-                    <option value="voiceover">{t("Giọng đọc + Nhạc", "Voiceover + Music")}</option>
-                  </select>
-                </label>
-              )}
-
-              {!autoCap.usesTtsVoice && (
-                template === "music-mv" ? (
-                  <span className="composer-strip-control composer-voice-control" title={autoCap.audioBadge}>
-                    <AudioLines size={13} aria-hidden="true" />
-                    <span>{t("Nhạc AI / Upload", "AI / Upload Music")}</span>
-                  </span>
-                ) : (
-                  <label className="composer-strip-control composer-voice-control" title="Chọn tạo mới hiệu ứng âm thanh bằng ElevenLabs hoặc dùng bộ âm thanh mặc định.">
-                    <AudioLines size={13} aria-hidden="true" />
-                    <span>{t("Âm thanh", "Audio")}</span>
-                    <select
-                      aria-label={t("Âm thanh", "Audio")}
-                      value={sfxSource}
-                      onChange={event => setSfxSource(event.target.value as SfxSourceMode)}
-                    >
-                      <option value="elevenlabs-fresh">{t("Nhạc + SFX · ElevenLabs", "Music + SFX · ElevenLabs")}</option>
-                      <option value="default">{t("Nhạc + SFX · Mặc định", "Music + SFX · Default")}</option>
-                    </select>
-                  </label>
-                )
-              )}
-
-              {autoCap.usesTtsVoice && (!autoCap.audioModeToggle || kineticAudioMode === "voiceover") && (
-                <label className="composer-strip-control composer-voice-control">
-                  <AudioLines size={13} aria-hidden="true" />
-                  <span>{t("Giọng đọc", "Voice")}</span>
-                  <select aria-label={t("Giọng đọc", "Voice")} value={voice} onChange={event => setVoice(event.target.value)}>
-                    {videoVoices.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}
-                  </select>
-                </label>
+                  <span>{t("Nhạc AI / Upload", "AI / Upload Music")}</span>
+                </span>
+              ) : (
+                <AudioConfigPopover
+                  voice={voice}
+                  onVoiceChange={nextVoice => setVoice(nextVoice)}
+                  supportsMusicSfxToggle={Boolean(autoCap.audioModeToggle)}
+                  audioMode={kineticAudioMode}
+                  onAudioModeChange={setKineticAudioMode}
+                  sfxSource={sfxSource}
+                  onSfxSourceChange={setSfxSource}
+                  t={t}
+                />
               )}
 
               <label className="composer-strip-control">
@@ -6163,13 +6199,32 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                       {MODULAR_TEMPOS.map(tp => <option key={tp.id} value={tp.id}>{tp.label}</option>)}
                     </select>
                   </label>
-                  <label>{t("Âm thanh SFX", "SFX audio")}<select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>{sfxPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
-                  <label>{t("Nguồn SFX", "SFX source")}
-                    <select value={sfxSource} onChange={event => setSfxSource(event.target.value as SfxSourceMode)}>
-                      <option value="elevenlabs-fresh">{t("Tạo mới (ElevenLabs)", "Create fresh (ElevenLabs)")}</option>
-                      <option value="default">{t("Âm thanh mặc định", "Default audio")}</option>
+                  <label>
+                    {t("Giọng đọc", "Voice")}
+                    <select
+                      value={kineticAudioMode === "voiceover" ? voice : "none"}
+                      onChange={event => {
+                        const val = event.target.value;
+                        if (val === "none") {
+                          setKineticAudioMode("music-sfx");
+                        } else {
+                          setKineticAudioMode("voiceover");
+                          changeVideoPreference({ voice: val });
+                        }
+                      }}
+                    >
+                      {videoVoices.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}
+                      <option value="none">{t("Không dùng giọng đọc (Chỉ nhạc + SFX)", "No voiceover (Music + SFX only)")}</option>
                     </select>
                   </label>
+                  <label>
+                    {t("Nguồn nhạc + SFX", "Music + SFX source")}
+                    <select value={sfxSource} onChange={event => setSfxSource(event.target.value as SfxSourceMode)}>
+                      <option value="elevenlabs-fresh">{t("Nhạc + SFX · ElevenLabs", "Music + SFX · ElevenLabs")}</option>
+                      <option value="default">{t("Nhạc + SFX · Mặc định", "Music + SFX · Default")}</option>
+                    </select>
+                  </label>
+                  <label>{t("Âm thanh SFX", "SFX audio")}<select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>{sfxPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
                   <label className="wide">{t("Nhạc nền (BGM)", "Background music (BGM)")}<select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>{bgmPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
                 </div>
 
@@ -6618,17 +6673,19 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 <p className="local-p1-ms-banner">
                   <strong>ElevenLabs Beat Sequencer (6 lớp âm thanh chuẩn Stomp):</strong> Khóa nhịp từng nốt 16th-note đúng <strong>{stompTempo} BPM</strong> từ bộ one-shot ElevenLabs — <em>Whoosh · Bass Hit · Percussion Hit · Digital Click/Tick · Impact · Reverb Tail</em> (kèm vocal drop thương hiệu).
                 </p>
-                <div className="local-p1-ms-lock-row">
-                  <span><strong>Giọng đọc tên thương hiệu kiểu AudioJungle:</strong> {stompVocalTag ? `Bật (“${name || "Brand"}”)` : "Tắt"}</span>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={stompVocalTag}
-                      onChange={e => setStompVocalTag(e.target.checked)}
-                    />
-                    Bật vocal drop ElevenLabs
-                  </label>
-                </div>
+                {kineticAudioMode === "music-sfx" && (
+                  <div className="local-p1-ms-lock-row">
+                    <span><strong>Giọng đọc tên thương hiệu kiểu AudioJungle:</strong> {stompVocalTag ? `Bật (“${name || "Brand"}”)` : "Tắt"}</span>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={stompVocalTag}
+                        onChange={e => setStompVocalTag(e.target.checked)}
+                      />
+                      Bật vocal drop ElevenLabs
+                    </label>
+                  </div>
+                )}
                 <div className="local-p1-config">
                   <label>{t("Tỷ lệ", "Ratio")}<select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}><option>16:9</option><option>9:16</option></select></label>
                   <label>{t("Độ phân giải", "Resolution")}<select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}><option>1080p</option><option>720p</option></select></label>
@@ -6637,13 +6694,32 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                       {STOMP_TEMPOS.map(tp => <option key={tp.id} value={tp.id}>{tp.label}</option>)}
                     </select>
                   </label>
-                  <label>{t("Âm thanh SFX", "SFX audio")}<select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>{sfxPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
-                  <label>{t("Nguồn SFX", "SFX source")}
-                    <select value={sfxSource} onChange={event => setSfxSource(event.target.value as SfxSourceMode)}>
-                      <option value="elevenlabs-fresh">{t("Tạo mới (ElevenLabs)", "Create fresh (ElevenLabs)")}</option>
-                      <option value="default">{t("Âm thanh mặc định", "Default audio")}</option>
+                  <label>
+                    {t("Giọng đọc", "Voice")}
+                    <select
+                      value={kineticAudioMode === "voiceover" ? voice : "none"}
+                      onChange={event => {
+                        const val = event.target.value;
+                        if (val === "none") {
+                          setKineticAudioMode("music-sfx");
+                        } else {
+                          setKineticAudioMode("voiceover");
+                          changeVideoPreference({ voice: val });
+                        }
+                      }}
+                    >
+                      {videoVoices.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}
+                      <option value="none">{t("Không dùng giọng đọc (Chỉ nhạc + SFX)", "No voiceover (Music + SFX only)")}</option>
                     </select>
                   </label>
+                  <label>
+                    {t("Nguồn nhạc + SFX", "Music + SFX source")}
+                    <select value={sfxSource} onChange={event => setSfxSource(event.target.value as SfxSourceMode)}>
+                      <option value="elevenlabs-fresh">{t("Nhạc + SFX · ElevenLabs", "Music + SFX · ElevenLabs")}</option>
+                      <option value="default">{t("Nhạc + SFX · Mặc định", "Music + SFX · Default")}</option>
+                    </select>
+                  </label>
+                  <label>{t("Âm thanh SFX", "SFX audio")}<select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>{sfxPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
                   <label className="wide">{t("Nhạc nền (BGM)", "Background music (BGM)")}<select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>{bgmPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
                 </div>
 
@@ -6858,17 +6934,19 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                 <p className="local-p1-ms-banner">
                   <strong>ElevenLabs Tech-Beat Sequencer:</strong> Khóa nhịp Glitch-House <strong>{swissTempo} BPM</strong> từ bộ one-shot điện tử ElevenLabs — <em>Tech Kick · Tech Clap · Glitch Blip · Digital Tick · Whoosh · Synth Chord Outro</em>.
                 </p>
-                <div className="local-p1-ms-lock-row">
-                  <span><strong>Giọng đọc tên thương hiệu cuối video:</strong> {swissVocalTag ? `Bật (“${name || "Brand"}”)` : "Tắt (Thuần điện tử chuẩn gốc)"}</span>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={swissVocalTag}
-                      onChange={e => setSwissVocalTag(e.target.checked)}
-                    />
-                    Bật vocal drop Outro
-                  </label>
-                </div>
+                {kineticAudioMode === "music-sfx" && (
+                  <div className="local-p1-ms-lock-row">
+                    <span><strong>Giọng đọc tên thương hiệu cuối video:</strong> {swissVocalTag ? `Bật (“${name || "Brand"}”)` : "Tắt (Thuần điện tử chuẩn gốc)"}</span>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={swissVocalTag}
+                        onChange={e => setSwissVocalTag(e.target.checked)}
+                      />
+                      Bật vocal drop Outro
+                    </label>
+                  </div>
+                )}
                 <div className="local-p1-config">
                   <label>{t("Tỷ lệ", "Ratio")}<select value={ratio} onChange={event => changeVideoPreference({ ratio: event.target.value })}><option>9:16</option><option>16:9</option></select></label>
                   <label>{t("Độ phân giải", "Resolution")}<select value={resolution} onChange={event => changeVideoPreference({ resolution: event.target.value })}><option>1080p</option><option>720p</option></select></label>
@@ -6877,13 +6955,32 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
                       {SWISS_TEMPOS.map(tp => <option key={tp.id} value={tp.id}>{tp.label}</option>)}
                     </select>
                   </label>
-                  <label>{t("Âm thanh SFX", "SFX audio")}<select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>{sfxPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
-                  <label>{t("Nguồn SFX", "SFX source")}
-                    <select value={sfxSource} onChange={event => setSfxSource(event.target.value as SfxSourceMode)}>
-                      <option value="elevenlabs-fresh">{t("Tạo mới (ElevenLabs)", "Create fresh (ElevenLabs)")}</option>
-                      <option value="default">{t("Âm thanh mặc định", "Default audio")}</option>
+                  <label>
+                    {t("Giọng đọc", "Voice")}
+                    <select
+                      value={kineticAudioMode === "voiceover" ? voice : "none"}
+                      onChange={event => {
+                        const val = event.target.value;
+                        if (val === "none") {
+                          setKineticAudioMode("music-sfx");
+                        } else {
+                          setKineticAudioMode("voiceover");
+                          changeVideoPreference({ voice: val });
+                        }
+                      }}
+                    >
+                      {videoVoices.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}
+                      <option value="none">{t("Không dùng giọng đọc (Chỉ nhạc + SFX)", "No voiceover (Music + SFX only)")}</option>
                     </select>
                   </label>
+                  <label>
+                    {t("Nguồn nhạc + SFX", "Music + SFX source")}
+                    <select value={sfxSource} onChange={event => setSfxSource(event.target.value as SfxSourceMode)}>
+                      <option value="elevenlabs-fresh">{t("Nhạc + SFX · ElevenLabs", "Music + SFX · ElevenLabs")}</option>
+                      <option value="default">{t("Nhạc + SFX · Mặc định", "Music + SFX · Default")}</option>
+                    </select>
+                  </label>
+                  <label>{t("Âm thanh SFX", "SFX audio")}<select value={sfxPreset} onChange={event => changeVideoPreference({ sfxPreset: event.target.value })}>{sfxPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
                   <label className="wide">{t("Nhạc nền (BGM)", "Background music (BGM)")}<select value={bgmPreset} onChange={event => changeVideoPreference({ bgmPreset: event.target.value })}>{bgmPresets.map(item => <option key={item.id} value={item.id}>{t(item.vi, item.en)}</option>)}</select></label>
                 </div>
 
@@ -8201,12 +8298,43 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
             <a className="primary-button" href={p1MediaUrl(`/api/p1/jobs/${session.videoJobId}/video`, accessToken)} download={`reviewlab-p1-${session.videoJobId}.mp4`}>{t("Tải video MP4", "Download MP4 video")}</a>
             <button type="button" className="secondary-button" onClick={retryProduction}>{t("Đổi giao diện & dựng lại", "Change style & re-render")}</button>
             <button type="button" className="secondary-button" onClick={() => void returnToScript()}>{t("Sửa kịch bản", "Edit script")}</button>
+            <button
+              type="button"
+              className="secondary-button local-p1-danger-btn"
+              disabled={busy || deletingVideoJobId === session.videoJobId}
+              onClick={() => {
+                if (confirmDeleteJobId === session.videoJobId) {
+                  void deleteVideoJob(session.videoJobId);
+                } else {
+                  setConfirmDeleteJobId(session.videoJobId ?? null);
+                }
+              }}
+              onBlur={() => {
+                if (confirmDeleteJobId === session.videoJobId) setConfirmDeleteJobId(null);
+              }}
+            >
+              <Trash2 size={14} aria-hidden="true" />
+              {deletingVideoJobId === session.videoJobId
+                ? t("Đang xóa…", "Deleting…")
+                : confirmDeleteJobId === session.videoJobId
+                  ? t("Bấm lại để xóa", "Click again to delete")
+                  : t("Xóa video", "Delete video")}
+            </button>
           </div>
         </div>
       ) : (
         <div className="local-p1-actions">
           <button type="button" className="secondary-button" onClick={retryProduction}>{t("Đổi giao diện & dựng lại", "Change style & re-render")}</button>
           <button type="button" className="primary-button" onClick={() => void returnToScript()}>{t("Sửa kịch bản", "Edit script")}</button>
+          <button
+            type="button"
+            className="secondary-button local-p1-danger-btn"
+            disabled={busy || Boolean(deletingVideoJobId)}
+            onClick={() => void deleteVideoJob(session.videoJobId)}
+          >
+            <Trash2 size={14} aria-hidden="true" />
+            {deletingVideoJobId ? t("Đang xóa…", "Deleting…") : t("Xóa video lỗi", "Delete failed video")}
+          </button>
         </div>
       )}
 

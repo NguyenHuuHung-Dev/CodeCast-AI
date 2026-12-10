@@ -38,6 +38,7 @@ class Database(Protocol):
     def update(
         self, table: str, filters: Mapping[str, str], patch: Mapping[str, Any]
     ) -> list[Row]: ...
+    def delete(self, table: str, filters: Mapping[str, str]) -> list[Row]: ...
     def get_user_id(self, jwt: str) -> str | None: ...
 
 
@@ -113,6 +114,14 @@ class PostgrestDatabase:
             f"/rest/v1/{table}{self._query(filters)}",
             self._headers(None, returning=True),
             dict(patch),
+        )
+        return data if isinstance(data, list) else []
+
+    def delete(self, table: str, filters: Mapping[str, str]) -> list[Row]:
+        data = self._call(
+            "DELETE",
+            f"/rest/v1/{table}{self._query(filters)}",
+            self._headers(None, returning=True),
         )
         return data if isinstance(data, list) else []
 

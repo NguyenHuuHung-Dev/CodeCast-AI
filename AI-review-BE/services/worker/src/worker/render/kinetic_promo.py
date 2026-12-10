@@ -1081,9 +1081,7 @@ def render_kinetic_promo(
     if sfx_source not in {"elevenlabs-fresh", "default"}:
         sfx_source = "elevenlabs-fresh"
     use_el_sfx = (
-        bool(options.get("use_elevenlabs_audio", True))
-        and audio_mode == "music-sfx"
-        and sfx_source == "elevenlabs-fresh"
+        bool(options.get("use_elevenlabs_audio", True)) and sfx_source == "elevenlabs-fresh"
     )
     master_wav, audio_source = _assemble_master_audio(
         timeline,
@@ -1164,7 +1162,7 @@ def render_kinetic_promo(
         "tts_provider": tts_provider,
         "audio_mode": audio_mode,
         "audio_source": audio_source,
-        "sfx_source": sfx_source if audio_mode == "music-sfx" else "default",
+        "sfx_source": sfx_source,
         "theme_preset": theme_preset or "crimson-agency",
         "template_variation": {
             **variation_meta,

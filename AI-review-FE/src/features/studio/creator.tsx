@@ -10,7 +10,8 @@ import { useStudio } from "./provider";
 import { usePreferences } from "./preferences";
 import { getScriptLanguageOptions, resolveEffectiveScriptLanguage, type UiLanguage } from "./i18n";
 import { Modal } from "./common";
-import { initialStudio, p1AspectRatios, p1Durations, videoVoices, estimateTokens, estimateP1VideoTokens, normalizeSource, productIsConfirmed, requirementsSnapshot, requirementsAreConfirmed, approveRequirements, videoTemplates, templateForStyle, prepareAutomaticDraft, type Draft, type Request, type ProductReview } from "./model";
+import { initialStudio, p1AspectRatios, p1Durations, estimateTokens, estimateP1VideoTokens, normalizeSource, productIsConfirmed, requirementsSnapshot, requirementsAreConfirmed, approveRequirements, videoTemplates, templateForStyle, prepareAutomaticDraft, type Draft, type Request, type ProductReview } from "./model";
+import { AudioConfigPopover } from "./audio-config-popover";
 import { requestDraft } from "./projects";
 import { referenceAccept, saveReferences } from "./references";
 import { ReferenceFiles } from "./reference-files";
@@ -59,7 +60,7 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
   const [voiceText, setVoiceText] = useState("");
   const [error, setError] = useState("");
   const [countInput, setCountInput] = useState<string | null>(null);
-  const [p1AudioMode, setP1AudioMode] = useState<"music-sfx" | "voiceover">("music-sfx");
+  const [p1AudioMode, setP1AudioMode] = useState<"music-sfx" | "voiceover">("voiceover");
   const [p1SfxSource, setP1SfxSource] = useState<"elevenlabs-fresh" | "default">("elevenlabs-fresh");
   const [p1ScriptLangChoice, setP1ScriptLangChoice] = useState<UiLanguage | null>(null);
   const scriptLanguageOptions = getScriptLanguageOptions(language);
@@ -217,12 +218,12 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
         return;
       }
       if (workflowMode === "automation") {
-        const autoSfxSource = (!p1Cap?.usesTtsVoice || (p1Cap?.audioModeToggle && p1AudioMode === "music-sfx")) ? p1SfxSource : undefined;
+        const autoSfxSource = p1Cap?.audioModeToggle ? p1SfxSource : undefined;
         const entCheck = checkExportEntitlement(user.planId, {
           template: template.id,
           resolution: draft.resolution,
           count: effectiveP1Count,
-          voice: draft.voice,
+          voice: p1Cap?.audioModeToggle && p1AudioMode === "music-sfx" ? undefined : draft.voice,
           sfxSource: autoSfxSource,
           isAdmin: account?.role === "admin",
         });
@@ -239,7 +240,7 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
         { ...draft, count: effectiveP1Count, ratio: effectiveRatio, duration: effectiveDuration, sourceUrl: normalizeSource(draft.sourceUrl) },
         {
           audioMode: p1Cap?.audioModeToggle ? p1AudioMode : undefined,
-          sfxSource: (!p1Cap?.usesTtsVoice || (p1Cap?.audioModeToggle && p1AudioMode === "music-sfx")) ? p1SfxSource : undefined,
+          sfxSource: p1Cap?.audioModeToggle ? p1SfxSource : undefined,
           scriptLanguage: effectiveScriptLang,
           includeProductDemo: effectiveIncludeProductDemo,
           ownerContext: draft.notes.trim() || undefined,
@@ -329,58 +330,22 @@ export function CreatorStudio({ projectId, localP1Start }: { projectId?: string;
                 ))}
               </select>
             </label>
-            {p1Cap?.audioModeToggle && (
-              <label className="composer-strip-control composer-voice-control" title={t("Chọn nhạc + SFX (ElevenLabs hoặc mặc định) hoặc giọng đọc + nhạc.", "Choose Music + SFX (ElevenLabs or default) or Voiceover + Music.")}>
+            {p1Cap && !p1Cap.usesTtsVoice ? (
+              <span className="composer-strip-control composer-voice-control" title={p1Cap.audioBadge}>
                 <AudioLines size={13} aria-hidden="true" />
-                <span>{t("Âm thanh", "Audio")}</span>
-                <select
-                  aria-label={t("Chế độ âm thanh", "Audio mode")}
-                  value={p1AudioMode === "voiceover" ? "voiceover" : `music-sfx:${p1SfxSource}`}
-                  onChange={e => {
-                    const val = e.target.value;
-                    if (val === "voiceover") {
-                      setP1AudioMode("voiceover");
-                    } else {
-                      setP1AudioMode("music-sfx");
-                      setP1SfxSource(val === "music-sfx:default" ? "default" : "elevenlabs-fresh");
-                    }
-                  }}
-                >
-                  <option value="music-sfx:elevenlabs-fresh">{t("Nhạc + SFX · ElevenLabs", "Music + SFX · ElevenLabs")}</option>
-                  <option value="music-sfx:default">{t("Nhạc + SFX · Mặc định", "Music + SFX · Default")}</option>
-                  <option value="voiceover">{t("Giọng đọc + Nhạc", "Voiceover + Music")}</option>
-                </select>
-              </label>
-            )}
-            {p1Cap && !p1Cap.usesTtsVoice && (
-              template.id === "music-mv" ? (
-                <span className="composer-strip-control composer-voice-control" title={p1Cap.audioBadge}>
-                  <AudioLines size={13} aria-hidden="true" />
-                  <span>{t("Nhạc AI / Upload", "AI / Upload Music")}</span>
-                </span>
-              ) : (
-                <label className="composer-strip-control composer-voice-control" title={t("Template này dùng nhạc nền + hiệu ứng âm thanh, không dùng giọng đọc TTS.", "This template uses music and SFX without TTS voiceover.")}>
-                  <AudioLines size={13} aria-hidden="true" />
-                  <span>{t("Âm thanh", "Audio")}</span>
-                  <select
-                    aria-label={t("Nguồn âm thanh", "Audio source")}
-                    value={p1SfxSource}
-                    onChange={e => setP1SfxSource(e.target.value as "elevenlabs-fresh" | "default")}
-                  >
-                    <option value="elevenlabs-fresh">{t("Nhạc + SFX · ElevenLabs", "Music + SFX · ElevenLabs")}</option>
-                    <option value="default">{t("Nhạc + SFX · Mặc định", "Music + SFX · Default")}</option>
-                  </select>
-                </label>
-              )
-            )}
-            {(!p1Cap || (p1Cap.usesTtsVoice && (!p1Cap.audioModeToggle || p1AudioMode === "voiceover"))) && (
-              <label className="composer-strip-control composer-voice-control">
-                <AudioLines size={13} aria-hidden="true" />
-                <span>{t("Giọng đọc", "Voice")}</span>
-                <select aria-label={t("Giọng đọc", "Voice")} value={draft.voice} onChange={e => update({ voice: e.target.value as Draft["voice"] })}>
-                  {videoVoices.map(voice => <option key={voice.id} value={voice.id}>{t(voice.vi, voice.en)}</option>)}
-                </select>
-              </label>
+                <span>{t("Nhạc AI / Upload", "AI / Upload Music")}</span>
+              </span>
+            ) : (
+              <AudioConfigPopover
+                voice={draft.voice}
+                onVoiceChange={nextVoice => update({ voice: nextVoice })}
+                supportsMusicSfxToggle={Boolean(p1Cap?.audioModeToggle)}
+                audioMode={p1AudioMode}
+                onAudioModeChange={setP1AudioMode}
+                sfxSource={p1SfxSource}
+                onSfxSourceChange={setP1SfxSource}
+                t={t}
+              />
             )}
             <label className="composer-strip-control">
               <span>{t("Ngôn ngữ", "Language")}</span>

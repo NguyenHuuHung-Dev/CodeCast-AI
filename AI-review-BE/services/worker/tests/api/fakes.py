@@ -46,6 +46,11 @@ class FakeDb:
         self._maybe_raise("table:" + table)
         return list(self.tables.get(table, []))
 
+    def delete(self, table: str, filters: Mapping[str, str]) -> list[Row]:
+        self.calls.append(("delete:" + table, dict(filters)))
+        self._maybe_raise("table:" + table)
+        return list(self.tables.get(table, []))
+
     def get_user_id(self, jwt: str) -> str | None:
         return self.users.get(jwt)
 

@@ -295,6 +295,19 @@
   transition:color .15s ease;
 }
 .local-p1-auto-tile-links :is(a, button):hover { color:var(--s-fg); }
+.local-p1-auto-tile-links button.local-p1-delete-link:hover { color:#ef4444; }
+.local-p1-auto-tile-links button.local-p1-delete-link.is-confirm { color:#ef4444; font-weight:600; }
+.local-p1-danger-btn {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  border-color:color-mix(in srgb, #ef4444 38%, var(--s-line));
+  color:#ef4444;
+}
+.local-p1-danger-btn:hover:not(:disabled) {
+  background:color-mix(in srgb, #ef4444 12%, transparent);
+  border-color:#ef4444;
+}
 
 .local-p1-auto-state-overlay {
   position:relative;

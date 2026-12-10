@@ -98,6 +98,106 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-10 (lần 17) — Commit & push đợt âm thanh, popover `Âm thanh` 2 mục, xóa video job và merge nhánh `fix/subtitle-sync-cta-timeout-auth-crawl` vào `main`
+- **Tóm tắt:**
+  - Tổng hợp các thay đổi từ phiên `lần 11`–`lần 16` trên nhánh `fix/subtitle-sync-cta-timeout-auth-crawl`:
+    - Bật tùy chọn **Giọng đọc + Nhạc** (mặc định ElevenLabs) cho đủ 8 mẫu đặc biệt qua `worker/render/voiceover_mix.py`, gộp chọn giọng & nguồn nhạc/SFX vào Popover 2 phần độc lập (`AudioConfigPopover`) và giữ độc lập dưới Backend.
+    - Sửa triệt để lỗi rè/vỡ loa âm thanh `stomp-typo` & `swiss-lab`, đồng thời đưa `stomp-typo` về thuần bộ gõ acoustic (bỏ `whoosh` chuyển trang).
+    - Bổ sung API `DELETE /jobs/{job_id}` (dọn DB, Supabase Storage và `data/videos/{job_id}`) cùng nút xóa video lỗi / video không đạt trên FE (`flow.tsx`, `local-p1.css`, proxy `route.ts`).
+  - Commit sạch (loại trừ 3 file untracked cục bộ ngoài phạm vi: `AI-review-FE/public/images/studio-workspace-preview.jpg`, `From Klickpin.com-*.mp4`, `lumalabs_landing_full_v2.png`), đẩy lên `origin/fix/subtitle-sync-cta-timeout-auth-crawl`, sau đó merge nhánh `fix/subtitle-sync-cta-timeout-auth-crawl` vào `main` và push lên `origin/main`.
+- **File tham gia commit:** `AI-review-BE/services/worker/src/worker/api/{db.py,local_db.py,routes.py}`, `AI-review-BE/services/worker/src/worker/render/{elevenlabs_audio.py,ffmpeg.py,kinetic_promo.py,modular_saas.py,sfx.py,stomp_typo.py,swiss_lab.py,voiceover_mix.py}`, `AI-review-BE/services/worker/tests/{api/fakes.py,api/test_delete_video_job.py,runner/fakes.py,test_stomp_audio_quality.py,test_voiceover_mix.py}`, `AI-review-FE/src/app/{api/p1/[...path]/route.ts,studio.css}`, `AI-review-FE/src/features/p1-local/{flow.tsx,local-p1.css,modular-config.ts}`, `AI-review-FE/src/features/studio/{audio-config-popover.tsx,creator.tsx,model.ts}`, `AI-review-FE/tests/voice-template-capabilities.test.mjs`, `memory.md`.
+
+### 2026-12-10 (lần 16) — Đưa âm thanh `stomp-typo` về thuần bộ gõ acoustic (trống dậm, vỗ tay, gõ dùi gỗ, búng tay — bỏ `whoosh` chuyển trang)
+- **Tóm tắt:**
+  - Phân tích trực tiếp file tham chiếu người dùng gửi (`jthemesco_ssspin.io_1795533479.mp4`): âm thanh chuẩn Stomp Typo hoàn toàn dùng trống dậm, vỗ tay/snare, gõ dùi gỗ/woodblock và dải gõ nhanh 4 nhịp (`~0.08s`), **không** dùng tiếng `whoosh`/`slash_cut` chuyển trang hay tiếng boom điện tử.
+  - `stomp_typo.py`: gỡ bỏ toàn bộ `whoosh`, `slash_cut`, `flash_impact`, `impact_tail` khỏi `_plan_stomp_sfx_events`; đồng bộ 100% cảnh chuyển chữ bằng 4 lớp bộ gõ (`bass_hit`, `perc_hit`, `perc_accent`, `digital_tick`) kèm chuỗi gõ dùi 4 nhịp và cú chốt trống + vỗ tay đôi ở `black_flash_lockup` (giảm từ 8 xuống 4 cuộc gọi ElevenLabs SFX).
+  - `sfx.py`: nâng cấp `_synth_perc_accent` sang tiếng gõ dùi gỗ/woodblock (`760Hz + 1480Hz`) và `_synth_digital_tick` sang tiếng gõ dùi/búng tay acoustic khô gọn.
+  - `elevenlabs_audio.py`: chỉnh lại 4 prompt `bass_hit`, `perc_hit`, `perc_accent`, `digital_tick` sang bộ gõ acoustic phòng thu khô (`foot stomp`, `layered handclap + snare`, `wooden drumstick rimshot / woodblock`, `drumstick click / finger snap`, `no synth`, `no reverb tail`).
+  - `tests/test_stomp_audio_quality.py`: thêm test `test_stomp_planner_uses_pure_drums_and_taps_without_transition_whooshes` kiểm tra đủ 12 loại cảnh Stomp chỉ phát đúng 4 lớp bộ gõ, 0 tiếng chuyển trang.
+- **File sửa:** `AI-review-BE/services/worker/src/worker/render/{stomp_typo.py,sfx.py,elevenlabs_audio.py}`, `AI-review-BE/services/worker/tests/test_stomp_audio_quality.py`, `memory.md`.
+- **Kết quả kiểm tra (sau chỉnh sửa cuối):**
+  - Backend `ruff check` & `ruff format --check` (4 file sửa): **All checks passed! / 4 files already formatted**.
+  - Backend `pyright` (3 file nguồn sửa): **0 errors, 0 warnings, 0 informations**.
+  - Backend `pytest tests/test_stomp_audio_quality.py tests/test_voiceover_mix.py`: **12 passed in 1.28s** (`0 failed`).
+
+### 2026-12-10 (lần 15) — Thêm API `DELETE /jobs/{job_id}` & nút xóa video lỗi / video không đạt trên giao diện
+- **Tóm tắt:**
+  - **1. Backend (`db.py`, `local_db.py`, `routes.py`):**
+    - Bổ sung phương thức `delete(table, filters)` vào `Database` protocol, `PostgrestDatabase`, `LocalDatabase` (và fakes test).
+    - Thêm endpoint `DELETE /jobs/{job_id}` (`204 No Content`): kiểm tra quyền sở hữu qua `_read`, chỉ cho xóa job `video` đã kết thúc (`completed` / `failed` / `cancelled`, trả `409` nếu là job `crawl` hoặc đang chạy), xóa bản ghi trong `generation_jobs`, xóa object trên Supabase Storage (nếu có) và dọn thư mục `data/videos/{job_id}` cục bộ.
+  - **2. Frontend (`route.ts`, `flow.tsx`, `local-p1.css`):**
+    - `AI-review-FE/src/app/api/p1/[...path]/route.ts`: xử lý trả body `null` cho mã `204` an toàn trên Next.js/Undici.
+    - `flow.tsx` & `local-p1.css`: xử lý `204` trong `api()`, bổ sung `deleteVideoJob(jobId?)` kèm xác nhận inline 2-click cho video đã xong và xóa ngay cho thẻ lỗi tại cả 3 vị trí:
+      1. Thẻ video trong danh sách Automation (`Tải` · `Chỉnh` · **`Xóa`** → `Xác nhận?`).
+      2. Thẻ báo lỗi tạo video ở Automation (`Thử lại` · `Thủ công` · **`Xóa video lỗi`**).
+      3. Bước 6 Studio thủ công (`stage === "done"`, cả nhánh đạt QA **`Xóa video`** lẫn nhánh không đạt QA **`Xóa video lỗi`**).
+- **File tạo/sửa:** `AI-review-BE/services/worker/src/worker/api/{db.py,local_db.py,routes.py}`, `AI-review-BE/services/worker/tests/api/{fakes.py,test_delete_video_job.py}` (mới), `AI-review-BE/services/worker/tests/runner/fakes.py`, `AI-review-FE/src/app/api/p1/[...path]/route.ts`, `AI-review-FE/src/features/p1-local/{flow.tsx,local-p1.css}`, `memory.md`.
+- **Kết quả kiểm tra (sau chỉnh sửa cuối):**
+  - Backend `ruff check` & `ruff format --check` (6 file sửa/mới): **All checks passed! / already formatted**.
+  - Backend `pyright` (`db.py`, `local_db.py`, `routes.py`): **0 errors, 0 warnings, 0 informations**.
+  - Backend `pytest tests/api`: **97 passed in 1.06s** (`0 failed`).
+  - Frontend (`AI-review-FE`): `tsc --noEmit` (**exit 0**), `eslint` `src/app/api/p1` & `flow.tsx` (**0 errors**, 2 cảnh báo có sẵn tại `flow.tsx` 1396/1405), `corepack pnpm test` (**63 passed, 0 failed**).
+
+### 2026-12-10 (lần 14) — Sửa triệt để lỗi âm thanh rè/vỡ loa trên `stomp-typo` (và `swiss-lab`)
+- **Tóm tắt:**
+  - **Chẩn đoán thực tế trên 2 job `stomp-typo` (`26c67e8b` & `f548ebd9`):**
+    1. `elevenlabs_audio.py:_trim_and_normalize_oneshot` trước đây khuếch đại bất kỳ mẫu nào có `peak > 1e-4` lên `0.90` — khiến mẫu `perc_accent` lỗi gần im lặng (`peak=0.005`, `rms=0.000`) bị kéo gain **180x (+45 dB)** thành nhiễu nền rè nổ liên tục; đồng thời `duration_seconds=0.5` cho one-shot trống quá ngắn dễ ra mẫu lỗi.
+    2. `sfx.py:_render_clip` thiếu toàn bộ 13 loại trống/SFX của `stomp-typo` & `swiss-lab` (`bass_hit`, `stomp_kick`, `perc_hit`, `clap_hit`, `perc_accent`, `digital_tick`, `slash_cut`, `flash_impact`, `impact_tail`, `tech_kick`, `tech_clap`, `glitch_blip`, `synth_chord`), làm chế độ `default`/fallback rơi hết về `_synth_pop()` bắn hàng trăm tiếng pop chồng nhau ở 128 BPM.
+    3. `sfx.py:build_sfx_track` cắt cứng biên độ `max(-32767, min(32767, ...))` không có chuẩn hóa headroom khi 3–4 nhịp trống/SFX chồng cùng thời điểm, gây vỡ đỉnh sóng vuông (hard clipping).
+    4. `stomp_typo.py` & `swiss_lab.py` gắn bộ lọc `aecho=0.88:0.82:38:0.12` + tăng EQ nặng (`+2.5dB/+1.8dB`, `makeup=2`) tạo hiệu ứng lọc lược (comb-filter) rè kim loại trên nền trống 16th-note.
+  - **Cách sửa:**
+    - `elevenlabs_audio.py`: tăng `duration_seconds` lên `0.6–0.65s` cho các one-shot trống, loại bỏ (trả `None` để fallback sang synth sạch) mọi mẫu có `peak < 0.08` hoặc `rms < 0.004`, thêm fade-in `2ms` + fade-out `25ms`, và giới hạn trần gain chuẩn hóa `<= 3.0x` (đỉnh tối đa `0.82`).
+    - `sfx.py`: bổ sung đủ bộ tổng hợp trống/SFX sạch cho cả 13 loại Stomp & Swiss và thêm chuẩn hóa đỉnh tuyến tính (`peak > 0.88 -> scale = 0.88 / peak`) trong `build_sfx_track` để triệt tiêu hoàn toàn hard clipping.
+    - `stomp_typo.py` & `swiss_lab.py`: giảm nhẹ mật độ gain groove (`0.60`), bỏ `aecho` + EQ gắt, thay bằng chuỗi lọc sạch (`highpass=f=32, lowpass=f=15500, acompressor=threshold=-16dB:ratio=2.2:attack=8:release=110:makeup=1`).
+- **File tạo/sửa:** `AI-review-BE/services/worker/src/worker/render/{elevenlabs_audio.py,sfx.py,stomp_typo.py,swiss_lab.py}`, `AI-review-BE/services/worker/tests/test_stomp_audio_quality.py` (mới), `memory.md`.
+- **Kết quả kiểm tra (sau chỉnh sửa cuối):**
+  - Backend `ruff check` & `ruff format --check` (5 file sửa/mới): **All checks passed! / 5 files already formatted**.
+  - Backend `pyright` (4 file nguồn sửa): **0 errors, 0 warnings, 0 informations**.
+  - Backend `pytest tests/test_stomp_audio_quality.py tests/test_voiceover_mix.py`: **11 passed in 1.34s** (`0 failed`).
+- **Lưu ý còn mở:** Cần khởi động lại Backend Worker (`worker.api` + `worker.runner`) để áp dụng bản vá âm thanh mới cho lần dựng `stomp-typo` / `swiss-lab` tiếp theo.
+
+### 2026-12-10 (lần 13) — Chuyển ô `Âm thanh` sang Popover chọn đồng thời 2 phần độc lập (Giọng đọc + Nhạc/SFX) và giữ độc lập dưới Backend
+- **Tóm tắt:**
+  - **1. Frontend Popover chọn đồng thời 2 mục (`AudioConfigPopover`):**
+    - Tạo `AI-review-FE/src/features/studio/audio-config-popover.tsx` và style `.composer-audio-trigger` / `.composer-audio-popover` trong `AI-review-FE/src/app/studio.css` (dùng Popover API `popover="auto"` + CSS Anchor Positioning `@supports (position-area: block-end)` kèm fallback `@supports not` theo Modern Web Guidance).
+    - Trên thanh composer (`creator.tsx` & `flow.tsx`): vẫn chỉ chiếm **1 ô `Âm thanh` duy nhất** hiển thị tóm tắt cả 2 lựa chọn (VD: `ElevenLabs · Nhạc ElevenLabs`); bấm mở ra gồm 2 mục độc lập có dấu chọn (`✓`) riêng:
+      1. **Giọng đọc:** mặc định ElevenLabs (`auto`), 9 giọng ElevenLabs, 1 giọng Edge miễn phí (`vi-VN-HoaiMyNeural`), và tùy chọn **Không dùng giọng đọc (Chỉ nhạc + SFX)** cho 8 mẫu đặc biệt.
+      2. **Nhạc nền & SFX:** luôn hiển thị bên dưới với 2 lựa chọn **Nhạc + SFX · ElevenLabs** (`elevenlabs-fresh`) và **Nhạc + SFX · Mặc định** (`default`) — chọn giọng ở trên không làm mất lựa chọn ở dưới.
+    - Cập nhật `flow.tsx` (cả Automation lẫn Bước 4 Studio cho `modular-saas`, `stomp-typo`, `swiss-lab`) và `creator.tsx` luôn gửi độc lập cả `audio_mode` + `tts_voice` lẫn `sfx_source` + `use_elevenlabs_audio`.
+  - **2. Backend tôn trọng đồng thời cả Giọng đọc lẫn Nguồn nhạc/SFX:**
+    - `modular_saas.py`, `stomp_typo.py`, `swiss_lab.py`, `kinetic_promo.py`: bỏ ép tắt `use_elevenlabs_audio` khi `audio_mode="voiceover"`, chỉ tắt ElevenLabs SFX/BGM khi `sfx_source == "default"` (hoặc `use_elevenlabs_audio=False`), giúp người dùng kết hợp đồng thời giọng đọc ElevenLabs/Edge với Nhạc + SFX ElevenLabs hoặc Mặc định.
+- **File tạo/sửa:** `AI-review-FE/src/features/studio/audio-config-popover.tsx` (mới), `AI-review-FE/src/app/studio.css`, `AI-review-FE/src/features/studio/creator.tsx`, `AI-review-FE/src/features/p1-local/flow.tsx`, `AI-review-FE/tests/voice-template-capabilities.test.mjs`, `AI-review-BE/services/worker/src/worker/render/{modular_saas.py,stomp_typo.py,swiss_lab.py,kinetic_promo.py}`, `memory.md`.
+- **Kết quả kiểm tra (sau chỉnh sửa cuối):**
+  - Backend `ruff check` & `ruff format --check` (4 file sửa): **All checks passed! / 4 files already formatted**; `pyright`: **0 errors, 0 warnings, 0 informations**; `pytest tests/test_voiceover_mix.py`: **7 passed** (`0.68s`).
+  - Frontend (`AI-review-FE`): `tsc --noEmit` (**exit 0**), `eslint` 4 file sửa/mới (**0 errors**, 2 cảnh báo có sẵn tại `flow.tsx` 1393/1402), `corepack pnpm test` (**63 passed, 0 failed**).
+
+### 2026-12-10 (lần 12) — Gộp `Giọng đọc` vào chung 1 dropdown `Âm thanh`, mặc định ElevenLabs & giữ duy nhất 1 giọng Edge miễn phí
+- **Tóm tắt:**
+  - `AI-review-FE/src/features/studio/model.ts`: bỏ `vi-VN-NamMinhNeural` khỏi `videoVoices` — chỉ giữ `"auto"` (`Mặc định hệ thống (ElevenLabs)`), 9 giọng ElevenLabs (`el:*`) và duy nhất **1 giọng Edge miễn phí** (`vi-VN-HoaiMyNeural`); đổi fallback migrate giọng cũ trong `parseStudio` sang `"auto"`.
+  - `AI-review-FE/src/features/p1-local/flow.tsx` & `AI-review-FE/src/features/studio/creator.tsx`: gộp 2 ô `Âm thanh` + `Giọng đọc` thành **1 dropdown `Âm thanh` duy nhất** với `<optgroup label="Giọng đọc + Nhạc">` (chứa `videoVoices`, mặc định `voice:auto` ElevenLabs) và `<optgroup label="Chỉ nhạc + SFX">` (`Nhạc + SFX · ElevenLabs`, `Nhạc + SFX · Mặc định`) cho cả 8 mẫu toggleable (`modular-saas`, `stomp-typo`, `swiss-lab`, `kinetic-promo`, `modular-composer`, `explainer-host`, `brand-ribbon`, `light-grunge`) ở thanh Automation, trang chủ Creator và Bước 4 Studio thủ công (3 mẫu mới); 9 mẫu classic dùng cùng 1 ô `Âm thanh` chọn trực tiếp từ `videoVoices`; `music-mv` giữ badge `Nhạc AI / Upload`. Đổi fallback `resolvedVoice` ở `flow.tsx` sang `"auto"` và cập nhật mô tả `modular-saas` trong `TEMPLATE_CATALOG`.
+  - `AI-review-FE/tests/voice-template-capabilities.test.mjs`: bổ sung test kiểm tra `videoVoices` mặc định `"auto"` + giữ đúng 1 giọng Edge (`vi-VN-HoaiMyNeural`) và kiểm tra dropdown `Âm thanh` gộp chung `voice:` / `music-sfx:`.
+- **File sửa:** `AI-review-FE/src/features/studio/{model.ts,creator.tsx}`, `AI-review-FE/src/features/p1-local/flow.tsx`, `AI-review-FE/tests/voice-template-capabilities.test.mjs`, `memory.md`.
+- **Kết quả kiểm tra (sau chỉnh sửa cuối):**
+  - Frontend (`AI-review-FE`): `tsc --noEmit` (với `--max-old-space-size=4096`, **exit 0**), `eslint` 4 file sửa (**0 errors**, 2 cảnh báo có sẵn tại `flow.tsx` 1392/1401), `corepack pnpm test` (**63 passed, 0 failed**).
+
+### 2026-12-10 (lần 11) — Bật tùy chọn **Giọng đọc + Nhạc** (mặc định ElevenLabs) & bộ chọn **Giọng đọc** cho đủ 8 mẫu đặc biệt (trừ `music-mv`)
+- **Tóm tắt:**
+  - **1. Backend hỗ trợ voiceover cho `modular-saas`, `stomp-typo`, `swiss-lab`:**
+    - Tạo module dùng chung `worker/render/voiceover_mix.py` gồm `extract_voiceover_segments` (trích lời đọc M2 hoặc fallback text từ scene; giữ Hook + CTA + phần giữa vừa ngân sách cho các nhịp ngắn `< 28s`), `synthesize_timeline_voiceover` (ưu tiên `synthesize_continuous`, fallback ghép đoạn FFmpeg 48kHz stereo) và `mix_voiceover_over_bed` (`sidechaincompress` tự giảm âm nhạc/SFX nền).
+    - Nối tham số `tts: Synthesizer | None = None` từ `ffmpeg.py:_render_video_impl` vào `render_modular_saas`, `render_stomp_typo` và `render_swiss_lab`. Khi `audio_mode="voiceover"`, 3 renderer tự tổng hợp giọng đọc, co giãn nhẹ thời lượng cảnh nếu giọng dài hơn timeline gốc, tắt `vocal_tag` chồng lên lời thoại và trộn tự giảm âm nền (`tts_provider`, `audio_mode="voiceover"` trong manifest).
+  - **2. Frontend mở chọn giọng đọc & đặt mặc định `Giọng đọc + Nhạc` cho đủ 8 mẫu (ngoại trừ `music-mv`):**
+    - `modular-config.ts`: bật `usesTtsVoice: true` và `audioModeToggle: true` cho `"modular-saas"`, `"stomp-typo"`, `"swiss-lab"` (cùng với `kinetic-promo`, `modular-composer`, `explainer-host`, `brand-ribbon`, `light-grunge` là đủ **8 mẫu**; giữ nguyên `music-mv` `usesTtsVoice: false`).
+    - `flow.tsx` & `creator.tsx`: đổi mặc định `kineticAudioMode` / `p1AudioMode` sang `"voiceover"`, đưa option `Giọng đọc + Nhạc` lên đầu danh sách `Âm thanh` (trên `Nhạc + SFX · ElevenLabs` và `Nhạc + SFX · Mặc định`) để ô chọn `Giọng đọc` (`videoVoices` ElevenLabs/Edge) hiển thị sẵn ngay cạnh; bỏ danh sách loại trừ 5 mẫu cũ khi gửi `tts_voice`, chỉ bật `use_elevenlabs_audio`/`sfx_source` khi ở chế độ `music-sfx`, truyền `audio_mode` cho `modular-saas`/`stomp-typo`/`swiss-lab`, và thêm mục `Chế độ âm thanh` + `Giọng đọc` vào Bước 4 Studio thủ công cho cả 3 mẫu.
+    - `model.ts`: cập nhật mô tả `modular-saas` (bỏ chữ `không TTS`).
+  - **3. Tests bổ sung:** `tests/test_voiceover_mix.py` (7 tests) và `AI-review-FE/tests/voice-template-capabilities.test.mjs` (2 tests).
+- **File tạo/sửa:** `AI-review-BE/services/worker/src/worker/render/voiceover_mix.py` (mới), `AI-review-BE/services/worker/src/worker/render/{ffmpeg.py,modular_saas.py,stomp_typo.py,swiss_lab.py}`, `AI-review-BE/services/worker/tests/test_voiceover_mix.py` (mới), `AI-review-FE/src/features/p1-local/{modular-config.ts,flow.tsx}`, `AI-review-FE/src/features/studio/{creator.tsx,model.ts}`, `AI-review-FE/tests/voice-template-capabilities.test.mjs` (mới), `memory.md`.
+- **Kết quả kiểm tra (sau chỉnh sửa cuối):**
+  - Backend `ruff check` & `ruff format --check` (6 file nguồn/test sửa & tạo mới): **All checks passed! / already formatted**.
+  - Backend `pyright` (5 file nguồn sửa & tạo mới): **0 errors, 0 warnings, 0 informations**.
+  - Backend `pytest tests/test_voiceover_mix.py tests/runner/test_local_video.py tests/test_demo_clips.py`: **47 passed in 94.65s (0:01:34)** (`0 failed`).
+  - Frontend (`AI-review-FE`): `tsc --noEmit` (với `--max-old-space-size=4096`, **exit 0**), `eslint` 5 file sửa/mới (**0 errors**, 2 cảnh báo có sẵn tại `flow.tsx` 1392/1401), `corepack pnpm test` (**62 passed, 0 failed**).
+- **Lưu ý còn mở:** Cần khởi động lại Backend Worker (`worker.api` + `worker.runner`) và tải lại giao diện FE để áp dụng tùy chọn giọng đọc mới cho `modular-saas`, `stomp-typo`, `swiss-lab` (9 mẫu classic còn lại vẫn luôn bật ElevenLabs TTS; riêng `music-mv` giữ chế độ bài hát vocal).
+
 ### 2026-12-10 (lần 10) — Việt hóa/đa ngôn ngữ nhãn giao diện render & FE Studio preview (5 ngôn ngữ), sửa ô vuông ký tự Hindi và tăng thời lượng kịch bản lên ~42–55s
 - **Tóm tắt:**
   - **1. Loại bỏ nhãn UI tiếng Việt bị dính khi chọn ngôn ngữ khác (`vi` / `en` / `zh` / `hi` / `es`) & sửa lỗi font mũi tên tiếng Hindi:**

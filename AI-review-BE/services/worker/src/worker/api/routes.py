@@ -749,6 +749,35 @@ def cancel_job(job_id: UUID, who: AnyoneDep, db: Db) -> Any:
     return _one(rows, "job")
 
 
+@router.delete("/jobs/{job_id}", status_code=204)
+def delete_job(job_id: UUID, who: AnyoneDep, db: Db, settings: SettingsDep) -> Response:
+    """Xóa một job `video` đã xong hoặc lỗi (dọn cả bản ghi DB, file MP4 cục bộ và Storage)."""
+    job = _one(
+        _read(db, who, "generation_jobs", {"id": f"eq.{job_id}", "select": JOB_COLUMNS}), "job"
+    )
+    if job.get("job_type") != "video":
+        raise ApiError(409, "chỉ hỗ trợ xóa job video")
+    if job.get("status") not in {"completed", "failed", "cancelled"}:
+        raise ApiError(409, "video đang chạy; hãy dừng trước khi xóa")
+
+    manifest = job.get("result_manifest") or {}
+    video_objects: list[str] = []
+    if manifest.get("storage_bucket") == RENDERED_VIDEOS_BUCKET and manifest.get("storage_path"):
+        video_objects.append(str(manifest["storage_path"]))
+
+    _db_call(db.delete, "generation_jobs", {"id": f"eq.{job_id}"})
+
+    storage = make_storage(settings)
+    if storage is not None and video_objects:
+        storage.delete_objects(RENDERED_VIDEOS_BUCKET, video_objects)
+
+    video_root = Path(settings.video_output_dir).resolve()
+    target = (video_root / str(job_id)).resolve()
+    if target.parent == video_root and target.is_dir():
+        shutil.rmtree(target, ignore_errors=True)
+    return Response(status_code=204)
+
+
 @router.get("/jobs/{job_id}/video")
 def get_job_video(
     job_id: UUID,

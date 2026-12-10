@@ -2013,19 +2013,19 @@ def _render_video_impl(
         return RenderResult(video=kp_video, manifest=kp_manifest)
     if req_template == "modular-saas":
         try:
-            ms_video, ms_manifest = render_modular_saas(script, options, output_dir, settings)
+            ms_video, ms_manifest = render_modular_saas(script, options, output_dir, settings, tts)
         except (ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             raise RenderError(str(exc)) from exc
         return RenderResult(video=ms_video, manifest=ms_manifest)
     if req_template == "stomp-typo":
         try:
-            st_video, st_manifest = render_stomp_typo(script, options, output_dir, settings)
+            st_video, st_manifest = render_stomp_typo(script, options, output_dir, settings, tts)
         except (ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             raise RenderError(str(exc)) from exc
         return RenderResult(video=st_video, manifest=st_manifest)
     if req_template == "swiss-lab":
         try:
-            sw_video, sw_manifest = render_swiss_lab(script, options, output_dir, settings)
+            sw_video, sw_manifest = render_swiss_lab(script, options, output_dir, settings, tts)
         except (ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             raise RenderError(str(exc)) from exc
         except Exception as exc:  # noqa: BLE001
