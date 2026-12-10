@@ -95,6 +95,23 @@ def build_system_prompt(
     norm_lang = normalize_language(language)
     if norm_lang != "vi":
         rendered += "\n\n" + script_language_prompt_rule(norm_lang, for_m2_schema=True)
+    requested_cta = (inp.get("content_context") or {}).get("cta")
+    if isinstance(requested_cta, dict):
+        req_text = requested_cta.get("text")
+        if isinstance(req_text, str) and req_text.strip():
+            quoted_cta = _dump(req_text)
+            dest_rule = (
+                f" và `cta.destination` bằng `{_dump(requested_cta.get('destination'))}`"
+                if "destination" in requested_cta
+                else ""
+            )
+            rendered += (
+                "\n\nBẢO TOÀN CTA NGƯỜI DÙNG (BẮT BUỘC TUYỆT ĐỐI): "
+                f"Phải sao chép nguyên văn từng ký tự chuỗi {quoted_cta} (kể cả dấu câu cuối, "
+                "không dịch sang ngôn ngữ khác, không thêm/bớt ký tự hoặc đổi cách diễn đạt) vào "
+                f"`cta.text`{dest_rule}, đồng thời đặt đúng nguyên văn chuỗi đó làm đoạn kết của "
+                'cảnh cuối có `role: "cta"` trong `narration_segments`.'
+            )
     return rendered
 
 

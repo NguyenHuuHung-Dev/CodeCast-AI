@@ -646,7 +646,42 @@ function suggestedProductDescription(data: Json): string {
   return `${productName} cung cấp ${joined.charAt(0).toLocaleLowerCase("vi")}${joined.slice(1)}`.slice(0, 900);
 }
 
-function defaultProductCta(productName: string, websiteUrl: string): { text: string; destination: string | null } | undefined {
+const DEFAULT_CTA_TEMPLATES: Record<
+  string,
+  { both: (n: string, d: string) => string; domain: (d: string) => string; name: (n: string) => string }
+> = {
+  vi: {
+    both: (n, d) => `Xem thêm thông tin về ${n} tại ${d}.`,
+    domain: d => `Xem thêm thông tin tại ${d}.`,
+    name: n => `Xem thêm thông tin về ${n}.`,
+  },
+  en: {
+    both: (n, d) => `Learn more about ${n} at ${d}.`,
+    domain: d => `Learn more at ${d}.`,
+    name: n => `Learn more about ${n}.`,
+  },
+  zh: {
+    both: (n, d) => `在 ${d} 了解更多关于 ${n} 的信息。`,
+    domain: d => `在 ${d} 了解更多信息。`,
+    name: n => `了解更多关于 ${n} 的信息。`,
+  },
+  hi: {
+    both: (n, d) => `${d} पर ${n} के बारे में और जानें।`,
+    domain: d => `${d} पर और जानें।`,
+    name: n => `${n} के बारे में और जानें।`,
+  },
+  es: {
+    both: (n, d) => `Más información sobre ${n} en ${d}.`,
+    domain: d => `Más información en ${d}.`,
+    name: n => `Más información sobre ${n}.`,
+  },
+};
+
+function defaultProductCta(
+  productName: string,
+  websiteUrl: string,
+  language?: string,
+): { text: string; destination: string | null } | undefined {
   const cleanName = productName.trim();
   let domain = "";
   let cleanUrl = "";
@@ -657,14 +692,16 @@ function defaultProductCta(productName: string, websiteUrl: string): { text: str
       cleanUrl = parsed.origin + (parsed.pathname === "/" ? "" : parsed.pathname);
     }
   } catch {}
+  const lang = (language ?? "vi").trim().toLowerCase().slice(0, 2);
+  const tpl = DEFAULT_CTA_TEMPLATES[lang] ?? DEFAULT_CTA_TEMPLATES.vi;
   if (cleanName && domain && cleanName.toLowerCase() !== domain.toLowerCase()) {
-    return { text: `Xem thêm thông tin về ${cleanName} tại ${domain}.`, destination: cleanUrl || null };
+    return { text: tpl.both(cleanName, domain), destination: cleanUrl || null };
   }
   if (domain) {
-    return { text: `Xem thêm thông tin tại ${domain}.`, destination: cleanUrl || null };
+    return { text: tpl.domain(domain), destination: cleanUrl || null };
   }
   if (cleanName) {
-    return { text: `Xem thêm thông tin về ${cleanName}.`, destination: null };
+    return { text: tpl.name(cleanName), destination: null };
   }
   return undefined;
 }
@@ -1810,7 +1847,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         allowed_use: asset.allowed_use,
         rights_basis: asset.rights_basis,
       }));
-      const ctaContext = defaultProductCta(pkbName, cleanUrl);
+      const ctaContext = defaultProductCta(pkbName, cleanUrl, resolvedScriptLang);
       const cap = templateCapability(tpl);
       const capturedImageIds = captured
         .filter(asset => !isVideoAsset(asset) && Boolean(text(asset.asset_id)))
@@ -3248,7 +3285,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
         allowed_use: asset.allowed_use,
         rights_basis: asset.rights_basis,
       }));
-      const ctaContext = defaultProductCta(name, url || session.url || "");
+      const ctaContext = defaultProductCta(name, url || session.url || "", effectiveScriptLanguage);
       const generated = await post<Json>(`products/${session.productId}/scripts/generate`, {
         knowledge_version: version,
         idempotency_key: idempotency("script"),
@@ -3284,7 +3321,7 @@ export function LocalP1Flow({ onReset }: { onReset?: () => void }) {
     clearError(); setBusy(true);
     try {
       setStatus("AI đang tạo revision mới theo phản hồi; bản cũ vẫn được giữ nguyên…");
-      const ctaContext = defaultProductCta(name, url || session.url || "");
+      const ctaContext = defaultProductCta(name, url || session.url || "", effectiveScriptLanguage);
       const generated = await post<Json>(`products/${session.productId}/scripts/generate`, {
         knowledge_version: session.pkbVersion,
         idempotency_key: idempotency("script-revision"),

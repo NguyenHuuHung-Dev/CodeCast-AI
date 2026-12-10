@@ -26,6 +26,7 @@ import os
 import re
 import sys
 from collections.abc import Mapping
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -171,6 +172,86 @@ class _Attempt:
         }
 
 
+def _align_requested_cta(
+    script: dict[str, Any], inp: dict[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """Đồng bộ `cta` theo đúng `content_context.cta` nếu LLM dịch/đổi dấu câu (không sửa `raw`)."""
+    requested_cta = (inp.get("content_context") or {}).get("cta")
+    if not isinstance(requested_cta, dict) or not isinstance(script.get("cta"), dict):
+        return script, []
+
+    warnings: list[str] = []
+    out = dict(script)
+    cta = deepcopy(script["cta"])
+    out["cta"] = cta
+
+    req_text = requested_cta.get("text")
+    if isinstance(req_text, str) and req_text and cta.get("text") != req_text:
+        old_text = cta.get("text") if isinstance(cta.get("text"), str) else ""
+        cta["text"] = req_text
+        warnings.append("worker_enforced_requested_cta")
+
+        scenes = out.get("scenes")
+        if (
+            isinstance(scenes, list)
+            and scenes
+            and isinstance(scenes[-1], dict)
+            and scenes[-1].get("role") == "cta"
+        ):
+            scenes_copy = deepcopy(scenes)
+            out["scenes"] = scenes_copy
+            last_scene = scenes_copy[-1]
+            segs = last_scene.get("narration_segments")
+            if isinstance(segs, list) and segs:
+                spoken = " ".join(
+                    " ".join(str(s.get("text", "")).split()) for s in segs if isinstance(s, dict)
+                ).strip()
+                req_norm = " ".join(req_text.split())
+                if spoken != req_norm and not spoken.endswith(" " + req_norm):
+                    last_seg = segs[-1]
+                    if isinstance(last_seg, dict):
+                        last_norm = " ".join(str(last_seg.get("text", "")).split())
+                        old_norm = " ".join(old_text.split())
+                        last_seg_id = last_seg.get("segment_id")
+                        claims = last_scene.get("claims") or []
+                        referenced_by_claim = any(
+                            isinstance(c, dict) and last_seg_id in (c.get("segment_ids") or [])
+                            for c in claims
+                        )
+                        if old_norm and last_norm == old_norm:
+                            last_seg["text"] = req_text
+                        elif old_norm and last_norm.endswith(" " + old_norm):
+                            last_seg["text"] = last_norm[: -len(old_norm)] + req_text
+                        elif not referenced_by_claim:
+                            last_seg["text"] = req_text
+                        else:
+                            scene_id = last_scene.get("scene_id") or "s99"
+                            segs.append(
+                                {
+                                    "segment_id": f"{scene_id}-u{len(segs) + 1:02d}",
+                                    "text": req_text,
+                                }
+                            )
+            if old_text and last_scene.get("subtitle_text") == old_text:
+                last_scene["subtitle_text"] = req_text
+            vp = last_scene.get("visual_plan")
+            if (
+                old_text
+                and isinstance(vp, dict)
+                and vp.get("kind") == "text_card"
+                and vp.get("text") == old_text
+            ):
+                vp["text"] = req_text
+
+    if "destination" in requested_cta and cta.get("destination") != requested_cta.get(
+        "destination"
+    ):
+        cta["destination"] = requested_cta.get("destination")
+        warnings.append("worker_enforced_requested_cta_destination")
+
+    return out, warnings
+
+
 def _evaluate(raw: dict[str, Any], inp: dict[str, Any]) -> _Attempt:
     warnings: list[str] = []
     script = dict(raw)
@@ -178,6 +259,8 @@ def _evaluate(raw: dict[str, Any], inp: dict[str, Any]) -> _Attempt:
         if name in script:
             script.pop(name)
             warnings.append(f"llm_filled_worker_field:{name}")
+    script, cta_warnings = _align_requested_cta(script, inp)
+    warnings += cta_warnings
     prepared, audit = prepare_kinds(script, inp)  # chỉ `kind`; raw giữ nguyên
     schema = schema_errors(SCRIPT_SCHEMA, prepared)
     content = [] if schema else content_errors(prepared, inp)
@@ -189,8 +272,10 @@ def _feedback(
     att: _Attempt,
     qa: list[dict[str, Any]],
     narration_range: tuple[int, int] = SYLLABLE_RANGE,
+    *,
+    inp: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    fb = validator_feedback(att.schema_errors, att.content_errors)
+    fb = validator_feedback(att.schema_errors, att.content_errors, inp=inp)
     if att.syllables is not None:
         fb += syllable_feedback(att.syllables, narration_range)
     return fb + list(qa)
@@ -244,9 +329,9 @@ async def generate_script(
     final = first
     warnings = list(first.warnings)
     feedback = (
-        _feedback(first, qa, narration_range)
+        _feedback(first, qa, narration_range, inp=inp)
         if norm_lang == "vi"
-        else validator_feedback(first.schema_errors, first.content_errors) + list(qa)
+        else validator_feedback(first.schema_errors, first.content_errors, inp=inp) + list(qa)
     )
     stages["feedback"] = feedback
 

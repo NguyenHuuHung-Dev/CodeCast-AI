@@ -94,7 +94,7 @@ class Settings(BaseModel):
     # `failed` với lỗi rõ.
     job_cost_limit_usd: float | None = None
     http_timeout_s: float = 15.0
-    script_generation_timeout_s: float = 120.0
+    script_generation_timeout_s: float = 300.0
     # Bộ chạy job (`python -m worker.runner`): thư mục lưu markdown trang crawl, chu kỳ hỏi hàng
     # đợi, số lần chạy tối đa mỗi job (kể cả lần đầu), thời gian chờ cơ sở giữa các lần retry.
     page_store_dir: str = "./data/pages"
@@ -156,7 +156,7 @@ class Settings(BaseModel):
             job_cost_limit_usd=float(limit) if limit else None,
             http_timeout_s=float(env.get("WORKER_HTTP_TIMEOUT_S", "15") or 15),
             script_generation_timeout_s=max(
-                1.0, _float_env(env, "SCRIPT_GENERATION_TIMEOUT_S", 120.0)
+                1.0, _float_env(env, "SCRIPT_GENERATION_TIMEOUT_S", 300.0)
             ),
             page_store_dir=env.get("WORKER_PAGE_STORE_DIR", "").strip() or "./data/pages",
             runner_poll_interval_s=float(env.get("RUNNER_POLL_INTERVAL_S", "5") or 5),

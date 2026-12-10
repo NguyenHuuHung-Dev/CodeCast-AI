@@ -98,6 +98,59 @@ Worker hỗ trợ tách riêng cả model lẫn API key cho M1 và M2 qua `LLMSe
 
 ## 2. Nhật ký công việc đã làm (Session Log)
 
+### 2026-12-10 (lần 7) — Cho phép đóng gói trực tiếp phiên đăng nhập Chrome thật ở đường dẫn như `/apps` mà không bị `robots_disallow` chặn
+- **Tóm tắt:**
+  - **Nguyên nhân:** `Crawl4AICrawlStep.__call__` (`worker/runner/steps.py`) khi thấy `authenticated-page.txt` vẫn bọc qua `crawl_product(...)`, nên hệ thống vẫn tải `robots.txt` công khai và báo `robots_disallow` khi người dùng chủ động mở các đường dẫn ứng dụng sau đăng nhập (như `https://aistudio.google.com/apps`).
+  - **Khắc phục (`worker/runner/steps.py`):** Thêm `_crawl_result_from_authenticated_capture` để đóng gói trực tiếp `authenticated-page.txt` (kèm `final_url` từ `captured-media/metadata.json` nếu có) qua `LocalPageStore` thành `CrawlResult` với `robots_rule="authenticated_session"` mà không gọi crawler công khai `crawl_product`; vẫn giữ nguyên kiểm tra `normalize_product_url` (chống SSRF) và từ chối nội dung rỗng (`NO_CONTENT`). Luồng crawl công khai khi chưa có `authenticated-page.txt` giữ nguyên kiểm tra `robots.txt` nghiêm ngặt.
+- **File sửa:** `AI-review-BE/services/worker/src/worker/runner/steps.py`, `AI-review-BE/services/worker/tests/runner/test_steps.py`, `memory.md`.
+- **Kết quả kiểm tra:**
+  - `ruff check` & `ruff format --check` trên `steps.py` và `test_steps.py`: **All checks passed! / 2 files already formatted**.
+  - `pyright src/worker/runner/steps.py`: **0 errors, 0 warnings, 0 informations**.
+  - `pytest tests/runner/test_steps.py tests/runner/test_runner.py tests/m1/test_service.py tests/m1/test_firecrawl.py`: **75 passed, 0 failed** (trong 2.07s).
+- **Lưu ý còn mở:** Cần khởi động lại Job Runner (`worker.runner`) để áp dụng thay đổi mới.
+
+### 2026-12-10 (lần 6) — Sửa lỗi highlight phụ đề ASS trễ/lệch nhịp so với giọng đọc (CJK/URL/số/dấu câu)
+- **Tóm tắt:**
+  - **Nguyên nhân:** `_caption_chunks` chỉ tách từ theo khoảng trắng (`text.split()`), làm cả câu tiếng Trung dài bị gộp thành 1–2 token; đồng thời `_caption_chunk_spans` và `_align_chunk_word_timings` bỏ qua nội dung `WordTiming.text` mà chia đều theo tỷ lệ số token và đếm cả dấu câu rời (`{"text": "."}`), gây lệch nhịp highlight tới 2–4 giây (đặc biệt trên video tiếng Trung/CJK có URL/tên tiếng Anh hoặc khi TTS đọc tách số/dấu câu).
+  - **Khắc phục (`worker/render/ffmpeg.py`):**
+    - Thêm `_tokenize_caption_text` (giữ nguyên khoảng trắng gốc qua `(sep_before, token)`, tách cụm 2 chữ CJK liên tiếp không chèn khoảng trắng giả, giữ nguyên cụm Latin/số/URL như `aistudio.google.com` hay `100%`, gắn dấu câu đóng vào token đứng trước) và `_chunk_caption_tokens` (tách cụm hiển thị theo giới hạn trực quan và ưu tiên ngắt đúng dấu câu CJK).
+    - Thêm `_align_tokens_to_word_timings`: lọc bỏ `WordTiming` chỉ chứa dấu câu, đối chiếu chuỗi ký tự hiển thị với chuỗi `WordTiming.text` qua `difflib.SequenceMatcher` + nội suy tuyến tính cho các phần mở rộng (như `100%` ↔ `một trăm phần trăm`), ánh xạ chính xác mốc `start_s`/`end_s` của từng token và từng cụm phụ đề trong `_ass(...)`.
+    - Cập nhật kiểm tra khớp độ dài `subtitle_text` vs `narration` trong `render_video` sang `_tokenize_caption_text(...)` để xử lý đúng cả CJK.
+- **File sửa:** `AI-review-BE/services/worker/src/worker/render/ffmpeg.py`, `AI-review-BE/services/worker/tests/runner/test_local_video.py`, `memory.md`.
+- **Kết quả kiểm tra:**
+  - `ruff check` & `ruff format --check` trên `src/worker/render/ffmpeg.py` và `tests/runner/test_local_video.py`: **All checks passed! / 2 files already formatted**.
+  - `pyright src/worker/render/ffmpeg.py`: **0 errors, 0 warnings, 0 informations**.
+  - `pytest tests/runner/test_local_video.py`: **28 passed, 0 failed** (trong 94.69s, gồm 2 test mới kiểm tra câu tiếng Trung có URL/Latin và câu tiếng Việt có `100%` + dấu chấm rời).
+  - Đối chiếu thực tế với `audio/full.json` của job `072da05c-a87d-47b6-bb56-fdcc7a587fef` và kiểm tra 3 khung hình render từ FFmpeg (`打开`, `Playground，`, `aistudio.google.com`): timestamp highlight khớp sát từng token trong `WordTiming` và hiển thị cân đối không khoảng trắng thừa.
+- **Lưu ý còn mở:** Cần khởi động lại Job Runner (`worker.runner`) nếu đang chạy sẵn để nhận mã render mới.
+
+### 2026-12-10 (lần 5) — Khắc phục dứt điểm lỗi `cta.text không giữ nguyên nội dung người dùng cung cấp` & bổ sung log chẩn đoán M2
+- **Tóm tắt:**
+  - **Frontend (`flow.tsx`):** Đồng bộ `defaultProductCta(productName, websiteUrl, language?)` theo đủ 5 ngôn ngữ kịch bản (`vi`, `en`, `zh`, `hi`, `es`, mặc định `vi`) và truyền ngôn ngữ kịch bản tại cả 3 điểm gọi trong Automation & Thủ công, tránh gửi `cta.text` tiếng Việt khi chạy ngôn ngữ khác.
+  - **Prompt & Repair (`worker/m2/prompt.py`, `worker/m2/repair.py`):** Bổ sung chỉ thị `BẢO TOÀN CTA NGƯỜI DÙNG` ngay sau quy tắc ngôn ngữ trong `build_system_prompt` khi có `content_context.cta.text`; mở rộng `validator_feedback(..., inp=...)` để trích dẫn nguyên văn `requested_cta.text` khi lỗi `cta.text` / kết câu cảnh `cta` xuất hiện.
+  - **Cơ chế tự đồng bộ CTA an toàn (`worker/m2/generate.py`):** Thêm `_align_requested_cta` trong `_evaluate` (giữ nguyên `raw` trong `stages` và giữ nguyên kiểm tra nghiêm ngặt ở `validate.py`): khi LLM làm lệch dấu chấm/diễn đạt lại `cta.text` hoặc `cta.destination`, tự khôi phục đúng `content_context.cta` và đồng bộ đoạn kết cảnh cuối `role: "cta"` (giữ nguyên claim nếu segment cuối gắn claim bằng cách nối thêm segment mới), kèm cảnh báo `worker_enforced_requested_cta` / `worker_enforced_requested_cta_destination`.
+  - **Log chẩn đoán (`worker/api/generator.py`):** Thêm `log.warning(...)` ghi `error_code`, `language`, `errors`, `requested_cta`, `initial_cta`, `repair_cta` khi sinh kịch bản M2 thất bại.
+- **File sửa:** `AI-review-FE/src/features/p1-local/flow.tsx`, `AI-review-BE/services/worker/src/worker/m2/prompt.py`, `AI-review-BE/services/worker/src/worker/m2/repair.py`, `AI-review-BE/services/worker/src/worker/m2/generate.py`, `AI-review-BE/services/worker/src/worker/api/generator.py`, `AI-review-BE/services/worker/tests/m2/test_generate.py`, `AI-review-BE/services/worker/tests/m2/test_repair.py`, `memory.md`.
+- **Kết quả kiểm tra:**
+  - Backend: `ruff check` & `ruff format --check` trên 6 file Python đã sửa (**pass**, 6 files formatted); `pyright` trên 4 module nguồn (**0 errors, 0 warnings, 0 informations**); `pytest tests/m2 tests/api/test_generate_script.py` (**142 passed, 0 failed** trong 2.09s).
+  - Frontend: `tsc --noEmit` (**0 errors**), `eslint src/features/p1-local/flow.tsx` (**0 errors**, còn 2 warning `exhaustive-deps` có sẵn), `corepack pnpm test` (**60 passed, 0 failed**).
+- **Lưu ý còn mở:** Cần khởi động lại Backend Worker API & Frontend nếu đang chạy sẵn để nhận bản sửa mới.
+
+### 2026-12-10 (lần 4) — Tăng giới hạn sinh kịch bản lên 5 phút & sửa lỗi phụ đề ASS bị lệch/che màu nền
+- **Tóm tắt:**
+  - **Tăng timeout mặc định sinh kịch bản lên 300 giây (5 phút):**
+    - Đổi mặc định `script_generation_timeout_s` trong `Settings` và `Settings.from_env` (`SCRIPT_GENERATION_TIMEOUT_S`) từ `120.0` lên `300.0`; cập nhật `.env.example`, `p1-api-runtime-notes.md` và `tests/test_settings.py`.
+  - **Sửa lỗi nền phụ đề `BorderStyle=3` bị lệch và đè vệt tối trong `worker/render/ffmpeg.py` (`_ass`, `_highlight_ass`):**
+    - Nguyên nhân: Đổi `\3c` / `\rCaption` ngay trong một dòng `Caption` dùng `BorderStyle=3` khiến `libass` tách dòng thành nhiều run và vẽ hộp đệm `Outline=caption_pad` nối tiếp từ trái sang phải, làm hộp nền tối của cụm chữ phía sau đè lên nửa phải ô highlight màu vàng của từ đang đọc (kèm khoảng trắng thừa `" {esc} "` gây lệch).
+    - Khắc phục: Thêm 2 style đồng hành khớp hệt thông số font/căn lề với `Caption` là `CaptionHL` (`BorderStyle=3`, `xbord`/`ybord` gọn cho ô highlight) và `CaptionText` (`BorderStyle=1`, không hộp). Đưa `Badge` lên Layer 5; tách Layer 3 (`Caption`) vẽ **1 run hộp nền liền mạch duy nhất** và Layer 4 (`CaptionHL` cho `highlight-box`, `CaptionText` cho `karaoke-pop` & fallback có hộp nền) vẽ chữ/pill nổi phía trên (ẩn prefix/suffix ở `CaptionHL` bằng `\1a&HFF&\3a&HFF&\4a&HFF&`, bỏ khoảng trắng thừa quanh từ đang đọc, và thêm `reset_style` cho `_highlight_ass` tránh `\rCaption` bật lại `BorderStyle=3`).
+- **File sửa:** `AI-review-BE/services/worker/src/worker/settings.py`, `AI-review-BE/services/worker/.env.example`, `AI-review-BE/docs/specs/p1-api-runtime-notes.md`, `AI-review-BE/services/worker/src/worker/render/ffmpeg.py`, `AI-review-BE/services/worker/tests/test_settings.py`, `AI-review-BE/services/worker/tests/runner/test_local_video.py`, `memory.md`.
+- **Kết quả kiểm tra:**
+  - `ruff check` và `ruff format --check` trên các file Python đã sửa: **All checks passed! / 4 files already formatted**.
+  - `pyright src/worker/settings.py src/worker/render/ffmpeg.py`: **0 errors, 0 warnings, 0 informations**.
+  - `pytest tests/test_settings.py tests/api/test_generate_script.py tests/runner/test_local_video.py`: **57 passed, 0 failed** (88.30s).
+  - Kiểm tra ảnh render thực tế qua FFmpeg từ hàm `_ass(...)` (16:9 `offset-shadow-lite`, `offset-shadow`, `social-media`, `review-pro` và 9:16 xuống 2 dòng): ô highlight vàng/accent cân đối, không bị vệt tối đè hay cắt dấu tiếng Việt.
+- **Lưu ý còn mở:** Chưa chạy lại toàn bộ `pytest` ngoài 3 bộ test trọng tâm trên; cần khởi động lại worker API nếu đang chạy sẵn để nhận mặc định 300s mới.
+
 ### 2026-12-10 — Kiểm tra contract URL sản phẩm trùng (NOTE-05)
 - Bổ sung test chế độ local trả sản phẩm cũ và mô tả sự khác biệt 200 local / 409 chế độ khác; không đổi hành vi API.
 

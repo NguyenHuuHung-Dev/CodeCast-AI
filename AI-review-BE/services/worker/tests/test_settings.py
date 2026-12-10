@@ -4,13 +4,13 @@ from worker.settings import CostLimitExceededError, MissingConfigError, Settings
 
 
 def test_script_generation_timeout_is_configurable() -> None:
-    assert Settings.from_env({}).script_generation_timeout_s == 120
+    assert Settings.from_env({}).script_generation_timeout_s == 300
     assert (
         Settings.from_env({"SCRIPT_GENERATION_TIMEOUT_S": "240"}).script_generation_timeout_s == 240
     )
     assert (
         Settings.from_env({"SCRIPT_GENERATION_TIMEOUT_S": "invalid"}).script_generation_timeout_s
-        == 120
+        == 300
     )
 
 

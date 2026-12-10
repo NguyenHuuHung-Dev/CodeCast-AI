@@ -261,3 +261,52 @@ def test_gemini_schema_const_becomes_enum() -> None:
 )
 def test_gemini_schema_drops_unproven(dropped: str) -> None:
     assert dropped not in used_keywords(gemini_response_schema())
+
+
+def test_aligns_requested_cta_when_llm_alters_text_or_punctuation() -> None:
+    inp = example_input()
+    expected_cta = inp["content_context"]["cta"]["text"]
+
+    # Case 1: LLM làm rơi dấu chấm cuối ở cả cta.text và đoạn đọc cuối
+    doc = valid_script()
+    altered = expected_cta.rstrip(".")
+    doc["cta"]["text"] = altered
+    doc["scenes"][-1]["narration_segments"][0]["text"] = altered
+    res, _ = run([ok(doc)])
+    assert res.status == "completed", res.errors
+    assert res.data is not None
+    assert res.data["cta"]["text"] == expected_cta
+    assert res.data["scenes"][-1]["narration_segments"][-1]["text"] == expected_cta
+    assert "worker_enforced_requested_cta" in res.warnings
+    assert res.stages["initial"]["raw"]["cta"]["text"] == altered
+
+    # Case 2: segment cuối gắn claim sản phẩm và LLM viết CTA khác hoàn toàn → nối thêm segment CTA
+    doc_claimed = valid_script()
+    last_scene = doc_claimed["scenes"][-1]
+    seg_id = last_scene["narration_segments"][0]["segment_id"]
+    last_scene["narration_segments"][0]["text"] = "ElevenLabs hỗ trợ nhiều giọng đọc."
+    last_scene["claims"] = [
+        {
+            "text": "Hỗ trợ nhiều giọng đọc.",
+            "type": "feature",
+            "segment_ids": [seg_id],
+            "fact_refs": [{"field_path": "features[0]", "source_id": "src_01"}],
+        }
+    ]
+    doc_claimed["cta"]["text"] = "Thử ngay hôm nay!"
+    res_claimed, _ = run([ok(doc_claimed)])
+    assert res_claimed.status == "completed", res_claimed.errors
+    assert res_claimed.data is not None
+    segs = res_claimed.data["scenes"][-1]["narration_segments"]
+    assert len(segs) == 2
+    assert segs[0]["text"] == "ElevenLabs hỗ trợ nhiều giọng đọc."
+    assert segs[1]["text"] == expected_cta
+
+
+def test_system_prompt_includes_exact_cta_preservation_after_language_rule() -> None:
+    inp = example_input()
+    system = build_system_prompt(inp, language="en")
+    lang_idx = system.find("MANDATORY OUTPUT LANGUAGE: English.")
+    cta_idx = system.find("BẢO TOÀN CTA NGƯỜI DÙNG")
+    assert lang_idx != -1 and cta_idx > lang_idx
+    assert inp["content_context"]["cta"]["text"] in system[cta_idx:]

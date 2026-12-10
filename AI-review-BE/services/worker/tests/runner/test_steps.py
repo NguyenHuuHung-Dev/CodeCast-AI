@@ -1,9 +1,11 @@
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
 
 from tests.runner.fakes import crawl_ok
+from worker.m1.crawl.errors import CrawlErrorCode
 from worker.m1.extract import service as extract_service
 from worker.m1.extract.service import ExtractError, ExtractErrorCode, ExtractResult
 from worker.produce.pipeline import ProduceResult
@@ -161,3 +163,70 @@ def test_failed_produce_raises_step_error_with_code_and_report_path(
     assert (
         "unsupported_scene: cảnh s05" in e.value.message and "render_report.json" in e.value.message
     )
+
+
+# --- Crawl4AICrawlStep (authenticated capture) ------------------------------------------------
+
+
+def test_authenticated_capture_bypasses_robots_and_saves_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    auth_dir = tmp_path / "auth"
+    media_dir = auth_dir / "captured-media"
+    media_dir.mkdir(parents=True)
+    storage_state = auth_dir / "storage_state.json"
+    storage_state.write_text('{"cookies": []}', encoding="utf-8")
+    (auth_dir / "authenticated-page.txt").write_text(
+        "Google AI Studio Build your ideas with Gemini.", encoding="utf-8"
+    )
+    (media_dir / "metadata.json").write_text(
+        json.dumps({"final_url": "https://aistudio.google.com/apps?source=showcase"}),
+        encoding="utf-8",
+    )
+
+    async def fail_if_called(*_a, **_kw):  # type: ignore[no-untyped-def]
+        raise AssertionError("crawl_product must not run for authenticated-page.txt")
+
+    monkeypatch.setattr(steps, "crawl_product", fail_if_called)
+
+    out_dir = tmp_path / "pages_out"
+    result = asyncio.run(
+        steps.Crawl4AICrawlStep()(
+            "https://aistudio.google.com/apps", out_dir, storage_state=storage_state
+        )
+    )
+    assert result.status == "completed"
+    assert result.root_url == "https://aistudio.google.com/apps"
+    assert result.pages_found == 1 and result.pages_used == 1
+    page = result.pages[0]
+    assert page.robots_rule == "authenticated_session"
+    assert page.final_url == "https://aistudio.google.com/apps"
+    assert page.fit_path == "pages/src_01-other-apps.md"
+    assert (out_dir / "pages" / "src_01-other-apps.md").is_file()
+    assert (out_dir / "pages" / "src_01-other-apps.raw.md").is_file()
+
+
+def test_authenticated_capture_rejects_ssrf_and_empty_text(tmp_path: Path) -> None:
+    auth_dir = tmp_path / "auth"
+    auth_dir.mkdir(parents=True)
+    storage_state = auth_dir / "storage_state.json"
+    storage_state.write_text('{"cookies": []}', encoding="utf-8")
+    captured = auth_dir / "authenticated-page.txt"
+    captured.write_text("   \n  ", encoding="utf-8")
+
+    empty_res = asyncio.run(
+        steps.Crawl4AICrawlStep()(
+            "https://aistudio.google.com/apps", tmp_path / "out1", storage_state=storage_state
+        )
+    )
+    assert empty_res.status == "failed"
+    assert empty_res.error_code == CrawlErrorCode.NO_CONTENT
+
+    captured.write_text("ok content", encoding="utf-8")
+    ssrf_res = asyncio.run(
+        steps.Crawl4AICrawlStep()(
+            "http://127.0.0.1/apps", tmp_path / "out2", storage_state=storage_state
+        )
+    )
+    assert ssrf_res.status == "failed"
+    assert ssrf_res.error_code == CrawlErrorCode.INVALID_URL

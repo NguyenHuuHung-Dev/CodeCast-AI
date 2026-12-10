@@ -1,4 +1,5 @@
 import base64
+import re
 import shutil
 import subprocess
 import wave
@@ -598,7 +599,7 @@ def test_word_by_word_ass_caption_styles_and_fallback(tmp_path: Path) -> None:
     ]
     graphics = {"badge": "DEMO", "keywords": ["nhanh"]}
 
-    # highlight-box: khối nền màu accent nhảy từng từ
+    # highlight-box: tách Layer 3 hộp nền liền mạch + Layer 4 CaptionHL pill từng từ
     hb_path = tmp_path / "hb.ass"
     _ass(
         hb_path,
@@ -615,10 +616,19 @@ def test_word_by_word_ass_caption_styles_and_fallback(tmp_path: Path) -> None:
         caption_style="highlight-box",
     )
     hb_text = hb_path.read_text(encoding="utf-8-sig")
-    assert r"\3c&H003243e4" in hb_text
-    assert hb_text.count("Dialogue: 3,") == 4
+    hb_layer3 = [line for line in hb_text.splitlines() if line.startswith("Dialogue: 3,")]
+    hb_layer4 = [line for line in hb_text.splitlines() if line.startswith("Dialogue: 4,")]
+    assert len(hb_layer3) == 4
+    assert len(hb_layer4) == 4
+    assert all(r"\3c" not in line and r"\rCaption" not in line for line in hb_layer3)
+    assert all(",CaptionHL," in line for line in hb_layer4)
+    assert any(
+        r"\3c&H003243e4" in line and r"\xbord" in line and r"\ybord" in line for line in hb_layer4
+    )
+    assert any(r"\1a&HFF&\3a&HFF&\4a&HFF&" in line for line in hb_layer4)
+    assert not any("} PDF {" in line for line in hb_layer4)
 
-    # karaoke-pop: đổi màu nhấn + phóng 108% theo từ đang đọc
+    # karaoke-pop: Layer 3 hộp nền ẩn chữ + Layer 4 CaptionText đổi màu nhấn & phóng 108%
     kp_path = tmp_path / "kp.ass"
     _ass(
         kp_path,
@@ -635,10 +645,17 @@ def test_word_by_word_ass_caption_styles_and_fallback(tmp_path: Path) -> None:
         caption_style="karaoke-pop",
     )
     kp_text = kp_path.read_text(encoding="utf-8-sig")
-    assert r"\fscx108\fscy108" in kp_text
-    assert kp_text.count("Dialogue: 3,") == 4
+    kp_layer3 = [line for line in kp_text.splitlines() if line.startswith("Dialogue: 3,")]
+    kp_layer4 = [line for line in kp_text.splitlines() if line.startswith("Dialogue: 4,")]
+    assert len(kp_layer3) == 4
+    assert len(kp_layer4) == 4
+    assert all(r"\1a&HFF&" in line for line in kp_layer3)
+    assert all(
+        ",CaptionText," in line and r"\fscx108\fscy108" in line and r"\rCaptionText" in line
+        for line in kp_layer4
+    )
 
-    # fallback mượt về chunk khi thiếu WordTiming
+    # fallback mượt về chunk khi thiếu WordTiming (vẫn tách Layer 3 nền + Layer 4 chữ)
     fb_path = tmp_path / "fb.ass"
     _ass(
         fb_path,
@@ -656,6 +673,148 @@ def test_word_by_word_ass_caption_styles_and_fallback(tmp_path: Path) -> None:
     )
     fb_text = fb_path.read_text(encoding="utf-8-sig")
     assert fb_text.count("Dialogue: 3,") == 1
+    assert fb_text.count("Dialogue: 4,") == 1
+    assert r"\rCaptionText" in fb_text
+
+
+def _parse_ass_ts(ts: str) -> float:
+    h, m, s = ts.split(":")
+    return int(h) * 3600 + int(m) * 60 + float(s)
+
+
+def test_cjk_caption_highlight_aligns_by_character_stream_without_spurious_spaces(
+    tmp_path: Path,
+) -> None:
+    from worker.render.ffmpeg import _ass
+
+    text = (
+        "据 Google 说明，原型阶段完全免费，也无需信用卡。"
+        "在 aistudio.google.com 了解更多关于 Google AI Studio 的信息。"
+    )
+    words = [
+        WordTiming("据", 23.147, 23.20),
+        WordTiming("Google", 23.28, 23.60),
+        WordTiming("说", 23.68, 23.84),
+        WordTiming("明", 23.84, 24.00),
+        WordTiming("原", 24.32, 24.52),
+        WordTiming("型", 24.52, 24.72),
+        WordTiming("阶", 24.72, 24.92),
+        WordTiming("段", 24.92, 25.12),
+        WordTiming("完", 25.12, 25.32),
+        WordTiming("全", 25.32, 25.52),
+        WordTiming("免", 25.52, 25.76),
+        WordTiming("费", 25.76, 26.00),
+        WordTiming("也", 26.24, 26.40),
+        WordTiming("无", 26.40, 26.56),
+        WordTiming("需", 26.56, 26.72),
+        WordTiming("信", 26.72, 26.907),
+        WordTiming("用", 26.907, 27.093),
+        WordTiming("卡", 27.093, 27.28),
+        WordTiming("在", 27.96, 28.08),
+        WordTiming("aistudio.google.com", 28.16, 30.32),
+        WordTiming("了", 30.56, 30.74),
+        WordTiming("解", 30.74, 30.92),
+        WordTiming("更", 30.92, 31.10),
+        WordTiming("多", 31.10, 31.28),
+        WordTiming("关", 31.28, 31.44),
+        WordTiming("于", 31.44, 31.60),
+        WordTiming("Google", 31.68, 31.92),
+        WordTiming("AI", 32.08, 32.32),
+        WordTiming("Studio", 32.40, 32.80),
+        WordTiming("的", 32.88, 33.067),
+        WordTiming("信", 33.067, 33.253),
+        WordTiming("息", 33.253, 33.44),
+        WordTiming(".", 33.60, 33.76),
+    ]
+    ass_path = tmp_path / "zh_hb.ass"
+    clip_origin_s = 22.90
+    _ass(
+        ass_path,
+        text,
+        "CTA",
+        1280,
+        720,
+        11.0,
+        "offset-shadow",
+        {"badge": "CTA", "keywords": []},
+        accent_hex="2563EB",
+        captions_only=True,
+        word_timings=words,
+        clip_origin_s=clip_origin_s,
+        caption_style="highlight-box",
+    )
+    lines = ass_path.read_text(encoding="utf-8-sig").splitlines()
+    layer3 = [ln.split(",", 9) for ln in lines if ln.startswith("Dialogue: 3,")]
+    layer4 = [ln.split(",", 9) for ln in lines if ln.startswith("Dialogue: 4,")]
+    assert len(layer3) == len(layer4) and len(layer3) >= 12
+
+    active_events: list[tuple[str, float, float]] = []
+    for row3, row4 in zip(layer3, layer4, strict=True):
+        plain3 = re.sub(r"\{[^}]*\}", "", row3[9])
+        plain4 = re.sub(r"\{[^}]*\}", "", row4[9])
+        assert plain3 == plain4
+        m = re.search(r"\\ybord\d+\}([^{]+)", row4[9])
+        assert m is not None
+        active_events.append((m.group(1), _parse_ass_ts(row4[1]), _parse_ass_ts(row4[2])))
+
+    # Kiểm tra tái tạo đúng văn bản (không chèn khoảng trắng giả vào cụm chữ Hoa)
+    all_plain_l3 = "".join(dict.fromkeys(re.sub(r"\{[^}]*\}", "", row[9]) for row in layer3))
+    assert "原型阶段完全免费" in all_plain_l3
+    assert "了解更多关于" in all_plain_l3
+
+    url_ev = next(ev for ev in active_events if ev[0] == "aistudio.google.com")
+    assert abs(url_ev[1] - (28.16 - clip_origin_s)) <= 0.05
+    assert (
+        abs(url_ev[2] - (30.56 - clip_origin_s)) <= 0.05
+        or abs(url_ev[2] - (30.32 - clip_origin_s)) <= 0.25
+    )
+
+    second_google = [ev for ev in active_events if ev[0] == "Google"][-1]
+    assert abs(second_google[1] - (31.68 - clip_origin_s)) <= 0.05
+
+
+def test_vi_caption_highlight_handles_punctuation_timings_and_number_expansion(
+    tmp_path: Path,
+) -> None:
+    from worker.render.ffmpeg import _ass
+
+    words = [
+        WordTiming("Giảm", 0.10, 0.35),
+        WordTiming("một", 0.38, 0.55),
+        WordTiming("trăm", 0.56, 0.78),
+        WordTiming("phần", 0.79, 1.00),
+        WordTiming("trăm", 1.01, 1.25),
+        WordTiming("chi", 1.30, 1.50),
+        WordTiming("phí", 1.51, 1.72),
+        WordTiming("ngay", 1.75, 2.05),
+        WordTiming(".", 2.05, 2.20),
+    ]
+    ass_path = tmp_path / "vi_num.ass"
+    _ass(
+        ass_path,
+        "Giảm 100% chi phí ngay.",
+        "Giảm chi phí",
+        1080,
+        1920,
+        2.5,
+        "offset-shadow",
+        {"badge": "DEMO", "keywords": []},
+        captions_only=True,
+        word_timings=words,
+        clip_origin_s=0.0,
+        caption_style="highlight-box",
+    )
+    lines = ass_path.read_text(encoding="utf-8-sig").splitlines()
+    layer4 = [ln.split(",", 9) for ln in lines if ln.startswith("Dialogue: 4,")]
+    by_word: dict[str, tuple[float, float]] = {}
+    for row in layer4:
+        m = re.search(r"\\ybord\d+\}([^{]+)", row[9])
+        assert m is not None
+        by_word[m.group(1)] = (_parse_ass_ts(row[1]), _parse_ass_ts(row[2]))
+
+    assert abs(by_word["Giảm"][0] - 0.10) <= 0.05
+    assert abs(by_word["chi"][0] - 1.30) <= 0.05
+    assert abs(by_word["ngay."][0] - 1.75) <= 0.05
 
 
 def test_bgm_presets_and_license_present() -> None:
